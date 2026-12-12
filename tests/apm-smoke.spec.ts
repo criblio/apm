@@ -39,7 +39,7 @@ test('Configuration verifies the deployed backend and has no external investigat
   const preview = apm.getByText(/^(Saved searches \(read-only\)|Backend Search access denied|Saved-search preview unavailable)/);
   await expect(preview).toBeVisible();
   console.log('Lifecycle preview', await preview.innerText());
-  await expect(preview).toHaveText(/^Saved searches \(read-only\) · [1-9]\d* matching, 0 missing, 0 changed, 0 obsolete\./);
+  await expect(preview).toHaveText(/^Saved searches \(read-only\) · [1-9]\d* matching, 0 not visible, 0 changed, 0 obsolete\./);
   await expect(apm.getByText(/GoatTown|Server-side investigations/i)).toHaveCount(0);
   await expect(apm.getByLabel(/connected-app token/i)).toHaveCount(0);
 });

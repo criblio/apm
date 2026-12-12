@@ -26,13 +26,15 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
 ## APM permission and data boundaries
 
 - APM omits `cribl.appAuthMode` and declares only GET on
-  `/m/default_search/search/saved` for the lifecycle preview. New installs use
-  member permissions plus that app-wide grant. Upgrades retain the installed mode when unspecified.
+  `/m/default_search/search/saved` and `/m/default_search/search/saved/*`
+  for the lifecycle preview. New installs use member permissions plus these
+  app-wide grants. Upgrades retain the installed mode when unspecified.
   Check App Settings → Permissions when diagnosing a 403. Show the failed
   action and recovery path while keeping unrelated panels usable.
   `getCriblUser()` provides identity only.
 - Inspection and deployment enforce `--only-get-policy` on the saved-search
-  collection. This temporary grant can expose unrelated query definitions.
+  collection with `--include-get-children`. These temporary grants can
+  expose unrelated query definitions. Revisit them under PLAT-19320.
   Keep Search writes out of the backend. For a deliberate Strict
   migration, inventory the actual methods and paths (including framework
   calls, setup and notifications), review grants with admins, replace sample

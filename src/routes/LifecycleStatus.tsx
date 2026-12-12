@@ -34,7 +34,7 @@ export default function LifecycleStatus() {
         const report = status.preview;
         if (report?.state === 'preview') {
           setPreviewProblem('');
-          setPreview(`Saved searches (read-only) · ${report.unchanged} matching, ${report.missing} missing, ${report.changed} changed, ${report.obsolete} obsolete. ${report.review} need ownership review.`);
+          setPreview(`Saved searches (read-only) · ${report.unchanged} matching, ${report.missing} not visible, ${report.changed} changed, ${report.obsolete} obsolete. ${report.review} need ownership review.`);
         } else if (report?.state === 'denied') {
           setPreview('');
           setPreviewProblem('Backend Search access denied. Ask an administrator to check App Settings → Permissions.');

@@ -32,7 +32,7 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   `npm run security:static`, `npm run package` and `npm run inspect:pack`
   for release changes. Validate UI through Playwright in a test workspace.
   Include constrained access, empty data, and interrupted requests.
-- The package requires empty external proxies and one saved-search GET policy. See
+- The package requires empty external proxies and two saved-search GET policies. See
   [investigation retirement](server-side-investigations.md) for upgrades.
 
 ## Updating the scaffold
@@ -49,10 +49,14 @@ CLI engine requirement and the generated scaffold marker. The CLI release
 and scaffold version can differ. Keep the Search-specific dedupe list.
 Do not ship sample functions, schedules or grants. The inspector verifies the
 packaged policy and deploy also verifies the server preinstall response.
-Both require exactly GET on `/m/default_search/search/saved`. The collection
-read applies across the app and may reveal unrelated definitions to members.
+Both require exactly GET on `/m/default_search/search/saved` and
+`/m/default_search/search/saved/*`. In staging the collection alone returned
+zero visible entries while the CLI matched all 34 planned searches. Missing
+visibility can look like missing resources. Never use this preview alone to
+authorize creation. These grants apply across the app and may reveal unrelated
+definitions to members. Track the replacement under PLAT-19320.
 Replace it with installation-scoped access when available. Keep the current
-authorization mode and avoid adding job, item or mutation grants. Review authorization changes separately with an admin.
+authorization mode and avoid adding job or mutation grants. Review authorization changes separately with an admin.
 Repeat the checks above and test Live Preview. See the
 [Builder Guide](https://docs.cribl.io/apps/builder-guide/).
 

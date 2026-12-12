@@ -2,3 +2,6 @@
 policies:
   - object: /m/default_search/search/saved
     actions: [GET]
+  # The collection alone returns no rows when the caller lacks child visibility.
+  - object: /m/default_search/search/saved/*
+    actions: [GET]
