@@ -403,48 +403,26 @@ it. Items marked ⚠ fail silently.
 
 ### 2.1 App platform surface
 
-- Host injects `window.CRIBL_API_URL` and `window.CRIBL_BASE_PATH`;
-  React Router must use `basename={CRIBL_BASE_PATH}`. Without the
-  shell both are unset and no route matches (blank `#root`).
-- The platform wraps and locks `window.fetch`: it injects the auth
-  bearer, scopes KV and proxy URLs to the app, and routes external
-  domains through the proxy per `proxies.yml`. The app never handles
-  tokens.
-- Proxy limits: 30 s time-to-first-byte per request (the stream runs
-  to completion once started — this is what caps LLM turn latency),
-  100 requests/min per app, HTTPS only, SSRF-guarded, hop-by-hop auth
-  headers always stripped (inject auth via `headers.inject`, including
-  `kv.<key>` lookups against encrypted KV).
-- ⚠ Undeclared-domain calls return a JSON error body, not a network
-  error.
-- ⚠ `proxies.yml` has a server-side `local/` override keyed to the app
-  id. It shadows the packaged file, survives redeploys and even
-  delete+reinstall, and is not API-writable. Symptom: "domain not
-  declared" while the pack is correct. Prove with a throwaway app id;
-  fix by clearing server-side state.
-- Iframe sandbox: no downloads, no popups, no `blob:` images (use
-  `data:`), no cross-origin frame access. Document CSP is
-  `connect-src 'self'` — **WebSockets from the iframe are blocked and
-  proxies.yml cannot loosen it.** Any streaming need becomes short
-  polling through the fetch proxy (proxied fetches are same-origin
-  after rewrite, hence CSP-clean).
-- Routing: never use a route containing `settings` (host intercepts).
-  The platform serves the SPA only at its base path — deep links 404
-  as JSON; navigation must happen in-app. Ship a root error boundary
-  and a wildcard recovery route.
-- KV store: pack-scoped; PUT values as `text/plain` (⚠ JSON
-  content-type serves back `[object Object]`); GET of a missing key is
-  404 (treat as null). ⚠ App-scoped KV is unreadable by machine tokens
-  ("App context required") — nothing server-side or CLI-side may
-  depend on reading app settings.
+Use [AGENTS.md](AGENTS.md) and the [Builder Guide](https://docs.cribl.io/apps/builder-guide/)
+for current platform behavior. Keep these APM constraints in mind.
+
+- Route external HTTPS through the host proxy. Compare installed External
+  API Access, organization settings and both proxy manifests when a request
+  fails. APM polls GoatTown over fetch.
+- The iframe supports downloads and new tabs. Avoid browser storage and
+  parent DOM access. Use the injected router basename. Test host deep links
+  under `/apps/a/apm/` separately from raw iframe URLs. Keep the root error
+  boundary and wildcard recovery route.
+- Settings use app-scoped KV. Write serialized text, handle missing values
+  separately from failed reads and hydrate before saving. Store credentials
+  with `?encrypted=true`. The CLI cannot assume access to member settings.
 - All `/search/*` endpoints require the `default_search` group prefix
   (`/m/default_search/...`).
 - ⚠ Pack install no-ops when the installed version equals the pack
   version. Every deploy that must land requires a version bump.
   Browsers also cache the bundle across deploys.
-- There is no install-time hook and no official TypeScript SDK for
-  Search saved searches; provision via REST from a first-run panel and
-  a CLI.
+- Reconcile saved searches through the shared UI and CLI provisioner.
+  Backend lifecycle hooks and schedules serve separate purposes.
 
 ### 2.2 KQL caveats
 

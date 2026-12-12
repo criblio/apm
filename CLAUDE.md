@@ -1,3 +1,18 @@
+<!-- @cribl/apps:managed:begin -->
+@AGENTS.md
+
+## Claude Code — Capra pages
+
+You do not have Capra memorized. Before any UI/page work:
+1. WebFetch <https://capra.cribl.io/llms.txt>
+2. Follow the absolute Page Templates URL from that index (WebFetch it).
+3. Follow the absolute URL for the chosen template page.
+
+Do not implement a page from generic React/frontend patterns. If the template is unclear, ask.
+
+If WebFetch is unavailable, fall back to `curl -fsSL <url>` via Bash for the same fetches.
+<!-- @cribl/apps:managed:end -->
+
 # apm
 
 **Cribl APM** — a Cribl Search App (Vite + React + TypeScript) that runs
@@ -12,22 +27,11 @@ that feeds it test telemetry lives separately in
 
 ## Developing
 
-**Read these before making changes:**
-
-1. **`AGENTS.md`** — Cribl App Platform developer guide (host
-   globals, fetch proxy, proxies.yml, KV store, React Router).
-   This is the official platform API reference.
-2. **`docs/cribl-app-skill/skill.md`** — lessons learned from
-   building this app: KQL caveats (crashes, unsupported functions),
-   sandboxed iframe constraints (no downloads, no popups, CSP),
-   scheduled search patterns (provisioning, caching, lookups,
-   alert state machine), and UI patterns (non-destructive refresh,
-   graph stability). Consult this before writing KQL queries or
-   working around platform limitations.
-
-When building a feature, check `AGENTS.md` for the API surface and
-`docs/cribl-app-skill/skill.md` for known pitfalls. Use the Cribl
-MCP server (`.mcp.json`) to inspect live APIs and run test queries.
+Follow the imported AGENTS.md, especially APM's version and permission
+exceptions. See [development](docs/development.md) for Live Preview and
+[the Search playbook](docs/cribl-app-skill/skill.md) for KQL, provisioning,
+caching and UI patterns. Verify REST contracts in the linked API reference.
+Use the Cribl MCP server when available to check staging data and queries.
 
 ## How we work
 
@@ -123,7 +127,7 @@ Write a short ad-hoc script that:
 Use `playwright-core` with `chromium.launch({ headless: true })`
 (not the CDP helper — Chromium may not be running). Auth via
 `installApmHostGlobals(page)` + `gotoApm(page)`, then click the nav
-inside `apmFrame(page)` (the shell ignores deep paths).
+inside `apmFrame(page)`. Test public deep links separately.
 See `tests/helpers/apmApp.ts` for the pattern.
 
 ### Deploying to staging
@@ -170,13 +174,10 @@ never commit that; the published version is what ships.
 
 ### Cutting a release
 
-Releases are triggered by pushing a `vX.Y.Z` tag — the `.github/
-workflows/release.yml` workflow runs `npm ci`, `npm run lint`,
-`npm run package`, then creates a GitHub Release with the
-`apm-X.Y.Z.tgz` pack attached. **A lint failure on the tagged
-commit means no GitHub Release gets published**, and recovering
-requires either force-retagging or bumping to a patch release.
-Catch the failure locally before tagging.
+The [release workflow](.github/workflows/release.yml) checks the tag,
+builds the candidate through the shared framework, deploys that archive
+to validation, runs Playwright smoke tests, attests it and publishes it.
+A tag triggers a real workspace upgrade.
 
 **Required pre-tag checks** — run these on the commit you're about
 to tag, in this order, in a clean working tree:
@@ -184,7 +185,7 @@ to tag, in this order, in a clean working tree:
 ```bash
 npm run lint          # must pass (0 errors) — what the workflow gates on
 npm test              # unit tests
-npx tsc --noEmit      # type-check
+npx tsc -b --force    # check referenced projects
 npm run package       # full build + tgz produced
 ```
 
@@ -196,12 +197,12 @@ If any step fails, do not tag. Fix on master first.
    `gh run list --branch master --limit 3` and verify the most
    recent `CI` run on that commit is `success`. If CI hasn't run
    yet (you pushed seconds ago), wait for it.
-2. Bump `package.json` `version` to the target `X.Y.Z`.
+2. Set the target `X.Y.Z` in package.json and sync package-lock.json.
 3. Commit as `chore: release X.Y.Z` with a body that lists the
    PRs / threads landing in the release. House style: one bullet
    per coherent feature thread, mention the retro/regular PR
    number, one-sentence summary.
-4. Annotated tag the commit: `git tag -a vX.Y.Z -m "vX.Y.Z"`.
+4. Recheck the release commit with the pre-tag checks and green CI. Annotated tag the commit: `git tag -a vX.Y.Z -m "vX.Y.Z"`.
 5. `git push origin master vX.Y.Z`.
 6. Confirm the release workflow succeeded:
    `gh run list --workflow=Release --limit 1` and `gh release
@@ -335,7 +336,7 @@ fresh machine, CDP scripts attach to the user's live browser.
 - `tests/auth.setup.ts` — logs in once via the Auth0 Universal
   Login using `CRIBL_TEST_EMAIL` / `CRIBL_TEST_PASSWORD`, saves
   browser state to `playwright/.auth/cribl-cloud.json` (gitignored).
-  If Cribl changes the login form, update the selectors here.
+  If Cribl changes the login form, check the framework’s `loginSetup` helper.
 - `tests/apm-smoke.spec.ts` — asserts the APM app shell renders
   inside the workspace at `CRIBL_APM_APP_PATH` (defaults to
   `/app-ui/apm/`).

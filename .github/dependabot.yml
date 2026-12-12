@@ -5,6 +5,8 @@ updates:
     schedule:
       interval: weekly
     groups:
+      cribl-apps:
+        patterns: ['@cribl/apps']
       npm-security-and-maintenance:
         patterns: ['*']
   - package-ecosystem: github-actions

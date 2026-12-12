@@ -26,6 +26,8 @@ lerna-debug.log*
 node_modules/
 dist/
 dist-ssr/
+backend-build/
+package-build/
 build/
 *.local
 
