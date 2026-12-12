@@ -36,6 +36,10 @@ test('Configuration verifies the deployed backend and has no external investigat
     if (await retry.isVisible()) await retry.click();
     await expect(apm.getByText(`APM ${version} backend ready.`, { exact: true })).toBeVisible({ timeout: 4000 });
   }).toPass({ timeout: 120_000, intervals: [3000, 5000, 10000] });
+  const preview = apm.getByText(/^(Saved searches \(read-only\)|Backend Search access denied|Saved-search preview unavailable)/);
+  await expect(preview).toBeVisible();
+  console.log('Lifecycle preview', await preview.innerText());
+  await expect(preview).not.toContainText('unavailable');
   await expect(apm.getByText(/GoatTown|Server-side investigations/i)).toHaveCount(0);
   await expect(apm.getByLabel(/connected-app token/i)).toHaveCount(0);
 });

@@ -13,7 +13,7 @@
  * re-provision to take effect — same contract as lowVolumeMode.
  */
 
-import { createStore } from '@criblio/app-utils/store';
+import { createStore } from '@criblio/app-utils/backend-state';
 
 /** ON by default (owner decision): the RED panels read from the emitted store first. */
 export const metricsEmitStore = createStore(true);

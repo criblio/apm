@@ -75,6 +75,21 @@ record and app-backend.log before retrying. This marker is advisory and never
 authorizes work. Search reconciliation still runs through the CLI or Settings.
 Uninstall logs retention of shared resources and leaves app KV teardown to Cribl.
 
+After the KV check succeeds, the upgrade hook, schedule and Settings use
+the same read-only saved-search comparison. It reads `settings/app` and uses
+the CLI plan with at most five Search inventory requests. Settings and the
+backend log show aggregate counts only. A matching search still needs ownership
+review because this preview stores no receipts. No Search write grants or
+automatic adoption are enabled. A denied preview means the backend cannot list
+saved searches. An unavailable preview can also indicate invalid settings,
+an incomplete inventory or a timeout. Check these independently of KV readiness.
+Use the provisioning panel or CLI for changes.
+
+The build executes each bundled handler with simulated platform callbacks and
+no browser or Node globals. Import shared dataset functions and `createStore`
+from `@criblio/app-utils/backend-state` in backend dependencies to keep React
+out of these bundles.
+
 CI checks the backend deployment status separately from the version returned
 to the iframe. For a disposable workspace, install without provisioning, wait
 for the first schedule without opening Settings and inspect the lifecycle key.
