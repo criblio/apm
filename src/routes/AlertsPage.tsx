@@ -15,7 +15,6 @@ import { listCachedIncidents, readCachedAlertHistory, type CachedAlertRow } from
 import IncidentsSection from '../components/IncidentsSection';
 import type { IncidentSummary } from '../api/types';
 import { useServerInvestigations } from '../hooks/useServerInvestigations';
-import { listRecentInvestigations } from '../api/investigationTransport';
 import {
   indexInvestigations,
   badgeForIncident,
@@ -160,11 +159,8 @@ export default function AlertsPage() {
       void liveHistory();
     }
 
-    // TERTIARY (flag-gated): read the server's session index directly.
-    // GoatFarm owns session lifecycle and does not emit APM-specific
-    // dataset rows; the v1 summary contract has all fields badges need.
     if (serverInvestigations) {
-      listRecentInvestigations(500)
+      serverInvestigations.listRecentInvestigations(500)
         .then((rows) => {
           if (!isCurrent()) return;
           const eventType: Record<string, string> = {

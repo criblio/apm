@@ -25,7 +25,6 @@ import { getStreamFilterEnabled, setStreamFilterEnabled } from '../streamFilter'
 import { getLowVolumeMode, setLowVolumeMode } from '../lowVolumeMode';
 import { getMetricsRead, setMetricsRead } from '../metricsRead';
 import { getMetricsEmit, setMetricsEmit } from '../metricsEmit';
-import { getServerInvestigations, setServerInvestigations } from '../serverInvestigations';
 
 const KEY_MISSING = () => new Response(JSON.stringify({ message: 'Key not found' }), {
   status: 404,
@@ -89,7 +88,7 @@ describe('loadAppSettings', () => {
 describe('saveAppSettings', () => {
   it('merges the partial over what is stored and writes it back as text/plain JSON', async () => {
     const fetchMock = stubFetch(
-      () => json({ dataset: 'main', searchCadence: '10m', alertNotificationTargets: ['x'] }),
+      () => json({ dataset: 'main', searchCadence: '10m', alertNotificationTargets: ['x'], serverInvestigations: true }),
       () => new Response('', { status: 200 }),
     );
     await saveAppSettings({ lowVolumeMode: true });
@@ -125,7 +124,7 @@ describe('saveAppSettings', () => {
 });
 
 describe('applyAppSettings', () => {
-  it('applies all seven settings', () => {
+  it('applies active settings and ignores the retired investigation flag', () => {
     applyAppSettings({
       dataset: '  main ',
       filterLongPollTraces: false,
@@ -141,7 +140,6 @@ describe('applyAppSettings', () => {
     expect(getLowVolumeMode()).toBe(true);
     expect(getMetricsRead()).toBe(false);
     expect(getMetricsEmit()).toBe(false);
-    expect(getServerInvestigations()).toBe(true);
   });
 
   it('leaves each default alone when a field is missing or not the opt-in value', () => {
@@ -149,14 +147,12 @@ describe('applyAppSettings', () => {
     setLowVolumeMode(false);
     setMetricsRead(true);
     setMetricsEmit(true);
-    setServerInvestigations(false);
     applyAppSettings({ dataset: '   ', filterLongPollTraces: true, lowVolumeMode: false });
     expect(getCurrentDataset()).toBe('main'); // unchanged from the test above
     expect(getStreamFilterEnabled()).toBe(true);
     expect(getLowVolumeMode()).toBe(false);
     expect(getMetricsRead()).toBe(true);
     expect(getMetricsEmit()).toBe(true);
-    expect(getServerInvestigations()).toBe(false);
     applyAppSettings(null);
     expect(getMetricsRead()).toBe(true);
   });
@@ -165,12 +161,10 @@ describe('applyAppSettings', () => {
 describe('loadDatasetAndApplySettings (DatasetProvider loadDataset)', () => {
   it('applies the saved flags and returns the dataset, from one read', async () => {
     setLowVolumeMode(false);
-    setServerInvestigations(false);
     const fetchMock = stubFetch(() => json({ dataset: ' default_spans ', lowVolumeMode: true, serverInvestigations: true }));
     await expect(loadDatasetAndApplySettings()).resolves.toBe(' default_spans ');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(getLowVolumeMode()).toBe(true);
-    expect(getServerInvestigations()).toBe(true);
   });
 
   it('returns undefined when nothing is saved, leaving the defaults', async () => {

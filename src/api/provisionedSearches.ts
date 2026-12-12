@@ -32,7 +32,6 @@ import type { ProvisionedSearch, SeedLookup } from '@criblio/app-utils/provision
 import * as Q from './queries';
 import { getSearchCadenceCron, getSearchCadence, offsetCron } from '@criblio/app-utils/cadence';
 import { getMetricsEmit } from './metricsEmit';
-import { getServerInvestigations } from './serverInvestigations';
 import type { BackfillEmitter } from './metricsBackfill';
 import {
   METRIC_REQUESTS_TOTAL,
@@ -60,11 +59,6 @@ export type { ProvisionedSearch };
  * the provisioner to find and reconcile rows without stomping
  * user-created searches. */
 export const CRIBLAPM_PREFIX = 'criblapm__';
-
-/** The webhook notification target the alert-notify search fires at.
- *  Created/updated by scripts/provision.ts from the GOATTOWN_URL /
- *  GOATTOWN_WEBHOOK_TOKEN env when serverInvestigations is on. */
-export const CELL_WEBHOOK_TARGET_ID = 'criblapm_cell_webhook';
 
 /** Name of the workspace lookup the op-baseline search writes to.
  * The live anomaly detector joins against this via
@@ -335,17 +329,14 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
     tz: 'UTC',
     keepLastN: 2,
   } as const;
-  // Alert-notify runs 2 minutes after the panels (1 after the
-  // evaluator) so the firing events it selects are already committed.
-  const notifyCronSchedule = offsetCron(cronSchedule, 2);
   // Incident pipeline (P4.4): grouper 3 min after the panels (2 after
   // the evaluator, so firing transitions are committed); the state
   // fold 1 min after the grouper; the lookup export rides the base
   // panel cadence, which fires 1 min after the fold.
   //
   // offsetCron wraps offsets modulo the cadence: at 5m/10m every
-  // dependent gets its own minute (+1..+4). At 2m the five stages
-  // share two phases (grouper with the evaluator, notify and fold with
+  // dependent gets its own minute (+1..+4). At 2m the remaining stages
+  // share two phases (grouper with the evaluator, fold with
   // the panels), and at 1m everything runs every minute — each run
   // reads its producer's previous run, which is already committed.
   const incidentGrouperCron = offsetCron(cronSchedule, 3);
@@ -788,37 +779,6 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
         schedule: { ...panelCadence },
       });
     }
-  }
-
-  // ── Server-side investigation trigger ───────────────────────────
-  //
-  // Gated behind serverInvestigations (default off). Selects firing
-  // alerts in the last 15m and fires the investigator-cell webhook
-  // (CELL_WEBHOOK_TARGET_ID, provisioned by scripts/provision.ts / Settings) with
-  // the rows inlined. The cell builds a seed from each row and dedupes
-  // on event_id. Off ⇒ this search doesn't exist, so nothing ever
-  // fires at the cell — that's the feature's provision-time on/off.
-  if (getServerInvestigations()) {
-    plan.push({
-      id: 'criblapm__alert_notify',
-      name: 'Cribl APM - alert notify server investigations',
-      description:
-        'Cribl APM: firing alerts in the last 15m; fires the investigator-cell webhook to auto-investigate. Gated behind serverInvestigations. Runs 2 min after the evaluator so firing events are committed.',
-      query: Q.alertNotify(),
-      earliest: '-15m',
-      latest: 'now',
-      sampleRate: 1,
-      schedule: {
-        enabled: true,
-        cronSchedule: notifyCronSchedule,
-        tz: 'UTC',
-        keepLastN: 2,
-        // No inline `notifications`: the server drops them (stores `{}`).
-        // The binding to CELL_WEBHOOK_TARGET_ID is the separate
-        // /notifications record ALERT_NOTIFY_BINDING (cellProvisioning.ts),
-        // ensured after the target exists by provision.ts and Settings.
-      },
-    });
   }
 
   return plan;

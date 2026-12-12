@@ -8,7 +8,6 @@ import { getStreamFilterEnabled } from '../streamFilter';
 import { getLowVolumeMode } from '../lowVolumeMode';
 import { getMetricsRead } from '../metricsRead';
 import { getMetricsEmit } from '../metricsEmit';
-import { getServerInvestigations } from '../serverInvestigations';
 
 describe('flag defaults', () => {
   it('match the documented defaults', () => {
@@ -16,6 +15,5 @@ describe('flag defaults', () => {
     expect(getLowVolumeMode()).toBe(false);
     expect(getMetricsRead()).toBe(true);
     expect(getMetricsEmit()).toBe(true);
-    expect(getServerInvestigations()).toBe(false);
   });
 });

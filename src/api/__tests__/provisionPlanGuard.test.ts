@@ -23,7 +23,6 @@ import {
 import { ProvisionPlanError } from '@criblio/app-utils/provision-guard';
 import { APM_PROVISIONER_CONFIG, validateProvisionerPlan } from '../provisioner';
 import { getProvisioningPlan } from '../provisionedSearches';
-import { setServerInvestigations } from '../serverInvestigations';
 import { setMetricsEmit } from '../metricsEmit';
 import { setLowVolumeMode } from '../lowVolumeMode';
 
@@ -32,7 +31,6 @@ setCurrentDataset('otel');
 afterEach(() => {
   setCurrentDataset('otel');
   setSearchCadence(DEFAULT_CADENCE);
-  setServerInvestigations(false);
   setMetricsEmit(false);
   setLowVolumeMode(false);
 });
@@ -41,18 +39,15 @@ const BOOLS = [false, true] as const;
 
 describe('APM provisioning plan passes the framework guard', () => {
   for (const { value: cadence } of CADENCE_OPTIONS) {
-    for (const serverInvestigations of BOOLS) {
-      for (const metricsEmit of BOOLS) {
-        for (const lowVolume of BOOLS) {
-          const label = `cadence=${cadence} serverInvestigations=${serverInvestigations} metricsEmit=${metricsEmit} lowVolume=${lowVolume}`;
-          it(label, () => {
-            setSearchCadence(cadence);
-            setServerInvestigations(serverInvestigations);
-            setMetricsEmit(metricsEmit);
-            setLowVolumeMode(lowVolume);
-            expect(validateProvisionerPlan(APM_PROVISIONER_CONFIG).problems).toEqual([]);
-          });
-        }
+    for (const metricsEmit of BOOLS) {
+      for (const lowVolume of BOOLS) {
+        const label = `cadence=${cadence} metricsEmit=${metricsEmit} lowVolume=${lowVolume}`;
+        it(label, () => {
+          setSearchCadence(cadence);
+          setMetricsEmit(metricsEmit);
+          setLowVolumeMode(lowVolume);
+          expect(validateProvisionerPlan(APM_PROVISIONER_CONFIG).problems).toEqual([]);
+        });
       }
     }
   }

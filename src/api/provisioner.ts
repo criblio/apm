@@ -15,7 +15,7 @@
  * name, duplicate id, id prefix), so there is no `validate`.
  */
 import {
-  reconcile as fwReconcile,
+  applyProvisioningActions,
   planOnly as fwPlanOnly,
   unprovisionAll as fwUnprovisionAll,
   type HttpClient,
@@ -26,26 +26,21 @@ import {
   SEED_LOOKUPS,
   getProvisioningPlan,
 } from './provisionedSearches';
-import { alertNotifyBindings } from './cellProvisioning';
 
-/**
- * `notifications` binds alert_notify → the cell webhook while server
- * investigations is on (and unbinds it when the reconcile deletes the
- * search). The webhook TARGET depends on where the bearer comes from, so
- * each caller adds `notificationTargets` (see cellProvisioning.ts): the
- * CLI passes it to `reconcile`, Settings to its `<ProvisioningPanel>`.
- */
+import { detachLegacyAlert } from './legacyAlert';
+
 export const APM_PROVISIONER_CONFIG: ProvisionerConfig = {
   prefix: CRIBLAPM_PREFIX,
   plan: getProvisioningPlan,
   seedLookups: SEED_LOOKUPS,
-  notifications: alertNotifyBindings,
 };
 
-export const reconcile = (
-  http: HttpClient,
-  extra: Pick<ProvisionerConfig, 'notificationTargets'> = {},
-) => fwReconcile(http, { ...APM_PROVISIONER_CONFIG, ...extra });
+export async function reconcile(http: HttpClient) {
+  const preview = await planOnly(http);
+  await detachLegacyAlert(http, preview.actions);
+  const applied = await applyProvisioningActions(http, APM_PROVISIONER_CONFIG, preview.actions);
+  return { ...preview, ...applied };
+}
 export const planOnly = (http: HttpClient) => fwPlanOnly(http, APM_PROVISIONER_CONFIG);
 export const unprovisionAll = (http: HttpClient) =>
   fwUnprovisionAll(http, CRIBLAPM_PREFIX);

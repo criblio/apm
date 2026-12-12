@@ -23,11 +23,6 @@ import * as Q from '../api/queries';
 import { entityColor } from '@criblio/app-utils/viz';
 import { listCachedIncidents, readCachedAlertHistory } from '../api/panelCache';
 import { commitHumanIncidentAction, type HumanIncidentAction } from '../api/incidents';
-import {
-  fetchInvestigationReportHeadline,
-  fetchInvestigationStatus,
-  listRecentInvestigations,
-} from '../api/investigationTransport';
 import { useServerInvestigations } from '../hooks/useServerInvestigations';
 import type { IncidentSummary, IncidentTimelineEntry } from '../api/types';
 import type { IncidentSeverity, IncidentStatus } from '../api/generatedEventContract';
@@ -178,14 +173,6 @@ export default function IncidentPage() {
       .catch(() => { /* timeline is best-effort */ });
 
     if (serverInvestigations) {
-      // Correlate via the CELL'S INDEX, not a dataset scan: the index
-      // is one fast HTTP call with complete coverage, while the
-      // -Nh raw scan could exceed the query budget on older incidents
-      // and silently leave this section empty (observed live). The
-      // svc comes from incidentKey ("svc:signal") / alertId
-      // ("auto:health:svc"); the window is open-ended for ongoing
-      // incidents — investigations often conclude well after the last
-      // firing transition.
       const svcOf = (inv: { incidentKey: string; alertId: string }): string => {
         const parts = inv.incidentKey.split(':');
         const key = parts[0] === 'apm' ? parts[1] : parts[0];
@@ -201,7 +188,7 @@ export default function IncidentPage() {
         idle: 'linked',
         cancelled: 'linked',
       };
-      listRecentInvestigations(500)
+      serverInvestigations.listRecentInvestigations(500)
         .then(async (all) => {
           if (cancelled) return;
           const correlated = all.filter((inv) => {
@@ -214,7 +201,7 @@ export default function IncidentPage() {
             let conclusion = '';
             if (inv.status === 'concluded') {
               try {
-                const st = await fetchInvestigationStatus(inv.id);
+                const st = await serverInvestigations.fetchInvestigationStatus(inv.id);
                 const c = st.conclusion as {
                   conclusion?: unknown;
                   headline?: unknown;
@@ -227,7 +214,7 @@ export default function IncidentPage() {
             }
             if (!conclusion && (inv.status === 'concluded' || inv.status === 'idle')) {
               try {
-                conclusion = await fetchInvestigationReportHeadline(inv.id);
+                conclusion = await serverInvestigations.fetchInvestigationReportHeadline(inv.id);
               } catch { /* report is a bonus, the row still renders */ }
             }
             return {
@@ -312,7 +299,7 @@ export default function IncidentPage() {
         event.eventType === 'investigation_linked' && event.investigationId === id);
       let conclusion = '';
       try {
-        conclusion = await fetchInvestigationReportHeadline(id);
+        conclusion = await serverInvestigations.fetchInvestigationReportHeadline(id);
       } catch { /* linked row still renders without its report */ }
       return {
         timeMs: link?.timeMs ?? 0,
@@ -505,7 +492,7 @@ export default function IncidentPage() {
             <p className={s.muted}>
               {serverInvestigations
                 ? 'No auto-investigation has concluded for this incident yet.'
-                : 'Server-side investigations are off — enable them to get automated root-cause findings here.'}
+                : 'Use Investigate to explore the incident with Copilot.'}
             </p>
           )}
         </div>

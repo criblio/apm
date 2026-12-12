@@ -19,36 +19,25 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createNodeHttpClient,
-  listProvisioned,
   type HttpClient,
   type PlanAction,
 } from '@criblio/app-utils/provisioner';
 import { ProvisionPlanError } from '@criblio/app-utils/provision-guard';
-import { removeSavedSearchNotification } from '@criblio/app-utils/notifications';
+import { inspectLegacyAlert } from '../src/api/legacyAlert.js';
 import { reconcile, planOnly } from '../src/api/provisioner.js';
 import { runCanary, EVENT_CONTRACT_PROBE_NAME } from '../src/api/postReconcileCanary.js';
-import {
-  CRIBLAPM_PREFIX,
-} from '../src/api/provisionedSearches.js';
-import {
-  ALERT_NOTIFY_BINDING,
-  ALERT_NOTIFY_SEARCH_ID,
-  cliCellWebhookTargets,
-} from '../src/api/cellProvisioning.js';
 import {
   apply as applyDatasetProvisioning,
   getStatus as getDatasetStatus,
 } from '../src/api/datasetProvisioner.js';
 import { setSearchCadence } from '@criblio/app-utils/cadence';
-import { getCurrentDataset, setCurrentDataset } from '@criblio/app-utils/dataset';
+import { setCurrentDataset } from '@criblio/app-utils/dataset';
 import { setLowVolumeMode } from '../src/api/lowVolumeMode.js';
 import { setMetricsEmit, getMetricsEmit } from '../src/api/metricsEmit.js';
-import { getServerInvestigations, setServerInvestigations } from '../src/api/serverInvestigations.js';
 import { getMetricEmitters } from '../src/api/provisionedSearches.js';
 import { runMetricsBackfill } from '../src/api/metricsBackfill.js';
 import { makeNodeBackfillDeps } from './metricsBackfillDeps.js';
 import type { OAuthConfig } from '@criblio/app-utils/auth';
-import { stageApmInvestigatorConfiguration } from '../src/api/goatTownProvisioning.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
@@ -102,138 +91,9 @@ async function loadAppSettingsFromKV(http: HttpClient): Promise<void> {
       if (typeof settings.metricsEmit === 'boolean') {
         setMetricsEmit(settings.metricsEmit);
       }
-      if (typeof settings.serverInvestigations === 'boolean') {
-        setServerInvestigations(settings.serverInvestigations);
-      }
     }
   } catch {
     // KV not available or empty — defaults already applied above.
-  }
-}
-
-/** GoatTown base URL and the bearer the webhook target sends, from the
- *  environment/.env. Prefer the connected-app credential;
- *  GOATTOWN_WEBHOOK_TOKEN is the legacy installation secret and is no
- *  longer required. */
-function cellEnv(): { cellUrl: string; bearer: string | undefined } {
-  return {
-    cellUrl: process.env.GOATTOWN_URL ?? 'https://goattown-shared.lab.cribl.io',
-    bearer: process.env.GOATTOWN_APP_TOKEN ?? process.env.GOATTOWN_WEBHOOK_TOKEN,
-  };
-}
-
-/**
- * The rest of the alert → cell trigger, after the reconcile has written
- * the webhook target (`notificationTargets`) and bound alert_notify to it
- * (`APM_PROVISIONER_CONFIG.notifications`) — the framework apply path the
- * Settings UI uses too, so CLI and UI stay identical. This stages the agent
- * configuration and pushes source repos. No-op when server investigations
- * are off.
- */
-async function wireCellTrigger(dryRun: boolean): Promise<void> {
-  if (!getServerInvestigations()) return;
-  if (dryRun) {
-    console.log('▶ Cell trigger (dry-run): would ensure webhook target + alert notification');
-    return;
-  }
-  const { cellUrl, bearer } = cellEnv();
-  const adminBearer = process.env.GOATTOWN_ADMIN_TOKEN;
-  // Deliberately admin-token-only. The connected-app gt_a1_ credential is
-  // write-only in KV and injected by the platform proxy; copying it into CI
-  // env to stage from here would leak it for no gain, which .env.example
-  // calls out. A CLI deploy with no admin token therefore stages nothing —
-  // the Settings page is the supported path.
-  if (cellUrl && adminBearer) {
-    // Report and continue. Staging is one step of the trigger wiring, and a
-    // proposal that cannot be staged (no grant on this credential) must not
-    // stop the notification binding that follows.
-    try {
-      const registration = await stageApmInvestigatorConfiguration(cellUrl, getCurrentDataset(), {
-        authorization: `Bearer ${adminBearer}`,
-      });
-      console.log(
-        `▶ APM configuration: staged revision ${registration.revisionId} ` +
-        `(${registration.changes} change(s), ${registration.skills} skills` +
-        `${registration.hasConflicts ? ', conflicts require review' : ''}) — ` +
-        `activate producer ${registration.producer} at ${registration.reviewPath}`,
-      );
-    } catch (err) {
-      console.error(
-        `✗ APM configuration staging failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-  } else {
-    console.log(
-      '▶ APM configuration: left to the Settings page, which stages it with the ' +
-        'connected-app credential from KV. Set GOATTOWN_ADMIN_TOKEN to stage from CI.',
-    );
-  }
-  if (!bearer) {
-    // Not an error. The Settings page is the supported way to provision
-    // this target: it reads the connected-app credential that GoatTown's
-    // console delivers to KV, which the CLI cannot see (the app-scoped KV
-    // needs app context a machine token does not have). A deploy without
-    // the env var is the normal case, not a misconfiguration.
-    console.log(
-      '▶ Notification target: left to the Settings page, which provisions it ' +
-        'from the connected-app credential in KV. Set GOATTOWN_APP_TOKEN only ' +
-        'to provision it from CI.',
-    );
-  }
-
-  // Push source repos to the cell so alert-fired (autonomous)
-  // investigations get the code tools an interactive one carries.
-  //
-  // The CLI CANNOT read the repos the UI stores: the app-settings KV is
-  // app-scoped and a machine token has no app context (GET
-  // /kvstore/settings/app → 400 "App context required"). So the Settings
-  // page is the source of truth (it pushes to the cell on Save), and the
-  // CLI manages repos ONLY from an explicit GOATTOWN_REPOS_JSON env. Absent that env, the
-  // CLI never touches the cell's repo config (so a deploy can't wipe it).
-  const reposEnv = process.env.GOATTOWN_REPOS_JSON;
-  if (!reposEnv) {
-    console.log(
-      '▶ Source repos: left to the UI (Settings → Source repositories → Save). ' +
-        'Set GOATTOWN_REPOS_JSON to manage them from the CLI.',
-    );
-    return;
-  }
-  let repos: Array<{ url: string; name?: string; service?: string; ref?: string }> = [];
-  try {
-    const parsed = JSON.parse(reposEnv) as Array<Record<string, unknown>>;
-    if (Array.isArray(parsed)) {
-      repos = parsed
-        .map((r) => ({
-          url: typeof r.url === 'string' ? r.url.trim() : '',
-          name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : undefined,
-          service: typeof r.service === 'string' && r.service.trim() ? r.service.trim() : undefined,
-          ref: typeof r.ref === 'string' && r.ref.trim() ? r.ref.trim() : undefined,
-        }))
-        .filter((r) => r.url);
-    }
-  } catch {
-    console.error('✗ Source repos: GOATTOWN_REPOS_JSON is not valid JSON — leaving GoatTown config untouched.');
-    return;
-  }
-  if (repos.length === 0) {
-    console.log('▶ Source repos: GOATTOWN_REPOS_JSON has no valid repos — leaving GoatTown config untouched.');
-  } else if (cellUrl && adminBearer) {
-    const resp = await fetch(`${cellUrl.replace(/\/$/, '')}/config/repos`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${adminBearer}`,
-        'x-goattown-user': 'cribl-apm',
-      },
-      body: JSON.stringify({ repos }),
-    });
-    if (resp.ok) {
-      console.log(`▶ Source repos → GoatTown: ${repos.length} from GOATTOWN_REPOS_JSON for alert-fired runs`);
-    } else {
-      console.error(`✗ Source repos → cell failed (${resp.status}): ${(await resp.text()).slice(0, 160)}`);
-    }
-  } else {
-    console.log('▶ Source repos: GOATTOWN_REPOS_JSON set but GOATTOWN_ADMIN_TOKEN missing — skipped push.');
   }
 }
 
@@ -258,35 +118,6 @@ async function main(): Promise<void> {
 
   await loadAppSettingsFromKV(http);
 
-  // The `serverInvestigations` flag lives in APP-SCOPED KV, which this
-  // CLI (a machine token on the unscoped path) can't read — so the
-  // browser "Reconcile" sees it but `npm run provision` wouldn't.
-  //
-  // Explicit env wins: SERVER_INVESTIGATIONS=true provisions the trigger
-  // search + webhook target; `false` forces it off (deletes them).
-  //
-  // When UNSET, do NOT default OFF — that would delete the flag-gated
-  // `criblapm__alert_notify` search out from under a UI that has the
-  // feature ON, and every routine `npm run deploy` would fight the user's
-  // setting (the source of the "searches not provisioned" banner flapping).
-  // Instead, infer the flag from the server's current state so an unset
-  // deploy neither creates nor deletes it.
-  const envFlag = process.env.SERVER_INVESTIGATIONS;
-  const flagExplicit = envFlag === 'true' || envFlag === 'false';
-  if (envFlag === 'true') setServerInvestigations(true);
-  else if (envFlag === 'false') setServerInvestigations(false);
-  else {
-    const current = await listProvisioned(http, CRIBLAPM_PREFIX);
-    const hasNotify = current.some((s) => s.id === `${CRIBLAPM_PREFIX}alert_notify`);
-    setServerInvestigations(hasNotify);
-    if (hasNotify) {
-      console.log(
-        '▶ serverInvestigations: inferred ON — preserving existing alert-notify search ' +
-          '(set SERVER_INVESTIGATIONS=false to remove it)',
-      );
-    }
-  }
-
   // P0.1 tripwire: the framework's plan guard runs inside planOnly() and
   // reconcile() and throws ProvisionPlanError before anything is written
   // (reported by the catch at the bottom). The June 2026 outage chain
@@ -295,6 +126,7 @@ async function main(): Promise<void> {
 
   if (dryRun) {
     const { actions } = await planOnly(http);
+    if (await inspectLegacyAlert(http, actions)) console.log('Would detach the legacy investigation notification.');
     console.log('▶ Provision guard: plan OK');
     if (actions.length === 0) {
       console.log('▶ Provision: nothing to do (all searches up to date)');
@@ -302,7 +134,6 @@ async function main(): Promise<void> {
       console.log(`▶ Provision dry-run: ${actions.length} action(s)`);
       for (const a of actions) console.log(actionLabel(a));
     }
-    await wireCellTrigger(true);
     // Dataset acceleration dry-run
     const status = await getDatasetStatus(http);
     console.log('▶ Dataset acceleration:');
@@ -313,12 +144,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  // The reconcile also ensures the webhook target (only when the bearer is
-  // in the environment) and then binds alert_notify to it, AFTER the search
-  // is written — see wireCellTrigger.
-  const { actions, results, targets, notifications } = await reconcile(http, {
-    notificationTargets: () => cliCellWebhookTargets(cellEnv()),
-  });
+  const { actions, results } = await reconcile(http);
   console.log('▶ Provision guard: plan OK');
   if (actions.length === 0) {
     console.log('▶ Provision: nothing to do (all searches up to date)');
@@ -334,44 +160,6 @@ async function main(): Promise<void> {
     if (failed > 0) {
       console.error(`▶ Provision: ${failed} action(s) failed`);
       process.exit(1);
-    }
-  }
-
-  // Notification target and bindings written by the same apply. A failure
-  // stops the deploy here, as the former direct calls did by throwing.
-  let notifyFailed = 0;
-  for (const t of targets) {
-    if (!t.ok) notifyFailed += 1;
-    console.log(
-      t.ok
-        ? `▶ Notification target: ${t.detail === 'created' ? '+ create' : '~ update'} ${t.targetId}`
-        : `✗ Notification target ${t.targetId}: ${t.error}`,
-    );
-  }
-  for (const n of notifications) {
-    if (!n.ok) notifyFailed += 1;
-    const label = n.searchId === ALERT_NOTIFY_SEARCH_ID ? `${n.searchId} → cell webhook` : n.searchId;
-    if (!n.ok) console.log(`✗ Alert notification ${n.step} ${label}: ${n.error}`);
-    else if (n.step === 'ensure') console.log(`▶ Alert notification: ${n.detail === 'created' ? '+ create' : '~ update'} ${label}`);
-    else if (n.detail !== 'none') console.log(`▶ Notification: removed ${n.detail} (${n.searchId} deleted)`);
-  }
-  if (notifyFailed > 0) {
-    console.error(`▶ Provision: ${notifyFailed} notification step(s) failed`);
-    process.exit(1);
-  }
-
-  // The rest of the alert → cell trigger (or its explicit teardown).
-  if (getServerInvestigations()) {
-    await wireCellTrigger(false);
-  } else if (flagExplicit) {
-    // Explicit disable: remove the notification binding (the search
-    // itself is removed by the reconcile above). Best-effort, as before,
-    // but a failed DELETE is now reported instead of logged as removed.
-    try {
-      const outcome = await removeSavedSearchNotification(http, ALERT_NOTIFY_BINDING);
-      console.log(`▶ Alert notification: ${outcome === 'deleted' ? 'removed' : 'already absent'} (server investigations off)`);
-    } catch (err) {
-      console.error(`✗ Alert notification: removal failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

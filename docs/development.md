@@ -32,9 +32,8 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   `npm run security:static`, `npm run package` and `npm run inspect:pack`
   for release changes. Validate UI through Playwright in a test workspace.
   Include constrained access, empty data, and interrupted requests.
-- The GoatTown integration uses the external proxy. Review both proxy
-  manifests, encrypted KV injection and the data sent to the service.
-  See [server-side investigations](server-side-investigations.md).
+- The package requires empty external proxies and no policies. See
+  [investigation retirement](server-side-investigations.md) for upgrades.
 
 ## Updating the scaffold
 
@@ -64,3 +63,21 @@ existing installations. Check App user sharing and the installed API mode.
 installs the archive and reconciles searches. Confirm the intended
 workspace before running it. Preview reconciliation with
 `npm run provision -- --dry`. Keep CLI credentials out of the iframe.
+
+## App lifecycle
+
+The CLI builds the UI and three backend bundles as part of `npm run package`.
+The lifecycle endpoint accepts POST from Settings and a 15-minute UTC schedule.
+On first access it initializes the fixed `lifecycle/status` KV marker. On upgrade
+the hook records the bundled version. A later call can complete a missed update.
+An incompatible schema or inaccessible KV leaves existing data intact. Verify the
+record and app-backend.log before retrying. This marker is advisory and never
+authorizes work. Search reconciliation still runs through the CLI or Settings.
+Uninstall logs retention of shared resources and leaves app KV teardown to Cribl.
+
+CI checks the backend deployment status separately from the version returned
+to the iframe. For a disposable workspace, install without provisioning, wait
+for the first schedule without opening Settings and inspect the lifecycle key.
+Upgrade, then test a missed hook by restoring an older valid marker in the test
+installation and selecting Check backend. Uninstall only the disposable app
+and verify that shared resources and customer notifications are unchanged.

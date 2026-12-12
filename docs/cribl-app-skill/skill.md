@@ -135,8 +135,7 @@ the trigger). Declare notification targets and bindings on the shared
 the searches, targets before bindings. Never create a target in
 `ProvisioningPanel`'s `afterReconcile`: it runs after the bindings, so a
 binding to a target it creates had no target on first apply. Keep
-`afterReconcile` for steps outside Cribl (APM stages its GoatTown
-configuration there).
+`afterReconcile` for steps outside Cribl. APM no longer provisions external triggers.
 
 **Feature-flag-gated searches vs. an unreadable CLI flag.** When a
 plan item is gated on an app-scoped KV flag the machine-token CLI can't

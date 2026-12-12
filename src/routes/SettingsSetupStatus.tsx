@@ -15,6 +15,8 @@ import {
   getStatus as getDatasetStatus,
   type DatasetProvisioningStatus,
 } from '../api/datasetProvisioner';
+import { retiringAlert } from '../api/legacyAlert';
+import LifecycleStatus from './LifecycleStatus';
 import s from './SettingsSetupStatus.module.css';
 
 interface CheckState {
@@ -23,7 +25,7 @@ interface CheckState {
   detail: string;
 }
 
-export default function SettingsSetupStatus() {
+export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boolean) => void }) {
   const [searches, setSearches] = useState<CheckState>({
     loading: true,
     ok: false,
@@ -42,14 +44,16 @@ export default function SettingsSetupStatus() {
     void planOnly(http)
       .then(({ actions }) => {
         if (cancelled) return;
+        const legacy = retiringAlert(actions);
+        onPlan(legacy);
         const missing = actions.filter(
           (a: PlanAction) => a.kind === 'create' || a.kind === 'update',
         );
         setSearches({
           loading: false,
-          ok: missing.length === 0,
+          ok: !legacy && missing.length === 0,
           detail:
-            missing.length === 0
+            legacy ? 'Retire the legacy investigation trigger before provisioning' : missing.length === 0
               ? 'All scheduled searches provisioned'
               : `${missing.length} action${missing.length === 1 ? '' : 's'} pending`,
         });
@@ -90,7 +94,7 @@ export default function SettingsSetupStatus() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [onPlan]);
 
   const allOk = searches.ok && dataset.ok && !searches.loading && !dataset.loading;
 
@@ -101,14 +105,13 @@ export default function SettingsSetupStatus() {
           Setup status
         </h2>
         <p className={s.subtitle}>
-          The two install steps Cribl APM needs the first time it's
-          loaded against a fresh workspace. Both must succeed before
-          the rest of the app reads cached data instead of running
-          everything live.
+          The app backend checks its own KV record. Scheduled searches and
+          dataset acceleration are provisioned separately for cached results.
         </p>
       </header>
 
       <ul className={s.checks}>
+        <LifecycleStatus />
         <CheckRow
           state={searches}
           label="Scheduled searches"

@@ -77,6 +77,7 @@ jobs:
           test -n "$CRIBL_CLIENT_ID"
           test -n "$CRIBL_CLIENT_SECRET"
           npm run deploy -- --artifact build/apm-*.tgz
+          npx tsx scripts/waitForBackend.ts
       - name: Smoke test the candidate through the real Cribl host
         if: steps.live.outputs.available == 'true'
         env:

@@ -58,15 +58,6 @@ error-rate spikes, latency regressions, traffic drops, and silent
 services — and related alerts collapse automatically into **Incidents**,
 the unit you drill into from the Alerts page.
 
-### 5. (Optional) Turn on server-side investigations
-
-With shared GoatTown configured, every fired alert gets an
-autonomous AI investigation. APM correlates the resulting root cause,
-evidence, remediation, and transcript with the incident. See
-**[docs/server-side-investigations.md](docs/server-side-investigations.md)**
-for setup; without it, everything above still works and the
-**Investigate** page runs interactively in your browser session.
-
 ## What you get
 
 - **Overview** — system health at a glance: detected issues, golden
@@ -86,11 +77,8 @@ for setup; without it, everything above still works and the
   timeline humans annotate directly (notes, status, severity,
   close/reopen).
 - **Errors** — error-class rollup with noise filtering.
-- **Investigate** — the AI investigator: seed a symptom (or launch
-  from an alert or incident) and it walks the data — and optionally
-  the service's source code — to a root cause. Runs in GoatFarm when
-  [server-side investigations](docs/server-side-investigations.md) are
-  configured, in-browser otherwise.
+- **Investigate** — open Copilot from an alert or incident, or ask a question
+  in your browser. Review the proposed queries and findings before acting.
 
 ## Access and data
 
@@ -100,10 +88,9 @@ scheduled searches, lookups, dataset configuration and any enabled
 notifications. If a request returns 403, ask an administrator to check
 product permissions and the installed app’s Strict mode setting.
 
-Optional AI investigations can send diagnostic context to the shared
-GoatTown service at `goattown-shared.lab.cribl.io`. Review external access,
-repository scope and data sensitivity before enabling it. Store the
-connected-app token in encrypted KV. Review AI findings before acting.
+Autonomous investigations are disabled. APM declares no external proxy
+destinations. See [upgrade and cleanup](docs/server-side-investigations.md)
+for workspaces that used the former integration.
 
 Share links under `/apps/a/apm/` with members who have access. Safari
 opens the app entry screen when following a shared link.

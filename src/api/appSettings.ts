@@ -22,12 +22,10 @@ import {
 } from '@criblio/app-utils/settings';
 import { setCurrentDataset } from '@criblio/app-utils/dataset';
 import { setSearchCadence } from '@criblio/app-utils/cadence';
-import type { SourceRepo } from './investigationTransport';
 import { setStreamFilterEnabled } from './streamFilter';
 import { setLowVolumeMode } from './lowVolumeMode';
 import { setMetricsRead } from './metricsRead';
 import { setMetricsEmit } from './metricsEmit';
-import { setServerInvestigations } from './serverInvestigations';
 
 export const SETTINGS_KEY = 'settings/app';
 
@@ -62,22 +60,12 @@ export interface AppSettings {
    *  store first and fall back to $vt_results / live. On by default;
    *  read per-render, so no re-provision needed to toggle. */
   metricsRead?: boolean;
-  /** Server-side investigations: when true, firing alerts trigger an
-   *  autonomous investigation on the server-side investigator cell, and
-   *  the Alerts page shows investigation badges/drill-ins. Off by
-   *  default (dark). Provision-time for the trigger search (re-provision
-   *  after toggling). Design: docs/research/server-investigations/design.md. */
-  serverInvestigations?: boolean;
-  /** Source repos the server-side agent may check out to inspect code
-   *  when telemetry narrows to a service. Threaded into interactive
-   *  investigations; `service: '*'`/omitted = monorepo catch-all. */
-  sourceRepos?: SourceRepo[];
   [k: string]: unknown;
 }
 
-/** Pre-v0.12 settings that were exposed without a runtime consumer.
+/** Retired settings that were exposed without a runtime consumer.
  *  Every save removes them from the stored object. */
-const RETIRED_KEYS = ['alertNotificationTargets', 'forceUserOriginators', 'forceServiceOriginators'] as const;
+const RETIRED_KEYS = ['alertNotificationTargets', 'forceUserOriginators', 'forceServiceOriginators', 'serverInvestigations'] as const;
 
 /** The saved settings; `{}` when nothing has been saved. Throws `KvError`
  *  when the read did not reach the store. */
@@ -108,7 +96,7 @@ export async function saveAppSettings(partial: AppSettings): Promise<void> {
  * Each flag is applied only when the stored value says so, so a missing
  * field keeps that flag's own default: the stream filter turns off only
  * on an explicit `false`, low-volume mode turns on only on an explicit
- * `true`, and the metrics and server-investigation flags take any stored
+ * `true`, and the metrics flags take any stored
  * boolean.
  */
 export function applyAppSettings(settings: AppSettings | null): void {
@@ -131,9 +119,6 @@ export function applyAppSettings(settings: AppSettings | null): void {
   }
   if (typeof settings.metricsEmit === 'boolean') {
     setMetricsEmit(settings.metricsEmit);
-  }
-  if (typeof settings.serverInvestigations === 'boolean') {
-    setServerInvestigations(settings.serverInvestigations);
   }
 }
 

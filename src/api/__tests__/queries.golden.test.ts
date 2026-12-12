@@ -67,7 +67,6 @@ const BUILDERS: Array<{ id: string; call: () => string }> = [
   { id: 'alertHistory',                  call: () => Q.alertHistory() },
   { id: 'investigationEvents (all)',     call: () => Q.investigationEvents() },
   { id: 'investigationEvents (scoped)',  call: () => Q.investigationEvents(50, 'test-svc') },
-  { id: 'alertNotify',                   call: () => Q.alertNotify() },
   { id: 'incidentGrouper',               call: () => Q.incidentGrouper() },
   { id: 'incidentStateFold',             call: () => Q.incidentStateFold() },
   { id: 'incidentEvents (all)',          call: () => Q.incidentEvents() },
