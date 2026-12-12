@@ -8,6 +8,15 @@ OpenTelemetry data landing in Cribl Search. It runs as a sandboxed
 APM reads an existing OpenTelemetry dataset. It stores settings in
 app-scoped KV and provisions Search resources for derived results and alerts.
 
+## Permissions for the saved-search preview
+
+APM requests GET access to the workspace saved-search collection. This
+temporary permission applies to the app UI and all backend functions.
+Members using APM may gain access to unrelated saved-search definitions,
+including query text. Review the audience before installing or sharing.
+The lifecycle preview reports counts only. Provisioning changes still
+require the permissions of the person or CLI applying them.
+
 ## Getting started
 
 Four steps from install to your services on screen.

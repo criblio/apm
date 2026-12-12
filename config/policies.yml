@@ -1,0 +1,4 @@
+# Temporary collection read for the lifecycle preview. Applies app-wide.
+policies:
+  - object: /m/default_search/search/saved
+    actions: [GET]

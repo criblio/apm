@@ -1,7 +1,7 @@
 {
   "name": "apm",
   "private": true,
-  "version": "0.19.1",
+  "version": "0.19.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,8 +13,8 @@
     "audit": "node scripts/audit.mjs",
     "security:static": "cribl-app-security",
     "release:evidence": "cribl-app-release-evidence --require-empty-proxies",
-    "inspect:pack": "cribl-app-inspect --require-empty-proxies",
-    "deploy": "cribl-app-deploy --require-empty-proxies --require-no-policies",
+    "inspect:pack": "cribl-app-inspect --require-empty-proxies --only-get-policy /m/default_search/search/saved",
+    "deploy": "cribl-app-deploy --require-empty-proxies --only-get-policy /m/default_search/search/saved",
     "provision": "tsx scripts/provision.ts",
     "browser:smoke": "node scripts/browser-smoke.js",
     "test": "vitest run",
@@ -44,7 +44,7 @@
   "devDependencies": {
     "@capra/dx-tokens-postcss-plugin": "^0.4.0",
     "@cribl/apps": "1.4.0",
-    "@criblio/app-tooling": "^0.4.2",
+    "@criblio/app-tooling": "^0.5.1",
     "@eslint/js": "^9.39.4",
     "@playwright/test": "^1.59.1",
     "@types/d3-array": "^3.2.2",

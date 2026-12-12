@@ -32,7 +32,7 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   `npm run security:static`, `npm run package` and `npm run inspect:pack`
   for release changes. Validate UI through Playwright in a test workspace.
   Include constrained access, empty data, and interrupted requests.
-- The package requires empty external proxies and no policies. See
+- The package requires empty external proxies and one saved-search GET policy. See
   [investigation retirement](server-side-investigations.md) for upgrades.
 
 ## Updating the scaffold
@@ -47,8 +47,12 @@ From a clean commit, run `npx @cribl/apps@latest upgrade`, then `npm install`.
 Review both managed instruction blocks, Vite changes, the lockfile, the
 CLI engine requirement and the generated scaffold marker. The CLI release
 and scaffold version can differ. Keep the Search-specific dedupe list.
-Do not ship sample functions, schedules or grants. APM's deploy check
-rejects policies. Review authorization changes separately with an admin.
+Do not ship sample functions, schedules or grants. The inspector verifies the
+packaged policy and deploy also verifies the server preinstall response.
+Both require exactly GET on `/m/default_search/search/saved`. The collection
+read applies across the app and may reveal unrelated definitions to members.
+Replace it with installation-scoped access when available. Keep the current
+authorization mode and avoid adding job, item or mutation grants. Review authorization changes separately with an admin.
 Repeat the checks above and test Live Preview. See the
 [Builder Guide](https://docs.cribl.io/apps/builder-guide/).
 
