@@ -5,6 +5,10 @@ description: Inspect the Cribl APM staging workspace — run KQL via the Cribl M
 
 # apm-staging — how to see what staging is doing
 
+Follow AGENTS.md for runtime behavior. Browser storage and credentials
+below belong to the host test session. Never use them in iframe code or
+include tokens or session state in logs, screenshots or PRs.
+
 Two distinct tasks, two distinct tools:
 
 1. **Need data** (counts, query results, attribute values): use the

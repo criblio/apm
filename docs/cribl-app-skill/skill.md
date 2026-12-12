@@ -3,54 +3,20 @@
 Use this skill when working on Cribl Search App packs (Vite + React
 + TypeScript apps that run inside the Cribl Search iframe).
 
-## Platform rules
+## Before changing the app
 
-### Fetch proxy
-The Cribl host wraps `window.fetch()` to:
-- Inject auth headers (your app never handles tokens)
-- Rewrite pack-scoped URLs to the correct API endpoint
-- Route external domain calls through `proxies.yml`
-- Apply a 30-second timeout
+Use the app's managed AGENTS.md and the [Builder Guide](https://docs.cribl.io/apps/builder-guide/)
+for the current runtime, Capra, permissions and packaging contract.
+Check the [API Reference](https://docs.cribl.io/cribl-as-code/api-reference/)
+and use `/m/default_search/search/` for Search. Treat the observations
+below as version-dependent. Reproduce them on the target workspace.
 
-### proxies.yml
-Every external domain your app calls must be declared in
-`config/proxies.yml` with path allowlists and header injection.
-Calls to undeclared domains return a JSON error, not a network error.
-
-**The `local/`-override trap (cost hours, 2026-08-14).** The pack ships
-`proxies.yml` to `default/`, but the platform stores the effective grant
-in a per-app **`local/`** override that shadows it. Symptoms: the runtime
-says `Domain X is not declared in proxies.yml` even though the pack (and
-`GET /apps/<id>/proxies` on a *fresh* app id) is correct, while the
-existing app id keeps serving a stale grant.
-- `GET /apps/<id>/proxies` shows the **effective** (local-wins) config,
-  not your pack's `default/`. If it doesn't match your `proxies.yml`,
-  a stale local override is in play.
-- Redeploy (PATCH upgrade) does **not** re-read proxies; even a
-  `DELETE /apps/<id>` + fresh install pulled the old grant back — the
-  override survives on disk keyed to the app id. Proxies are **not**
-  API-writable (`PATCH /apps/<id>/proxies` → 404), and the framework
-  `inspect` blocks shipping a `local/` file in the pack.
-- Confirm by deploying under a **throwaway app id**: a brand-new id gets
-  the correct grant from the pack. Fix = clear the app's stale on-disk
-  `local/` config server-side (or Cribl support), then reinstall.
-
-### Globals
-- `window.CRIBL_API_URL` — full URL to `/api/v1` (injected by host)
-- `window.CRIBL_BASE_PATH` — React Router basename (e.g., `/app-ui/mypack/`)
-
-### React Router
-Always use `basename={window.CRIBL_BASE_PATH}` on `<BrowserRouter>`.
-
-### Route conflicts
-Avoid `/settings` in pack routes — the Cribl host shell intercepts
-paths containing "settings".
-
-### KV store
-Pack-scoped key-value store at `CRIBL_API_URL + '/kvstore/...'`.
-- Use `content-type: text/plain` for PUT (JSON content-type causes
-  the value to be served back as `[object Object]`)
-- 404 on missing keys — normalize to `null`
+Store settings as text in app-scoped KV. Parse and validate on read,
+treat missing keys separately from permission or network failures, and
+wait for hydration before saving. Namespace member preferences by
+`getCriblUser()` ID. Write credentials individually with `?encrypted=true`.
+For proxy denials, compare the packaged manifest with App Settings →
+External API Access and organization policy before changing grants.
 
 ### Notification targets
 Product-level notification targets (Slack, PagerDuty, email, webhooks)
@@ -145,17 +111,6 @@ working trigger — re-align both sides after any receiver redeploy.
   only visible within the search window — pause the search longer than
   that and the fold restarts from the delta.
 
-## Sandboxed iframe constraints
-
-- **No `allow-downloads`** — can't trigger file downloads via
-  `<a download>`
-- **No `allow-popups`** — `window.open()` blocked
-- **CSP blocks `blob:` URLs for images** — use `data:` URLs instead
-- **Cross-origin frame access blocked** — don't use `html2canvas` or
-  libraries that traverse `window.parent`
-- **DOM-to-PNG**: use SVG foreignObject with inline styles. Clone the
-  DOM, inline all computed styles, serialize to SVG, render to canvas.
-
 ## Scheduled search patterns
 
 ### Provisioning
@@ -241,17 +196,15 @@ restart, no visual movement.
 ## Testing patterns
 
 ### CI
-Run unit tests (Vitest), type checking (tsc --noEmit), and build
+Run unit tests (Vitest), type checking (tsc -b), and build
 on every push/PR via GitHub Actions.
 
 ### Playwright (e2e)
-- Auth via `installCriblHostGlobals(page)` which injects
-  `CRIBL_BASE_PATH`, `CRIBL_API_URL`, and a Bearer token fetch
-  wrapper via `addInitScript`
-- Navigate with a helper function that prepends the pack base path
-- Can't navigate directly to sub-routes (server returns 404) —
-  must load the base path first, then use React Router navigation
-  or click nav links
+Use the project's authenticated host helpers for deployed tests. Keep
+mock globals and token wrappers confined to test fixtures. Validate
+navigation inside the iframe and reload the public host link separately.
+Test downloads and new tabs in the target browser. Fetch external images
+through the proxy for canvas use. Avoid traversing the parent DOM.
 
 ### KQL assertions
 Use a `runQuery()` helper for server-side validation in tests:

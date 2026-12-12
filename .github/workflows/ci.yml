@@ -7,7 +7,8 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Playwright 1.59 lacks Chromium dependencies for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     # The live portion of this job upgrades one owner-approved shared
     # workspace. Never allow two candidates to reconcile or canary it at once.
     concurrency:

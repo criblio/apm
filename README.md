@@ -5,9 +5,8 @@ traces, dependency maps, and AI-driven root-cause investigation — over
 OpenTelemetry data landing in Cribl Search. It runs as a sandboxed
 [Cribl App Platform](AGENTS.md) app inside your Cribl Cloud workspace.
 
-Cribl APM is a **UI over data you already have** — it doesn't ingest or
-store anything. You point it at a Cribl Search dataset that's receiving
-OpenTelemetry traces, logs, and metrics.
+APM reads an existing OpenTelemetry dataset. It stores settings in
+app-scoped KV and provisions Search resources for derived results and alerts.
 
 ## Getting started
 
@@ -30,8 +29,8 @@ stands up the OpenTelemetry Demo and ships it into Cribl Cloud.
 
 1. Download `apm-<version>.tgz` from the
    [Releases page](https://github.com/criblio/apm/releases).
-2. In your Cribl Cloud workspace, upload it via the **Apps** UI.
-3. The app appears in your workspace nav at **`/apps/apm`**.
+2. Ask a workspace administrator to use **Apps → Add App → Import from File** for a new install or **Upgrade** for an existing app.
+3. Grant members **App user** access and open the app from **Apps**.
 
 ### 3. Point it at your data and provision
 
@@ -93,11 +92,21 @@ for setup; without it, everything above still works and the
   [server-side investigations](docs/server-side-investigations.md) are
   configured, in-browser otherwise.
 
-## Notes
+## Access and data
 
-- **Shareable URLs**: the host router flattens externally-pasted deep
-  links (e.g. `/apps/apm/trace/abc`) to the default page. Navigate inside
-  the app instead — tabs, clicks, and back/forward all work.
+A fresh installation uses member permissions. Members need access to
+Search and the selected dataset. Setup also needs permission to manage
+scheduled searches, lookups, dataset configuration and any enabled
+notifications. If a request returns 403, ask an administrator to check
+product permissions and the installed app’s Strict mode setting.
+
+Optional AI investigations can send diagnostic context to the shared
+GoatTown service at `goattown-shared.lab.cribl.io`. Review external access,
+repository scope and data sensitivity before enabling it. Store the
+connected-app token in encrypted KV. Review AI findings before acting.
+
+Share links under `/apps/a/apm/` with members who have access. Safari
+opens the app entry screen when following a shared link.
 
 ## Developing
 
