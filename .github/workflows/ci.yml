@@ -59,9 +59,10 @@ jobs:
         run: |
           echo "::warning title=Live validation skipped::No credentials for the shared validation workspace, so the deploy and live smoke tests did not run. Lint, unit tests, type-check, audit and packaging still ran."
 
-      - name: Install browser for live Cribl smoke tests
-        if: steps.live.outputs.available == 'true'
+      - name: Install browser for local and live tests
         run: npx playwright install --with-deps chromium
+      - name: Exercise the local UI with simulated API responses
+        run: npx playwright test --config playwright.local.config.ts
       - name: Upgrade the shared validation workspace with the exact candidate
         if: steps.live.outputs.available == 'true'
         env:

@@ -1,6 +1,6 @@
 import type { Page } from 'playwright-core';
 import { setFlag, allOff } from '../tests/helpers/flagd.js';
-import { apmFrame, runQuery } from '../tests/helpers/apmApp.js';
+import { apmFrame, investigationPrompt, runQuery } from '../tests/helpers/apmApp.js';
 import {
   INCIDENT_APP_PRODUCER,
   incidentEventCommitQuery,
@@ -286,15 +286,7 @@ async function runInvestigator(
     // Inner-frame URL changes aren't observable via page.waitForURL —
     // wait on the composer instead.
 
-    // Two composer generations: the legacy in-browser agent
-    // ("Ask me to investigate…") and the server-investigations
-    // composer ("e.g. Why is the checkout service throwing errors?").
-    // Match either so the harness works with the flag on or off.
-    const composer = apm
-      .locator(
-        'textarea[placeholder*="Ask me to investigate"], textarea[placeholder*="Why is the checkout service"]',
-      )
-      .first();
+    const composer = investigationPrompt(apm);
     const composerVisible = await composer
       .waitFor({ state: 'visible', timeout: 30_000 })
       .then(() => true)
