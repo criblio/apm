@@ -17,3 +17,15 @@ Incident and Investigate. Preserve the immutable Search evaluator.
 - Live CI upgrades the existing validation app. Fresh installation, missed
   hook and uninstall are simulated locally. Never uninstall shared APM for
   a lifecycle test. Backend status does not imply Search reconciliation.
+
+## Staging evidence
+
+[The initial deployment](https://github.com/criblio/apm/actions/runs/49028487005)
+installed 0.19.0. The backend reported success, 34 searches remained and both
+the legacy binding and trigger were absent. The host returned the expected
+backend version on recheck and exposed the browser Copilot prompt. The
+navigation test referenced a removed title constant after testing each
+top-level page. The follow-up restores that test constant without changing
+the deployed code.
+
+![Staging setup checks](screenshots/2026-12-12-apm-lifecycle/setup.png)

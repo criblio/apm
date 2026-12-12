@@ -7,7 +7,7 @@ interface RouteCase {
   role?: 'heading' | 'button' | 'tab';
 }
 
-
+const INVESTIGATE_TITLE = 'Copilot Investigation';
 const ROUTES: RouteCase[] = [
   { nav: 'Overview', content: 'Overview', role: 'heading' },
   { nav: 'Services', content: 'Services', role: 'heading' },
@@ -17,7 +17,7 @@ const ROUTES: RouteCase[] = [
   { nav: 'Metrics', content: 'Metrics', role: 'heading' },
   { nav: 'Alerts', content: 'Alerts', role: 'heading' },
   { nav: 'Errors', content: 'Errors', role: 'heading' },
-  { nav: 'Investigate', content: 'Copilot Investigation' },
+  { nav: 'Investigate', content: INVESTIGATE_TITLE },
   { nav: 'Configuration', content: 'Setup status' },
 ];
 
