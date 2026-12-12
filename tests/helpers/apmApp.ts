@@ -56,6 +56,14 @@ export async function gotoApm(page: Page, inAppPath = '/'): Promise<void> {
   await gotoApp(page, APM_APP_ID, { appPath: APM_APP_PATH, path: inAppPath });
 }
 
+/** Capra editor, legacy textarea, or server investigation composer. */
+export function investigationPrompt(root: Page | FrameLocator) {
+  return root
+    .getByLabel('Investigation prompt', { exact: true })
+    .or(root.getByPlaceholder(/Ask me to investigate|Why is the checkout service/))
+    .first();
+}
+
 /** FrameLocator rooted in the APM iframe; every in-app locator goes through it. */
 export function apmFrame(page: Page): FrameLocator {
   return appFrame(page, APM_APP_ID);

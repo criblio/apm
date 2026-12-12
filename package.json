@@ -1,7 +1,7 @@
 {
   "name": "apm",
   "private": true,
-  "version": "0.18.2",
+  "version": "0.18.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -26,11 +26,11 @@
     "generate:goattown-config": "tsx scripts/generate-goattown-config.ts"
   },
   "dependencies": {
-    "@capra/core": "^1.5.0",
-    "@capra/icons": "^1.6.0",
-    "@capra/theme": "^1.2.0",
+    "@capra/core": "^1.24.1",
+    "@capra/icons": "^1.11.2",
+    "@capra/theme": "^2.0.2",
     "@criblio/agent-protocol": "^0.5.0",
-    "@criblio/app-utils": "^0.12.4",
+    "@criblio/app-utils": "^0.13.0",
     "d3-array": "^3.2.4",
     "d3-force": "^3.0.0",
     "d3-scale": "^4.0.2",
@@ -44,7 +44,7 @@
     "react-router-dom": "^7.18.2"
   },
   "devDependencies": {
-    "@capra/dx-tokens-postcss-plugin": "^0.3.0",
+    "@capra/dx-tokens-postcss-plugin": "^0.4.0",
     "@cribl/apps": "1.4.0",
     "@criblio/app-tooling": "^0.4.2",
     "@eslint/js": "^9.39.4",

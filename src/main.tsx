@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 // (component styles), then icons (icon font + classes). Our own
 // base.css comes last so anything we override stays on top.
 import '@capra/theme/base.css';
+import '@capra/theme/fonts.css';
 import '@capra/core/styles.css';
 import '@capra/icons/styles.css';
 import './styles/base.css';

@@ -31,7 +31,7 @@
 
 import { test, expect } from '@playwright/test';
 import { setFlag, allOff } from '../helpers/flagd';
-import { installApmHostGlobals, gotoApm } from '../helpers/apmApp';
+import { installApmHostGlobals, gotoApm, investigationPrompt } from '../helpers/apmApp';
 
 const TEST_TIMEOUT_MS = 12 * 60 * 1000;
 const TELEMETRY_WAIT_MS = 3 * 60 * 1000;
@@ -231,9 +231,9 @@ test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigato
       await page.waitForURL(/\/investigate/, { timeout: 15_000 });
       await page.waitForLoadState('domcontentloaded');
 
-      const composer = page.locator('textarea[placeholder*="Ask me to investigate"]');
+      const composer = investigationPrompt(page);
       await expect
-        .soft(composer, 'Investigator should render a composer textarea')
+        .soft(composer, 'Investigator should render a composer')
         .toBeVisible({ timeout: 15_000 });
 
       if (!(await composer.isVisible().catch(() => false))) return;
