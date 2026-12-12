@@ -32,9 +32,8 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   `npm run security:static`, `npm run package` and `npm run inspect:pack`
   for release changes. Validate UI through Playwright in a test workspace.
   Include constrained access, empty data, and interrupted requests.
-- The GoatTown integration uses the external proxy. Review both proxy
-  manifests, encrypted KV injection and the data sent to the service.
-  See [server-side investigations](server-side-investigations.md).
+- The package requires empty external proxies and no policies. See
+  [investigation retirement](server-side-investigations.md) for upgrades.
 
 ## Updating the scaffold
 

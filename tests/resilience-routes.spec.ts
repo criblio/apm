@@ -7,11 +7,6 @@ interface RouteCase {
   role?: 'heading' | 'button' | 'tab';
 }
 
-// The Investigator page's title depends on the `serverInvestigations`
-// flag — "Copilot Investigation" (client) vs "Cribl APM Copilot"
-// (server-side composer) — so match either. This test only cares that
-// the route renders content, not which mode it's in.
-const INVESTIGATE_TITLE = /Copilot Investigation|Cribl APM Copilot/;
 
 const ROUTES: RouteCase[] = [
   { nav: 'Overview', content: 'Overview', role: 'heading' },
@@ -22,7 +17,7 @@ const ROUTES: RouteCase[] = [
   { nav: 'Metrics', content: 'Metrics', role: 'heading' },
   { nav: 'Alerts', content: 'Alerts', role: 'heading' },
   { nav: 'Errors', content: 'Errors', role: 'heading' },
-  { nav: 'Investigate', content: INVESTIGATE_TITLE },
+  { nav: 'Investigate', content: 'Copilot Investigation' },
   { nav: 'Configuration', content: 'Setup status' },
 ];
 

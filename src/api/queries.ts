@@ -973,29 +973,6 @@ export function investigationEvents(limit = 200, service?: string): string {
     | limit ${safeLimit}`;
 }
 
-/**
- * Trigger query for the server-side investigator. Selects the firing
- * alert events in the search's window (run with `earliest=-15m`) and
- * projects both the legacy APM-cell fields and GoatFarm's generic
- * trigger vocabulary. This keeps rollback possible while selecting the
- * registered APM agent on GoatFarm. Canaries excluded.
- */
-export function alertNotify(): string {
-  return `${datasetClause()}
-    | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
-    | where record_kind == "evaluation"
-    | where event_type == "firing"
-    | where isnull(is_canary) or tostring(is_canary) != "true"
-    | summarize _time=max(_time)
-      by event_id, alert_id, svc, signal_type, curr_error_rate, fire_count
-    | project agent="apm-investigator", eventId=tostring(event_id),
-              subject=tostring(alert_id), group=strcat("apm:", tostring(svc), ":", tostring(signal_type)),
-              summary=strcat("Investigate the firing ", tostring(signal_type), " alert for service ", tostring(svc), "."),
-              event_id, alert_id, svc, signal_type, curr_error_rate, fire_count, _time
-    | sort by _time desc
-    | limit 50`;
-}
-
 // ── Incidents (P4.4 Phase 1) ─────────────────────────────────
 //
 // Alerts→incidents grouping + state fold, entirely Cribl-Search-

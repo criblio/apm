@@ -10,6 +10,7 @@ test('Copilot accepts a question, displays the reply and starts fresh', async ({
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path.endsWith('/kvstore/settings/app')) return route.fulfill({ json: { serverInvestigations: true } });
     if (path.endsWith('/ai/q/agents/local_search')) {
       prompts.push(request.postData() ?? '');
       const reply = { role: 'assistant', content: 'Checkout latency is stable.' };
@@ -24,7 +25,7 @@ test('Copilot accepts a question, displays the reply and starts fresh', async ({
     return route.fulfill({ json: {} });
   });
 
-  await page.goto('/investigate');
+  await page.goto('/investigate?investigation=legacy');
   const welcome = page.getByText('Cribl APM Copilot', { exact: true });
   await expect(welcome).toBeVisible();
   await expect(page.getByText('Which services have elevated error rates right now?')).toBeVisible();

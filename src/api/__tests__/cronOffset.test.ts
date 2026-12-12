@@ -16,13 +16,11 @@ import {
 } from '@criblio/app-utils/cadence';
 import { offsetCron } from '@criblio/app-utils/cadence';
 import { getProvisioningPlan } from '../provisionedSearches';
-import { setServerInvestigations } from '../serverInvestigations';
 
 setCurrentDataset('otel');
 
 afterEach(() => {
   setSearchCadence(DEFAULT_CADENCE);
-  setServerInvestigations(false);
 });
 
 /** Expected dependent crons per cadence, offsets 1..4. */
@@ -102,15 +100,13 @@ describe('offsetCron', () => {
 describe('dependent search crons in the provisioning plan', () => {
   const DEPENDENTS: Array<[string, number]> = [
     ['criblapm__home_alerts', 1],
-    ['criblapm__alert_notify', 2],
     ['criblapm__incident_grouper', 3],
     ['criblapm__incidents_state', 4],
   ];
 
   for (const { value } of CADENCE_OPTIONS) {
-    it(`${value}: evaluator/notify/grouper/fold get offsets +1..+4`, () => {
+    it(`${value}: evaluator/grouper/fold keep their offsets`, () => {
       setSearchCadence(value);
-      setServerInvestigations(true); // notify only exists when on
       const byId = new Map(getProvisioningPlan().map((s) => [s.id, s.schedule.cronSchedule]));
       for (const [id, k] of DEPENDENTS) {
         expect(byId.get(id), id).toBe(EXPECTED[value][k - 1]);
@@ -124,14 +120,13 @@ describe('dependent search crons in the provisioning plan', () => {
   it('orders dependents strictly after their producer when the cadence has room (5m, 10m)', () => {
     for (const value of ['5m', '10m']) {
       setSearchCadence(value);
-      setServerInvestigations(true);
       const byId = new Map(getProvisioningPlan().map((s) => [s.id, s.schedule.cronSchedule]));
       const first = (id: string) => firingMinutes(byId.get(id)!)[0];
       const chain = [
         'criblapm__home_service_summary',
         ...DEPENDENTS.map(([id]) => id),
       ].map(first);
-      expect(chain).toEqual([0, 1, 2, 3, 4]);
+      expect(chain).toEqual([0, 1, 3, 4]);
     }
   });
 });

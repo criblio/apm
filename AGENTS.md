@@ -39,14 +39,13 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   APM's provisioned Search jobs are separate from backend function schedules.
 - Use host fetch for both Cribl and external HTTPS calls. Despite the generic
   pass-through note below, external API calls go through Cribl's proxy.
-  Keep fixed hosts and narrow paths in `config/proxies.yml`. Review changes
-  against `config/proxies.expected.yml` and update both for approved changes.
-  Admins can authorize customer-specific hosts under External API Access.
+  APM enforces empty external proxies. Server investigations are disabled.
+  Keep the provider hook disconnected until the ARE integration is reviewed.
 - KV is shared within the app. Namespace personal preferences with the
   member ID. Read text, validate parsed data and finish hydration before
   saving defaults. Distinguish missing keys from failed reads. Write each
   secret with `PUT /api/v1/kvstore/<key>?encrypted=true`. Reads are redacted.
-  Inject credentials server-side as in the GoatTown manifest. Keep secrets
+  Keep secrets
   out of source, URLs, logs, screenshots, prompts and browser storage.
   Minimize data sent to external services and document what leaves Cribl.
 - Run `npm run verify` for code changes and exercise changed UI in the host.

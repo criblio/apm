@@ -15,6 +15,7 @@ import {
   getStatus as getDatasetStatus,
   type DatasetProvisioningStatus,
 } from '../api/datasetProvisioner';
+import { retiringAlert } from '../api/legacyAlert';
 import s from './SettingsSetupStatus.module.css';
 
 interface CheckState {
@@ -23,7 +24,7 @@ interface CheckState {
   detail: string;
 }
 
-export default function SettingsSetupStatus() {
+export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boolean) => void }) {
   const [searches, setSearches] = useState<CheckState>({
     loading: true,
     ok: false,
@@ -42,14 +43,16 @@ export default function SettingsSetupStatus() {
     void planOnly(http)
       .then(({ actions }) => {
         if (cancelled) return;
+        const legacy = retiringAlert(actions);
+        onPlan(legacy);
         const missing = actions.filter(
           (a: PlanAction) => a.kind === 'create' || a.kind === 'update',
         );
         setSearches({
           loading: false,
-          ok: missing.length === 0,
+          ok: !legacy && missing.length === 0,
           detail:
-            missing.length === 0
+            legacy ? 'Retire the legacy investigation trigger before provisioning' : missing.length === 0
               ? 'All scheduled searches provisioned'
               : `${missing.length} action${missing.length === 1 ? '' : 's'} pending`,
         });
@@ -90,7 +93,7 @@ export default function SettingsSetupStatus() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [onPlan]);
 
   const allOk = searches.ok && dataset.ok && !searches.loading && !dataset.loading;
 
