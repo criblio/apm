@@ -182,7 +182,7 @@ export default function Sidebar() {
   // favor of Capra's uniform spacing.
   const allItems = sections.flat();
   return (
-    <VerticalNavigation defaultCollapsed={false}>
+    <VerticalNavigation defaultCollapsed={window.matchMedia('(max-width: 760px)').matches}>
       <VerticalNavigation.ItemList>
         {allItems.map((item) => (
           <VerticalNavigation.Item

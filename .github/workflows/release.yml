@@ -43,6 +43,7 @@ jobs:
           test -n "$CRIBL_CLIENT_ID"
           test -n "$CRIBL_CLIENT_SECRET"
           npm run deploy -- --artifact build/apm-*.tgz
+          npx tsx scripts/waitForBackend.ts
       - name: Install browser for live Cribl smoke tests
         run: npx playwright install --with-deps chromium
       - name: Smoke test the candidate through the real Cribl host

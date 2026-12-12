@@ -16,6 +16,7 @@ import {
   type DatasetProvisioningStatus,
 } from '../api/datasetProvisioner';
 import { retiringAlert } from '../api/legacyAlert';
+import LifecycleStatus from './LifecycleStatus';
 import s from './SettingsSetupStatus.module.css';
 
 interface CheckState {
@@ -104,14 +105,13 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
           Setup status
         </h2>
         <p className={s.subtitle}>
-          The two install steps Cribl APM needs the first time it's
-          loaded against a fresh workspace. Both must succeed before
-          the rest of the app reads cached data instead of running
-          everything live.
+          The app backend checks its own KV record. Scheduled searches and
+          dataset acceleration are provisioned separately for cached results.
         </p>
       </header>
 
       <ul className={s.checks}>
+        <LifecycleStatus />
         <CheckRow
           state={searches}
           label="Scheduled searches"

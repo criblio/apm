@@ -1,0 +1,4 @@
+# Bootstrap even without an open browser. A missed upgrade hook heals on the next tick.
+apmLifecycle:
+  endpoint: lifecycleStatus
+  cronSchedule: '*/15 * * * *'

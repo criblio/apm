@@ -9,7 +9,9 @@
 // shell chrome and won't find anything the APM app renders.
 
 import { test, expect } from '@playwright/test';
+import manifest from '../package.json' with { type: 'json' };
 import { apmFrame, gotoApm } from './helpers/apmApp';
+const { version } = manifest;
 
 test('APM app shell renders on Cribl Cloud', async ({ page }) => {
   await gotoApm(page, '/');
@@ -22,4 +24,18 @@ test('APM app shell renders on Cribl Cloud', async ({ page }) => {
   });
   await expect(apm.getByText('Services', { exact: true }).first()).toBeVisible();
   await expect(apm.getByText('Investigate', { exact: true }).first()).toBeVisible();
+});
+
+test('Configuration verifies the deployed backend and has no external investigation setup', async ({ page }) => {
+  test.setTimeout(180_000);
+  await gotoApm(page, '/configuration');
+  const apm = apmFrame(page);
+  await expect(apm.getByText('Setup status', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(async () => {
+    const retry = apm.getByRole('button', { name: 'Retry backend' });
+    if (await retry.isVisible()) await retry.click();
+    await expect(apm.getByText(`APM ${version} backend ready.`, { exact: true })).toBeVisible({ timeout: 4000 });
+  }).toPass({ timeout: 120_000, intervals: [3000, 5000, 10000] });
+  await expect(apm.getByText(/GoatTown|Server-side investigations/i)).toHaveCount(0);
+  await expect(apm.getByLabel(/connected-app token/i)).toHaveCount(0);
 });

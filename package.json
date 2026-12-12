@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && apps build",
     "lint": "eslint . --max-warnings=0",
     "preview": "vite preview",
     "package": "apps package --version $npm_package_version",
