@@ -54,7 +54,7 @@ Both require exactly GET on `/m/default_search/search/saved` and
 zero visible entries while the CLI matched all 34 planned searches. Missing
 visibility can look like missing resources. Never use this preview alone to
 authorize creation. These grants apply across the app and may reveal unrelated
-definitions to members. Track the replacement under PLAT-19320.
+definitions to members. Track the replacement under SEARCH-17151.
 Replace it with installation-scoped access when available. Keep the current
 authorization mode and avoid adding job or mutation grants. Review authorization changes separately with an admin.
 Repeat the checks above and test Live Preview. See the
@@ -71,6 +71,24 @@ existing installations. Check App user sharing and the installed API mode.
 installs the archive and reconciles searches. Confirm the intended
 workspace before running it. Preview reconciliation with
 `npm run provision -- --dry`. Keep CLI credentials out of the iframe.
+
+## Review saved-search ownership
+
+Run `npm run provision:ownership` using the same credentials as the provisioning
+CLI. Add `-- --details` for search IDs and classifications. This command only
+reads backend status and the visible saved-search inventory. It refuses
+inconsistent pagination and a changed installation ID. It never prints
+creator identifiers, installation IDs or queries.
+
+Only a matching `appOwner.appId` and `appOwner.installationId` identify the
+current installation. The standalone `appId` field is usage attribution.
+`creatorOnly` means Search returned a creator without app ownership.
+Treat these rows, unknown owners, other apps and prior installations as
+requiring review. The report neither adopts searches nor issues receipts.
+Filtered results can omit resources. Never use absence as approval to create.
+
+The controlled create and update tests use an in-memory inventory. Live
+lifecycle functions retain GET-only Search access pending SEARCH-17151.
 
 ## App lifecycle
 
