@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import SpotlightPanel from './SpotlightPanel';
 import { PartialFailureBanner } from '@criblio/app-utils/partial-failure-banner';
-import { SPOTLIGHT_ATTRIBUTES } from '../api/queries';
+import { useAttributes } from '../spotlight/useAttributes';
 import { getSpotlightDiff } from '../api/search';
 import type { SpotlightBucket } from '../api/types';
 import s from './SpotlightSection.module.css';
@@ -34,14 +34,8 @@ interface Props {
    *  something context-specific (e.g., add to filters, drill into a
    *  trace search). Defaults to a no-op. */
   onPickValue?: (attr: string, value: string) => void;
-  /**
-   * Attribute list to probe. Defaults to `SPOTLIGHT_ATTRIBUTES` (the
-   * broad ~27-attr set used by the Traces page rail). Pages that
-   * embed this alongside other heavy data fetches (Service Detail,
-   * Errors) should pass a curated 6–10 attr subset so the parallel
-   * fan-out doesn't compete with the rest of the page for the
-   * cluster's concurrent-job slots. */
-  attributes?: readonly string[];
+  /** Restrict attribute discovery to the same service as the selection. */
+  service: string;
   /**
    * One-word noun for what's in the selection. e.g. "errors" on
    * Service Detail (selection = error spans), "matching" on Traces
@@ -67,7 +61,7 @@ export default function SpotlightSection({
   caption,
   title,
   onPickValue,
-  attributes = SPOTLIGHT_ATTRIBUTES,
+  service,
   selectionNoun,
 }: Props) {
   const [diff, setDiff] = useState<Map<string, SpotlightBucket[]>>(new Map());
@@ -75,7 +69,7 @@ export default function SpotlightSection({
   const [failures, setFailures] = useState<Record<string, string>>({});
   const [retryNonce, setRetryNonce] = useState(0);
 
-  // LAZY: Spotlight fires ~18 live KQL span-scans. Firing them eagerly on
+  // LAZY: Spotlight fires up to 9 live KQL span-scans. Firing them eagerly on
   // every Service Detail load saturated the worker pool (measured: 45 jobs
   // / 12s to settle). Only fetch once the section has scrolled into view.
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -91,8 +85,12 @@ export default function SpotlightSection({
     return () => obs.disconnect();
   }, [visible]);
 
+  const { probes: attributes, pending, failures: discoveryFailures } = useAttributes(
+    service, earliest, latest, retryNonce, visible,
+  );
+
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || pending) return;
     // OWN cancellation scope — NOT the global nav generation. As a child
     // component, Spotlight's effect runs before the parent page's fetch;
     // using the generation signal would let the parent's
@@ -133,7 +131,7 @@ export default function SpotlightSection({
       cancelled = true;
       controller.abort();
     };
-  }, [visible, selectionKql, scopeKql, earliest, latest, attributes, retryNonce]);
+  }, [visible, pending, selectionKql, scopeKql, earliest, latest, attributes, retryNonce]);
 
   const handlePick = useCallback(
     (attr: string, value: string) => onPickValue?.(attr, value),
@@ -144,13 +142,13 @@ export default function SpotlightSection({
     <div className={s.section} ref={containerRef}>
       {title && <h4 className={s.title}>{title}</h4>}
       <PartialFailureBanner
-        failures={failures}
+        failures={{ ...discoveryFailures, ...failures }}
         onRetry={() => setRetryNonce((value) => value + 1)}
       />
       <SpotlightPanel
         diff={diff}
         onPickValue={handlePick}
-        loading={loading}
+        loading={pending || loading}
         caption={caption}
         selectionNoun={selectionNoun}
       />

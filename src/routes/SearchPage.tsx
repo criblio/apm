@@ -1,3 +1,4 @@
+import { useAttributes } from '../spotlight/useAttributes';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import SearchForm from '../components/SearchForm';
@@ -17,8 +18,6 @@ import {
   FILTER_OPS,
 } from '../spotlight/filterModel';
 import {
-  SPOTLIGHT_ATTRIBUTES,
-  SPOTLIGHT_ATTRIBUTES_SERVICE_DETAIL,
   type FindTracesParams,
 } from '../api/queries';
 import {
@@ -179,9 +178,9 @@ export default function SearchPage() {
     }
   }, []);
 
-  // Auto-run if URL has a service param on initial mount
+  // Reload scoped and attribute-only links on initial mount.
   useEffect(() => {
-    if (formState.service && !hasSearched) {
+    if ((formState.service || formState.filters.length || formState.kqlPredicate) && !hasSearched) {
       void runSearch(formState);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -194,12 +193,17 @@ export default function SearchPage() {
   //
   // Gated on "is there ANY filter signal" — service, operation, a
   // FilterRow, or a raw KQL clause. Without that gate the panel fans
-  // out 22 parallel queries against the entire lookback window on
+  // out multiple queries against the entire lookback window on
   // every page load, which both wastes cluster resources and gives
   // the user a useless "everything is everything" view. The panel
   // renders an instructional placeholder while gated.
-  const predicate = useMemo(() => combinedPredicate(formState), [formState]);
+  // The rail can render between keystrokes in an incomplete field list.
+  // Allow editing and surface a validation error on explicit submission.
+  const predicate = useMemo(() => {
+    try { return combinedPredicate(formState); } catch { return ''; }
+  }, [formState]);
   const lookback = formState.lookback;
+  const { probes, suggestions, pending, failures } = useAttributes(formState.service, lookback, 'now', facetRetry);
   const hasSignal =
     !!formState.service ||
     !!formState.operation ||
@@ -216,7 +220,7 @@ export default function SearchPage() {
     // Defer the rail fan-out until (a) it's scrolled into view and (b) the
     // primary trace search isn't mid-flight — so the trace results paint
     // first and the ~9 rail jobs don't contend for worker slots on load.
-    if (!railVisible || loading) return;
+    if (!railVisible || loading || pending) return;
     let cancelled = false;
     setFacetLoading(true);
     setFacetFailures({});
@@ -253,7 +257,7 @@ export default function SearchPage() {
     const work =
       facetMode === 'facets'
         ? getFacetDistribution(
-            SPOTLIGHT_ATTRIBUTES_SERVICE_DETAIL,
+            probes,
             scopedPredicate,
             lookback,
             'now',
@@ -274,7 +278,7 @@ export default function SearchPage() {
             recordFacetFailure,
           )
         : getSpotlightDiff(
-            SPOTLIGHT_ATTRIBUTES_SERVICE_DETAIL,
+            probes,
             scopedPredicate,
             lookback,
             'now',
@@ -311,7 +315,7 @@ export default function SearchPage() {
     hasSignal,
     railVisible,
     loading,
-    facetRetry,
+    facetRetry, pending, probes,
   ]);
 
   // Build a per-attribute value-suggestions function for the
@@ -374,19 +378,19 @@ export default function SearchPage() {
       <aside className={s.sidebar}>
         <SearchForm
           state={formState}
+          onChange={setFormState}
           onSubmit={handleSubmit}
           loading={loading}
         />
         <section className={s.sidebarSection} aria-label="Filters">
           <h3 className={s.sidebarSectionTitle}>Filters</h3>
           <p className={s.sidebarSectionHint}>
-            Narrow the spans your search and the side rail will
-            analyze. Suggestions appear as you type.
+            Choose an observed key or a comma-separated group to match any key.
           </p>
           <FilterBuilder
             rows={formState.filters}
             onChange={handleFiltersChange}
-            attrSuggestions={SPOTLIGHT_ATTRIBUTES}
+            attrSuggestions={suggestions}
             valueSuggestionsFor={valueSuggestionsFor}
             disabled={loading}
           />
@@ -404,7 +408,7 @@ export default function SearchPage() {
       <main className={s.results}>
         {error && <StatusBanner kind="error">{error}</StatusBanner>}
         <PartialFailureBanner
-          failures={facetFailures}
+          failures={{ ...failures, ...facetFailures }}
           onRetry={() => setFacetRetry((value) => value + 1)}
         />
         {hasSearched && !error && (
@@ -478,7 +482,7 @@ export default function SearchPage() {
                 onClick={() =>
                   applySampleFilter([
                     newFilterRow({
-                      attr: 'http.response.status_code',
+                      attr: '@http.status',
                       op: '>=',
                       value: '500',
                     }),
@@ -493,7 +497,7 @@ export default function SearchPage() {
                 onClick={() =>
                   applySampleFilter([
                     newFilterRow({
-                      attr: 'http.request.method',
+                      attr: '@http.method',
                       op: '=',
                       value: 'POST',
                     }),
@@ -508,7 +512,7 @@ export default function SearchPage() {
                 onClick={() =>
                   applySampleFilter([
                     newFilterRow({
-                      attr: 'rpc.system',
+                      attr: '@rpc.system',
                       op: '=',
                       value: 'grpc',
                     }),

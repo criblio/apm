@@ -25,7 +25,6 @@ import {
   listServiceInstances,
   listRecentErrorTraces,
   getDependencies,
-  listServiceMetricNames,
   getServiceMetricsBatch,
 } from '../api/search';
 import { runQuery } from '../api/cribl';
@@ -70,43 +69,259 @@ const ALERT_STATUS_COLORS: Record<string, { bg: string; fg: string }> = {
  *  fewer samples make the comparison too noisy to be useful. */
 const MIN_PREV_SAMPLES = 10;
 
-/**
- * Static union of every candidate metric that any card might show.
- * Used to issue a single batched series query at page load time
- * in parallel with the catalog lookup — accepting a small amount
- * of over-fetch for metrics the service doesn't actually emit, in
- * exchange for firing both round trips concurrently. Keep in sync
- * with the row configs below.
- */
-const ALL_CARD_METRICS: string[] = [
-  // Protocol
-  'http.client.request.duration',
-  'http.client.duration',
-  'http.server.request.duration',
-  'http.server.duration',
-  'rpc.client.duration',
-  'rpc.server.duration',
-  'db.client.operation.duration',
-  'db.client.connection.count',
-  // Runtime
-  'jvm.memory.used',
-  'jvm.gc.duration',
-  'jvm.thread.count',
-  'jvm.cpu.recent_utilization',
-  'process.runtime.cpython.memory',
-  'process.runtime.cpython.cpu.utilization',
-  'process.runtime.cpython.gc_count',
-  'process.runtime.cpython.thread_count',
-  'process.cpu.utilization',
-  'process.memory.usage',
-  // Infrastructure
-  'k8s.container.restarts',
-  'k8s.container.ready',
-  'k8s.pod.phase',
-  'k8s.container.memory_limit',
-  'k8s.container.memory_request',
-  'k8s.container.cpu_limit',
-];
+// Keep one source for both query candidates and row rendering.
+const { protocolRows, runtimeRows, infraRows } = metricCardRows();
+const ALL_CARD_METRICS = [...new Set([...protocolRows, ...runtimeRows, ...infraRows].flatMap(row => row.metric))];
+
+function metricCardRows() {
+  const fmtMs = (value: number, metric: string) => {
+    const ms = metric.endsWith('_seconds') ? value * 1000 : value;
+    return ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms.toFixed(1)} ms`;
+  };
+  const fmtBytes = (v: number) => {
+    if (v >= 1e9) return `${(v / 1e9).toFixed(2)} GB`;
+    if (v >= 1e6) return `${(v / 1e6).toFixed(1)} MB`;
+    if (v >= 1e3) return `${(v / 1e3).toFixed(1)} KB`;
+    return `${v.toFixed(0)} B`;
+  };
+  const fmtPct = (v: number) => `${(v * 100).toFixed(1)}%`;
+  const fmtInt = (v: number) => v.toFixed(0);
+
+  /**
+   * P2: downstream dependency latencies. Picks up the OTel semconv
+   * HTTP / gRPC / DB client histograms emitted by instrumentation
+   * libraries. Old and new semconv names are grouped into one row
+   * (first match wins). A service only shows the subset of
+   * protocols it actually talks — e.g., a service with only RPC
+   * downstream shows one row, while a service with HTTP + DB shows
+   * two.
+   */
+  const protocolRows: MetricsCardRow[] = [
+    {
+      label: 'HTTP client p95',
+      metric: [
+        'http_client_duration_milliseconds',
+        'http_client_request_duration_seconds',
+        'http.client.request.duration',
+        'http.client.duration',
+      ],
+      fetch: 'latest',
+      agg: 'p95',
+      format: fmtMs,
+    },
+    {
+      label: 'HTTP server p95',
+      metric: [
+        'http_server_duration_milliseconds',
+        'http_server_request_duration_seconds',
+        'http.server.request.duration',
+        'http.server.duration',
+      ],
+      fetch: 'latest',
+      agg: 'p95',
+      format: fmtMs,
+    },
+    {
+      label: 'gRPC client p95',
+      metric: ['rpc_client_duration_milliseconds', 'rpc_client_duration_seconds', 'rpc.client.duration'],
+      fetch: 'latest',
+      agg: 'p95',
+      format: fmtMs,
+    },
+    {
+      label: 'gRPC server p95',
+      metric: ['rpc_server_duration_milliseconds', 'rpc_server_duration_seconds', 'rpc.server.duration'],
+      fetch: 'latest',
+      agg: 'p95',
+      format: fmtMs,
+    },
+    {
+      label: 'DB query p95',
+      metric: ['db_client_operation_duration_seconds', 'db.client.operation.duration'],
+      fetch: 'latest',
+      agg: 'p95',
+      format: fmtMs,
+    },
+    {
+      label: 'DB connections',
+      metric: ['db_client_connection_count', 'db.client.connection.count'],
+      fetch: 'latest',
+      agg: 'max',
+      format: fmtInt,
+      noSparkline: true,
+    },
+  ];
+
+  /**
+   * P3: runtime health. JVM, Python (cpython), and generic process
+   * metrics all coexist in one config — the card picks whichever
+   * the service actually emits. Services running on the Node SDK
+   * wouldn't emit any of these, and the card would hide itself.
+   */
+  const runtimeRows: MetricsCardRow[] = [
+    // JVM
+    {
+      label: 'JVM memory used',
+      metric: ['jvm_memory_used_bytes', 'jvm.memory.used'],
+      fetch: 'latest',
+      agg: 'max',
+      format: fmtBytes,
+    },
+    {
+      label: 'JVM GC duration p95',
+      metric: ['jvm_gc_duration_seconds', 'jvm.gc.duration'],
+      fetch: 'latest',
+      agg: 'p95',
+      format: fmtMs,
+    },
+    {
+      label: 'JVM threads',
+      metric: ['jvm_thread_count', 'jvm.thread.count'],
+      fetch: 'latest',
+      agg: 'max',
+      format: fmtInt,
+    },
+    {
+      label: 'JVM CPU',
+      metric: ['jvm_cpu_recent_utilization_ratio', 'jvm.cpu.recent_utilization'],
+      fetch: 'latest',
+      agg: 'max',
+      format: fmtPct,
+      warn: (v) => v > 0.8,
+    },
+    // Python cpython runtime
+    {
+      label: 'Python memory',
+      metric: ['process_runtime_cpython_memory_bytes', 'process.runtime.cpython.memory'],
+      fetch: 'latest',
+      agg: 'max',
+      format: fmtBytes,
+    },
+    {
+      label: 'Python CPU',
+      metric: [
+        'process_runtime_cpython_cpu_utilization_ratio',
+        'process.runtime.cpython.cpu.utilization',
+      ],
+      fetch: 'latest',
+      agg: 'max',
+      format: fmtPct,
+      warn: (v) => v > 0.8,
+    },
+    {
+      label: 'Python GC cycles',
+      metric: ['process_runtime_cpython_gc_count_total', 'process.runtime.cpython.gc_count'],
+      fetch: 'delta',
+      agg: 'max',
+      format: fmtInt,
+    },
+    {
+      label: 'Python threads',
+      metric: ['process_runtime_cpython_thread_count', 'process.runtime.cpython.thread_count'],
+      fetch: 'latest',
+      agg: 'max',
+      format: fmtInt,
+    },
+    {
+      label: 'Working set',
+      metric: ['dotnet_process_memory_working_set_bytes', 'dotnet.process.memory.working_set'],
+      format: fmtBytes,
+    },
+    {
+      label: 'Thread pool threads',
+      metric: ['dotnet_thread_pool_thread_count', 'dotnet.thread_pool.thread.count'],
+      format: fmtInt,
+    },
+    // Generic process (covers Go / Node / anything that sets these)
+    {
+      label: 'Process CPU',
+      metric: ['process_cpu_utilization_ratio', 'process.cpu.utilization'],
+      fetch: 'latest',
+      agg: 'max',
+      format: fmtPct,
+      warn: (v) => v > 0.8,
+    },
+    {
+      label: 'Process memory',
+      metric: ['process_memory_usage_bytes', 'process.memory.usage'],
+      fetch: 'latest',
+      agg: 'max',
+      format: fmtBytes,
+    },
+  ];
+
+  /**
+   * P4: k8s / host infrastructure context. Only appears when the
+   * k8s cluster receiver or host metrics are feeding the dataset.
+   * Restarts fetch the delta in the window — the lifetime count is
+   * misleading; what matters is "did this number change". Memory
+   * limits/requests are gauges so we show the latest value.
+   */
+  const infraRows: MetricsCardRow[] = [
+    {
+      label: 'Restarts in window',
+      metric: ['k8s_container_restarts', 'k8s.container.restarts'],
+      fetch: 'delta',
+      agg: 'max',
+      format: fmtInt,
+      warn: (v) => v > 0,
+      noSparkline: true,
+    },
+    {
+      label: 'Container ready',
+      metric: ['k8s_container_ready', 'k8s.container.ready'],
+      fetch: 'latest',
+      agg: 'avg',
+      format: (v) => (v >= 1 ? 'yes' : 'no'),
+      warn: (v) => v < 1,
+      noSparkline: true,
+    },
+    {
+      label: 'Pod phase',
+      metric: ['k8s_pod_phase', 'k8s.pod.phase'],
+      fetch: 'latest',
+      agg: 'max',
+      // OTel k8s pod phase values: 1=pending, 2=running, 3=succeeded,
+      // 4=failed, 5=unknown. Treat anything other than running as warn.
+      format: (v) => {
+        if (v === 2) return 'running';
+        if (v === 1) return 'pending';
+        if (v === 4) return 'failed';
+        if (v === 3) return 'succeeded';
+        if (v === 5) return 'unknown';
+        return String(v);
+      },
+      warn: (v) => v !== 2,
+      noSparkline: true,
+    },
+    {
+      label: 'Memory limit',
+      metric: ['k8s_container_memory_limit_bytes', 'k8s.container.memory_limit'],
+      fetch: 'latest',
+      agg: 'max',
+      format: fmtBytes,
+      noSparkline: true,
+    },
+    {
+      label: 'Memory request',
+      metric: ['k8s_container_memory_request_bytes', 'k8s.container.memory_request'],
+      fetch: 'latest',
+      agg: 'max',
+      format: fmtBytes,
+      noSparkline: true,
+    },
+    {
+      label: 'CPU limit',
+      metric: ['k8s_container_cpu_limit', 'k8s.container.cpu_limit'],
+      fetch: 'latest',
+      agg: 'max',
+      format: (v) => `${v.toFixed(2)} cores`,
+      noSparkline: true,
+    },
+  ];
+
+  return { protocolRows, runtimeRows, infraRows };
+}
 
 function fmtUs(us: number): string {
   if (!Number.isFinite(us) || us === 0) return '—';
@@ -571,15 +786,8 @@ export default function ServiceDetailPage() {
     };
   }, [report, retryNonce, serviceName]);
 
-  // Metric cards fire TWO queries in parallel: the catalog (which
-  // tells us which rows to render) and a single batched series
-  // fetch for every candidate metric (which feeds all sparklines).
-  // The batch query over-fetches a bit — it asks for metrics that
-  // may not exist for this service — but running both round trips
-  // concurrently cuts Service Detail load time meaningfully, and
-  // `_metric in (...)` is an indexed filter in Cribl so the over-
-  // fetch costs little. Client-side, we filter the resulting Map
-  // down to metrics that are also in the catalog.
+  // Resolve a row only for metrics with samples on this service. A global
+  // catalog hit can belong to a different service or an older runtime.
   useEffect(() => {
     if (!serviceName) return;
     if (!metricCardsVisible) return; // lazy: only fetch once cards scroll in
@@ -588,36 +796,19 @@ export default function ServiceDetailPage() {
     setServiceMetricSet(undefined);
     setCardSeriesByMetric(undefined);
     const binSeconds = binSecondsFor(range);
-    Promise.all([
-      listServiceMetricNames(serviceName, range, 'now')
-        .then((list) => {
-          report('Metric catalog', null, t);
-          return list;
-        })
-        .catch((err: unknown) => {
-          report('Metric catalog', err, t);
-          return [] as string[];
-        }),
-      getServiceMetricsBatch(
-        serviceName,
-        ALL_CARD_METRICS,
-        binSeconds,
-        range,
-        'now',
-      )
-        .then((map) => {
-          report('Metric card series', null, t);
-          return map;
-        })
-        .catch((err: unknown) => {
-          report('Metric card series', err, t);
-          return new Map<string, Array<{ t: number; v: number }>>();
-        }),
-    ]).then(([list, map]) => {
-      if (cancelled) return;
-      setServiceMetricSet(new Set(list));
-      setCardSeriesByMetric(map);
-    });
+    getServiceMetricsBatch(serviceName, ALL_CARD_METRICS, binSeconds, range, 'now')
+      .then(map => {
+        if (cancelled) return;
+        report('Metric card series', null, t);
+        setServiceMetricSet(new Set(map.keys()));
+        setCardSeriesByMetric(map);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        report('Metric card series', err, t);
+        setServiceMetricSet(new Set());
+        setCardSeriesByMetric(new Map());
+      });
     return () => {
       cancelled = true;
     };
@@ -627,252 +818,6 @@ export default function ServiceDetailPage() {
   // Rate normalization keeps the old 1h assumption for an unparseable
   // range (framework returns null and leaves the fallback to callers).
   const rangeMinutes = (relativeTimeMs(range) || DEFAULT_RANGE_MS) / 60_000;
-
-  // ─────────────────────────────────────────────────────────────
-  // Metrics card row configs (P2 / P3 / P4)
-  //
-  // Each card is declarative — the config lists every candidate
-  // metric the card might show. The MetricsCard component hides
-  // rows whose metrics don't exist in serviceMetricSet, so one
-  // config works across different runtimes and deployment targets.
-  //
-  // Formatters duplicate a little logic from MetricsPage's unit
-  // inference to keep this file self-contained. They could be
-  // lifted into utils/metrics if more callers need them.
-  // ─────────────────────────────────────────────────────────────
-
-  const fmtMs = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${v.toFixed(1)} ms`);
-  const fmtBytes = (v: number) => {
-    if (v >= 1e9) return `${(v / 1e9).toFixed(2)} GB`;
-    if (v >= 1e6) return `${(v / 1e6).toFixed(1)} MB`;
-    if (v >= 1e3) return `${(v / 1e3).toFixed(1)} KB`;
-    return `${v.toFixed(0)} B`;
-  };
-  const fmtPct = (v: number) => `${(v * 100).toFixed(1)}%`;
-  const fmtInt = (v: number) => v.toFixed(0);
-
-  /**
-   * P2: downstream dependency latencies. Picks up the OTel semconv
-   * HTTP / gRPC / DB client histograms emitted by instrumentation
-   * libraries. Old and new semconv names are grouped into one row
-   * (first match wins). A service only shows the subset of
-   * protocols it actually talks — e.g., a service with only RPC
-   * downstream shows one row, while a service with HTTP + DB shows
-   * two.
-   */
-  const protocolRows: MetricsCardRow[] = [
-    {
-      label: 'HTTP client p95',
-      metric: [
-        'http_client_duration_milliseconds',
-        'http_client_request_duration_seconds',
-        'http.client.request.duration',
-        'http.client.duration',
-      ],
-      fetch: 'latest',
-      agg: 'p95',
-      format: fmtMs,
-    },
-    {
-      label: 'HTTP server p95',
-      metric: [
-        'http_server_duration_milliseconds',
-        'http_server_request_duration_seconds',
-        'http.server.request.duration',
-        'http.server.duration',
-      ],
-      fetch: 'latest',
-      agg: 'p95',
-      format: fmtMs,
-    },
-    {
-      label: 'gRPC client p95',
-      metric: ['rpc_client_duration_milliseconds', 'rpc_client_duration_seconds', 'rpc.client.duration'],
-      fetch: 'latest',
-      agg: 'p95',
-      format: fmtMs,
-    },
-    {
-      label: 'gRPC server p95',
-      metric: ['rpc_server_duration_milliseconds', 'rpc_server_duration_seconds', 'rpc.server.duration'],
-      fetch: 'latest',
-      agg: 'p95',
-      format: fmtMs,
-    },
-    {
-      label: 'DB query p95',
-      metric: ['db_client_operation_duration_seconds', 'db.client.operation.duration'],
-      fetch: 'latest',
-      agg: 'p95',
-      format: fmtMs,
-    },
-    {
-      label: 'DB connections',
-      metric: ['db_client_connection_count', 'db.client.connection.count'],
-      fetch: 'latest',
-      agg: 'max',
-      format: fmtInt,
-      noSparkline: true,
-    },
-  ];
-
-  /**
-   * P3: runtime health. JVM, Python (cpython), and generic process
-   * metrics all coexist in one config — the card picks whichever
-   * the service actually emits. Services running on the Node SDK
-   * wouldn't emit any of these, and the card would hide itself.
-   */
-  const runtimeRows: MetricsCardRow[] = [
-    // JVM
-    {
-      label: 'JVM memory used',
-      metric: ['jvm_memory_used_bytes', 'jvm.memory.used'],
-      fetch: 'latest',
-      agg: 'max',
-      format: fmtBytes,
-    },
-    {
-      label: 'JVM GC duration p95',
-      metric: ['jvm_gc_duration_seconds', 'jvm.gc.duration'],
-      fetch: 'latest',
-      agg: 'p95',
-      format: fmtMs,
-    },
-    {
-      label: 'JVM threads',
-      metric: ['jvm_thread_count', 'jvm.thread.count'],
-      fetch: 'latest',
-      agg: 'max',
-      format: fmtInt,
-    },
-    {
-      label: 'JVM CPU',
-      metric: ['jvm_cpu_recent_utilization_ratio', 'jvm.cpu.recent_utilization'],
-      fetch: 'latest',
-      agg: 'max',
-      format: fmtPct,
-      warn: (v) => v > 0.8,
-    },
-    // Python cpython runtime
-    {
-      label: 'Python memory',
-      metric: ['process_runtime_cpython_memory_bytes', 'process.runtime.cpython.memory'],
-      fetch: 'latest',
-      agg: 'max',
-      format: fmtBytes,
-    },
-    {
-      label: 'Python CPU',
-      metric: [
-        'process_runtime_cpython_cpu_utilization_ratio',
-        'process.runtime.cpython.cpu.utilization',
-      ],
-      fetch: 'latest',
-      agg: 'max',
-      format: fmtPct,
-      warn: (v) => v > 0.8,
-    },
-    {
-      label: 'Python GC cycles',
-      metric: ['process_runtime_cpython_gc_count_total', 'process.runtime.cpython.gc_count'],
-      fetch: 'delta',
-      agg: 'max',
-      format: fmtInt,
-    },
-    {
-      label: 'Python threads',
-      metric: ['process_runtime_cpython_thread_count', 'process.runtime.cpython.thread_count'],
-      fetch: 'latest',
-      agg: 'max',
-      format: fmtInt,
-    },
-    // Generic process (covers Go / Node / anything that sets these)
-    {
-      label: 'Process CPU',
-      metric: ['process_cpu_utilization_ratio', 'process.cpu.utilization'],
-      fetch: 'latest',
-      agg: 'max',
-      format: fmtPct,
-      warn: (v) => v > 0.8,
-    },
-    {
-      label: 'Process memory',
-      metric: ['process_memory_usage_bytes', 'process.memory.usage'],
-      fetch: 'latest',
-      agg: 'max',
-      format: fmtBytes,
-    },
-  ];
-
-  /**
-   * P4: k8s / host infrastructure context. Only appears when the
-   * k8s cluster receiver or host metrics are feeding the dataset.
-   * Restarts fetch the delta in the window — the lifetime count is
-   * misleading; what matters is "did this number change". Memory
-   * limits/requests are gauges so we show the latest value.
-   */
-  const infraRows: MetricsCardRow[] = [
-    {
-      label: 'Restarts in window',
-      metric: ['k8s_container_restarts', 'k8s.container.restarts'],
-      fetch: 'delta',
-      agg: 'max',
-      format: fmtInt,
-      warn: (v) => v > 0,
-      noSparkline: true,
-    },
-    {
-      label: 'Container ready',
-      metric: ['k8s_container_ready', 'k8s.container.ready'],
-      fetch: 'latest',
-      agg: 'avg',
-      format: (v) => (v >= 1 ? 'yes' : 'no'),
-      warn: (v) => v < 1,
-      noSparkline: true,
-    },
-    {
-      label: 'Pod phase',
-      metric: ['k8s_pod_phase', 'k8s.pod.phase'],
-      fetch: 'latest',
-      agg: 'max',
-      // OTel k8s pod phase values: 1=pending, 2=running, 3=succeeded,
-      // 4=failed, 5=unknown. Treat anything other than running as warn.
-      format: (v) => {
-        if (v === 2) return 'running';
-        if (v === 1) return 'pending';
-        if (v === 4) return 'failed';
-        if (v === 3) return 'succeeded';
-        if (v === 5) return 'unknown';
-        return String(v);
-      },
-      warn: (v) => v !== 2,
-      noSparkline: true,
-    },
-    {
-      label: 'Memory limit',
-      metric: ['k8s_container_memory_limit_bytes', 'k8s.container.memory_limit'],
-      fetch: 'latest',
-      agg: 'max',
-      format: fmtBytes,
-      noSparkline: true,
-    },
-    {
-      label: 'Memory request',
-      metric: ['k8s_container_memory_request_bytes', 'k8s.container.memory_request'],
-      fetch: 'latest',
-      agg: 'max',
-      format: fmtBytes,
-      noSparkline: true,
-    },
-    {
-      label: 'CPU limit',
-      metric: ['k8s_container_cpu_limit', 'k8s.container.cpu_limit'],
-      fetch: 'latest',
-      agg: 'max',
-      format: (v) => `${v.toFixed(2)} cores`,
-      noSparkline: true,
-    },
-  ];
 
   // Prepare chart series from buckets
   const chartSeries = useMemo(() => {
@@ -1277,7 +1222,7 @@ export default function ServiceDetailPage() {
           scopeKql={`tostring(resource.attributes['service.name'])==${kqlStringLiteral(serviceName)}`}
           selectionKql={`tostring(status.code)=="2"`}
           earliest={range}
-          attributes={Q.SPOTLIGHT_ATTRIBUTES_SERVICE_DETAIL}
+          service={serviceName}
           selectionNoun="errors"
           caption="For each attribute, the bar shows what percentage of spans with that value are errors. Attributes are sorted by how much that rate varies across values — uniform attributes get dropped (no signal); values with an unusually high or low error rate are highlighted. Click Search next to a value to drill into its spans."
           onPickValue={(attr, value) => {
@@ -1450,7 +1395,7 @@ export default function ServiceDetailPage() {
                               }
                               selectionKql={`tostring(status.code)=="2"`}
                               earliest={range}
-                              attributes={Q.SPOTLIGHT_ATTRIBUTES_SERVICE_DETAIL}
+                              service={serviceName}
                               selectionNoun="errors"
                               title={`Spotlight — error rate per attribute for ${op.operation}`}
                               caption="For each attribute, what percentage of this operation's calls with that value failed? Values with an unusually high error rate point at the source of the failures. Click Search to see the matching spans."

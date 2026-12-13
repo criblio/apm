@@ -1,3 +1,4 @@
+import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import type { Page } from 'playwright-core';
 import { scoreInvestigation } from './investigation.js';
 import { beginFault } from '../tests/helpers/flagd.js';
@@ -56,7 +57,7 @@ async function closeOpenIncidents(isolation: Isolation): Promise<void> {
         author: 'agent',
         status: 'closed',
       },
-      process.env.CRIBL_DATASET || 'otel',
+      getCurrentDataset(),
     );
     await runQuery(kql, '-1m', 'now', 5);
     closed++;
@@ -88,6 +89,7 @@ async function navigateToPage(
   pageName: string,
   serviceName: string,
   gotoApm: (page: Page, path: string) => Promise<void>,
+  metric?: string,
 ): Promise<boolean> {
   // Cribl Cloud's workspace shell wraps the APM app in an iframe.
   // All nav links and content live inside the iframe; main-page
@@ -95,7 +97,14 @@ async function navigateToPage(
   // through `apm` so we land on real APM content.
   const apm = apmFrame(page);
 
-  if (pageName === 'overview') {
+  if (pageName === 'metrics') {
+    if (!metric) return false;
+    await gotoApm(page, '/');
+    await navItem(apm, 'Metrics').click();
+    await apm.getByPlaceholder('filter metric names…').fill(metric);
+    await apm.getByText(metric, { exact: true }).first().click();
+    return true;
+  } else if (pageName === 'overview') {
     await gotoApm(page, '/?range=-15m');
     await apm.getByRole('heading', { name: 'Overview' }).waitFor({
       state: 'visible',
@@ -323,7 +332,7 @@ export async function runScenario(
   page: Page,
   gotoApm: (page: Page, path: string) => Promise<void>,
   options: { skipInvestigator: boolean; isolation: Isolation },
-): Promise<ScenarioResult> {
+): Promise<ScenarioResult | { unscored: string }> {
   const start = Date.now();
   const surfaces: SurfaceResult[] = [];
   let investigator: InvestigatorResult | undefined;
@@ -334,8 +343,16 @@ export async function runScenario(
     : scenario.surfaceChecks;
   let restore: (() => Promise<void>) | undefined;
   let activatedAt = 0;
+  const isolateIncidents = !scenario.exposure || !!scenario.expectsIncident;
   try {
-    if (scenario.flag && scenario.variant) await closeOpenIncidents(options.isolation);
+    if (scenario.exposure) {
+      const baseline = await scenario.exposure();
+      if (baseline.reason) return { unscored: baseline.reason };
+    }
+    // Signal-only exercises do not need incident isolation.
+    if (scenario.flag && scenario.variant && isolateIncidents) {
+      await closeOpenIncidents(options.isolation);
+    }
     if (page.isClosed()) throw new Error('Browser closed before fault activation');
     if (scenario.flag && scenario.variant) {
       console.log(`  [${scenario.name}] flipping ${scenario.flag}=${scenario.variant}`);
@@ -350,6 +367,9 @@ export async function runScenario(
       `  [${scenario.name}] waiting ${scenario.telemetryWaitMs / 1000}s for telemetry`,
     );
     await page.waitForTimeout(scenario.telemetryWaitMs);
+
+    const evidence = await scenario.exposure?.(activatedAt);
+    if (evidence?.reason) return { unscored: evidence.reason };
 
     // Group checks by page so we navigate once per page, not per check
     const byPage = new Map<string, SurfaceCheck[]>();
@@ -366,6 +386,7 @@ export async function runScenario(
         pageName,
         scenario.expectedService,
         gotoApm,
+        evidence?.metric,
       ).catch(() => false);
       if (!landed) {
         for (const check of checks) {
@@ -425,17 +446,16 @@ export async function runScenario(
     if (restore) {
       await restore();
       console.log(`  [${scenario.name}] restoration verified`);
-      options.isolation.faults.push({
+      if (isolateIncidents) options.isolation.faults.push({
         service: scenario.expectedService, start: activatedAt, end: Date.now(),
       });
     }
-  }
-
-  if (scenario.cooldownMs > 0) {
-    console.log(
-      `  [${scenario.name}] cooldown ${scenario.cooldownMs / 1000}s`,
-    );
-    await page.waitForTimeout(scenario.cooldownMs);
+    // A fault can affect subsequent tests even when its evidence was
+    // insufficient to score. Restore first and cool down on that path too.
+    if (scenario.cooldownMs > 0 && activatedAt && !page.isClosed()) {
+      console.log(`  [${scenario.name}] cooldown ${scenario.cooldownMs / 1000}s`);
+      await page.waitForTimeout(scenario.cooldownMs);
+    }
   }
 
   const surfaceScore =

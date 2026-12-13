@@ -1,3 +1,5 @@
+import { kqlDatasetId } from '@criblio/app-utils/kql';
+import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 /**
  * Standard incident-layer checks (P4.4), appended by the engine to any
  * scenario declaring an expected incident. One definition instead of
@@ -60,7 +62,7 @@ export function incidentKqlChecks(
     throw new Error('Missing service or verified fault activation');
   }
   const since = activatedAtMs / 1000;
-  const event = `dataset="otel" | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
+  const event = `dataset="${kqlDatasetId(getCurrentDataset())}" | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
     | where toreal(_time) >= ${since} and (isnull(is_canary) or tostring(is_canary) != "true")`;
   const signal = `svc == "${svc}" and signal_type in (${expected.signals.map(s => JSON.stringify(s)).join(', ')})`;
   const latest = (job: string) => `dataset="$vt_results" | where jobName == "${job}"

@@ -1,7 +1,5 @@
-// Minimal TypeScript client for the flagd-ui HTTP API that
-// `scripts/flagd-set.sh` wraps. Kept deliberately small so scenario
-// tests can import `setFlag` / `allOff` without shelling out to bash.
-//
+// GET discovery is independent of fault injection. Only a reviewed
+// scenario may request a write and its cleanup owns just that flag.
 // Requires FLAGD_UI_URL to point at a reachable flagd-ui (typically a
 // `kubectl port-forward svc/flagd 4000:4000`). See .env.example.
 //
@@ -20,7 +18,7 @@ interface FlagDefinition {
   state?: string;
 }
 
-interface FlagConfig {
+export interface FlagConfig {
   flags: Record<string, FlagDefinition>;
   [key: string]: unknown;
 }
@@ -41,10 +39,37 @@ async function readConfig(): Promise<FlagConfig> {
   if (!resp.ok) {
     throw new Error(`GET ${baseUrl()}/api/read failed: ${resp.status}`);
   }
-  const payload = (await resp.json()) as FlagConfig | { data: FlagConfig };
-  return 'data' in payload && typeof payload.data === 'object'
-    ? (payload.data as FlagConfig)
-    : (payload as FlagConfig);
+  return parseFlags(await resp.json());
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function parseFlags(payload: unknown): FlagConfig {
+  const config = record(payload) && record(payload.data) ? payload.data : payload;
+  if (!record(config) || !record(config.flags)) throw new Error('flagd: invalid flag catalog');
+  for (const flag of Object.values(config.flags)) {
+    if (!record(flag) || !record(flag.variants) || typeof flag.defaultVariant !== 'string'
+        || !Object.hasOwn(flag.variants, flag.defaultVariant)) throw new Error('flagd: invalid variant catalog');
+  }
+  return config as FlagConfig;
+}
+
+export async function discoverFlags() {
+  return (await readConfig()).flags;
+}
+
+export function unavailable(flags: FlagConfig['flags'], name: string, variant: string): string | undefined {
+  const flag = Object.hasOwn(flags, name) && flags[name];
+  if (!flag) return 'Flag absent from this environment';
+  if (flag.state != null && flag.state !== 'ENABLED') return 'Flag disabled';
+  if (!Object.hasOwn(flag.variants, 'off') || variant === 'off' || !Object.hasOwn(flag.variants, variant)) {
+    return 'Unsupported activation or restore variant';
+  }
+  if (Object.values(flags).some(f => Object.hasOwn(f.variants, 'off') && f.defaultVariant !== 'off')) {
+    return 'Another fault is active';
+  }
 }
 
 async function writeConfig(inner: FlagConfig): Promise<void> {
@@ -59,21 +84,12 @@ async function writeConfig(inner: FlagConfig): Promise<void> {
   }
 }
 
-/**
- * Flip a named flag to the given variant. Throws if the flag or variant
- * doesn't exist, so scenario tests fail loudly instead of silently
- * running against an unchanged config.
- */
-export async function setFlag(name: string, variant: string): Promise<void> {
-  await changeFlag(await readConfig(), name, variant);
-}
-
 async function changeFlag(config: FlagConfig, name: string, variant: string): Promise<void> {
   const flag = config.flags?.[name];
   if (!flag) {
     throw new Error(`flagd: flag not found: ${name}`);
   }
-  if (!(variant in flag.variants)) {
+  if (!Object.hasOwn(flag.variants, variant)) {
     throw new Error(
       `flagd: variant "${variant}" not in flag "${name}": ${Object.keys(flag.variants).join(', ')}`,
     );
@@ -85,27 +101,12 @@ async function changeFlag(config: FlagConfig, name: string, variant: string): Pr
   }
 }
 
-/** Turn every flag back to its `off` variant. Safe to call in afterAll. */
-export async function allOff(): Promise<void> {
-  const config = await readConfig();
-  for (const flag of Object.values(config.flags ?? {})) {
-    flag.defaultVariant = 'off';
-  }
-  await writeConfig(config);
-}
-
 // A scenario owns only the flag it activated. Re-read before restoring so
 // other operators' edits to the rest of the config survive cleanup.
 export async function beginFault(name: string, variant: string): Promise<() => Promise<void>> {
   const config = await readConfig();
-  if (Object.values(config.flags).some(f => f.defaultVariant !== 'off')) {
-    throw new Error('flagd: another fault is active');
-  }
-  const flag = config.flags[name];
-  if (flag?.defaultVariant !== 'off' || !Object.hasOwn(flag.variants, 'off')
-      || !Object.hasOwn(flag.variants, variant) || variant === 'off') {
-    throw new Error(`flagd: unsupported or already active fault ${name}=${variant}`);
-  }
+  const reason = unavailable(config.flags, name, variant);
+  if (reason) throw new Error(`flagd: ${reason} (${name}=${variant})`);
   const restore = async () => {
     const latest = await readConfig();
     const current = latest.flags[name]?.defaultVariant;

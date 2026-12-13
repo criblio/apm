@@ -30,7 +30,9 @@
 //   - otel-demo cluster is up and producing baseline traffic
 
 import { test, expect } from '@playwright/test';
-import { setFlag, allOff } from '../helpers/flagd';
+import { configureEvaluation, planScenario, preflight } from '../../eval/inventory';
+import payment from '../../eval/scenarios/paymentFailure';
+import { beginFault } from '../helpers/flagd';
 import { installApmHostGlobals, gotoApm, investigationPrompt } from '../helpers/apmApp';
 
 const TEST_TIMEOUT_MS = 12 * 60 * 1000;
@@ -48,14 +50,19 @@ test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigato
   page,
 }) => {
   test.setTimeout(TEST_TIMEOUT_MS);
+  await configureEvaluation();
+  const { flags, services } = await preflight();
+  const plan = planScenario(payment, flags, services);
+  test.skip(!!plan.reason, plan.reason);
   await installApmHostGlobals(page);
 
+  let restore: (() => Promise<void>) | undefined;
   try {
-    // 1. Flip the flag. `setFlag` throws if the flag/variant is missing,
+    // 1. Flip the flag. `beginFault` throws if the flag/variant is missing,
     //    so if FLAGD_UI_URL is wrong we fail fast here instead of
     //    silently testing an unchanged cluster.
     await test.step('flagd · set paymentFailure 50%', async () => {
-      await setFlag('paymentFailure', '50%');
+      restore = await beginFault(payment.flag!, plan.variant!);
     });
 
     // 2. Poll Home until the payment row's Errors column shows a
@@ -277,10 +284,6 @@ test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigato
       }
     });
   } finally {
-    try {
-      await allOff();
-    } catch (err) {
-      console.error('[teardown] allOff() failed:', err);
-    }
+    await restore?.();
   }
 });

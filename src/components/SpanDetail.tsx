@@ -94,7 +94,7 @@ function attributeOrigin(
       failingStatusMessage:
         tagAsString(failing, 'otel.status_description') ??
         tagAsString(failing, 'status.message') ??
-        String(tagAsInt(failing, 'http.response.status_code') ?? '5xx'),
+        String(tagAsInt(failing, 'http.response.status_code') ?? tagAsInt(failing, 'http.status_code') ?? '5xx'),
     };
   }
 

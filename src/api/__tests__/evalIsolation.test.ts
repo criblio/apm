@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { beginFault } from '../../../tests/helpers/flagd';
-import { approvedIncident } from '../../../eval/engine';
+import { approvedIncident, runScenario } from '../../../eval/engine';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -66,4 +66,78 @@ it('separates faults that would otherwise reuse a firing alert', async () => {
     'ad', 'cart', 'ad', 'email', 'ad', 'payment', 'product-catalog', 'payment',
   ]);
   expect(interleaveServices(cases.slice(0, 3))).toEqual(cases.slice(0, 3));
+});
+
+it('adapts only reviewed scenarios to the runtime inventory and requires inbound traffic', async () => {
+  const { planScenario } = await import('../../../eval/inventory');
+  const { parseFlags } = await import('../../../tests/helpers/flagd');
+  const { default: cart } = await import('../../../eval/scenarios/cartFailure');
+  const { default: queue } = await import('../../../eval/scenarios/kafkaQueueProblems');
+  const flag = (variant: string) => ({ defaultVariant: 'off', variants: { off: false, [variant]: true } });
+  const services = [cart, queue].map(s => ({ svc: s.expectedService, requests: 2 }));
+  const older = { flags: { cartFailure: flag('on') } };
+  const newer = { flags: {
+    cartFailure: flag('50%'), kafkaQueueProblems: flag('1sec'), emitRawPii: flag('on'), unseen: flag('on'),
+    regionalSetting: { defaultVariant: 'local', variants: { local: 0 } },
+  } };
+  expect(planScenario(cart, parseFlags(older).flags, services)).toEqual({ variant: 'on' });
+  expect(planScenario(cart, parseFlags({ data: newer }).flags, services)).toEqual({ variant: '50%' });
+  expect(planScenario(queue, newer.flags, services)).toEqual({ variant: '1sec' });
+  expect(planScenario(queue, older.flags, services).reason).toContain('absent');
+  expect(planScenario(cart, newer.flags, [{ svc: 'cart', requests: 0 }]).reason).toContain('traffic');
+  expect(planScenario(cart, { cartFailure: flag('100%') }, services).reason).toContain('Unsupported');
+  expect(planScenario(cart, { cartFailure: { ...flag('on'), state: 'DISABLED' } }, services).reason).toContain('disabled');
+  expect(() => parseFlags({ flags: { broken: {} } })).toThrow();
+  expect(() => parseFlags(null)).toThrow();
+});
+
+it('discovers variant names with GET only, including unreviewed flags', async () => {
+  const { discoverFlags } = await import('../../../tests/helpers/flagd');
+  const { config, write } = demo();
+  expect(await discoverFlags()).toEqual(config.flags);
+  expect(write).not.toHaveBeenCalled();
+});
+
+function exercise() {
+  const { config, write } = demo();
+  const exposure = vi.fn<(activatedAt?: number) => Promise<{ reason?: string }>>();
+  const wait = vi.fn(async (_ms: number) => {
+    expect(config.flags.target.defaultVariant).toBe(_ms === 1 ? 'on' : 'off');
+  });
+  const page = { isClosed: () => false, waitForTimeout: wait } as unknown as Parameters<typeof runScenario>[1];
+  const gotoApm = vi.fn();
+  const isolation = { approved: new Set<string>(), faults: [] };
+  const run = () => runScenario({
+    name: 'target', flag: 'target', variant: 'on', expectedService: 'shop', exposure,
+    telemetryWaitMs: 1, cooldownMs: 2, surfaceChecks: [],
+  }, page, gotoApm, { isolation, skipInvestigator: true });
+  return { exposure, wait, gotoApm, isolation, run, write, config };
+}
+
+it('leaves the demo alone when the baseline is ineligible', async () => {
+  const { exposure, run, write, wait } = exercise();
+  exposure.mockResolvedValueOnce({ reason: 'no orders' });
+  await expect(run()).resolves.toEqual({ unscored: 'no orders' });
+  expect(write).not.toHaveBeenCalled();
+  expect(wait).not.toHaveBeenCalled();
+});
+
+it('restores and cools down without scoring or authorizing incident closure if the effect is absent', async () => {
+  const { exposure, run, write, config, wait, gotoApm, isolation } = exercise();
+  exposure.mockResolvedValueOnce({}).mockResolvedValueOnce({ reason: 'no effect' });
+  await expect(run()).resolves.toEqual({ unscored: 'no effect' });
+  expect(exposure).toHaveBeenNthCalledWith(2, expect.any(Number));
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(config.flags.target.defaultVariant).toBe('off');
+  expect(wait.mock.calls).toEqual([[1], [2]]);
+  expect(gotoApm).not.toHaveBeenCalled();
+  expect(isolation.faults).toEqual([]);
+});
+
+it('still verifies restoration if a post-activation telemetry query fails', async () => {
+  const { exposure, run, write, config } = exercise();
+  exposure.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('query failed'));
+  await expect(run()).rejects.toThrow('query failed');
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(config.flags.target.defaultVariant).toBe('off');
 });

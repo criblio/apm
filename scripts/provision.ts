@@ -15,7 +15,7 @@
  * mandatory, and the waiver expires in code.
  */
 import { criblCredentialsFromEnv, loadTestEnv } from '@criblio/app-tooling/playwright';
-import { loadAppSettings } from '../src/api/storedSettings.js';
+import { readSettings } from './readSettings.js';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -36,7 +36,7 @@ import { getMetricsEmit } from '../src/api/metricsEmit.js';
 import { getMetricEmitters } from '../src/api/provisionedSearches.js';
 import { runMetricsBackfill } from '../src/api/metricsBackfill.js';
 import { makeNodeBackfillDeps } from './metricsBackfillDeps.js';
-import { getCachedBearerToken, type OAuthConfig } from '@criblio/app-utils/auth';
+import type { OAuthConfig } from '@criblio/app-utils/auth';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
@@ -57,17 +57,7 @@ async function main(): Promise<void> {
   const firstInstall = process.argv.includes('--first-install');
   const http = await createNodeHttpClient(credentials);
 
-  // Outside the app proxy the CLI must scope the KV request itself.
-  configureProvisioning(await loadAppSettings({
-    signal: AbortSignal.timeout(15_000),
-    reader: async (key, init) => {
-      const headers = new Headers(init.headers);
-      headers.set('authorization', `Bearer ${await getCachedBearerToken(credentials)}`);
-      return fetch(`${credentials.baseUrl}/api/v1/a/apm/kvstore/${key}`, {
-        ...init, headers, redirect: 'error',
-      });
-    },
-  }));
+  configureProvisioning(await readSettings(credentials));
 
   // P0.1 tripwire: the framework's plan guard runs inside planOnly() and
   // reconcile() and throws ProvisionPlanError before anything is written

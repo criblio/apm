@@ -11,6 +11,7 @@ import { PartialFailureBanner } from '@criblio/app-utils/partial-failure-banner'
 import { usePageLoad } from '@criblio/app-utils/page-load';
 import {
   getDependencies,
+  databasePeers,
   listServiceSummaries,
   getServiceTimeSeries,
   listOperationSummaries,
@@ -51,7 +52,9 @@ export default function SystemArchPage() {
   const [lookback, setLookback] = useRangeParam('-1h', LEGACY_RANGE_KEYS);
   const viewParam = searchParams.get('view');
   const view: ViewMode = viewParam === 'isometric' ? 'isometric' : 'graph';
-  const [edges, setEdges] = useState<DependencyEdge[]>([]);
+  const [peers, setPeers] = useState<DependencyEdge[]>([]);
+  const [serviceEdges, setEdges] = useState<DependencyEdge[]>([]);
+  const edges = useMemo(() => [...serviceEdges, ...peers], [serviceEdges, peers]);
   const [summaries, setSummaries] = useState<ServiceSummary[]>([]);
   const [prevSummaries, setPrevSummaries] = useState<ServiceSummary[]>([]);
   const [buckets, setBuckets] = useState<ServiceBucket[]>([]);
@@ -89,6 +92,12 @@ export default function SystemArchPage() {
           .catch((err: unknown) => { fail('Prior-window comparison', err); return []; })
       : Promise.resolve([]);
 
+    // Client-only DB calls cannot be reconstructed by joining server spans.
+    // Keep them separate from RED metrics and isolate failures on this panel.
+    const pPeers = databasePeers(lookback)
+      .then(rows => { if (isCurrent()) setPeers(rows); })
+      .catch(err => fail('Database peers', err));
+
     // All three panels here (dependencies, summaries, time series) are
     // metric-backed — read metrics-first via the source functions, each
     // non-blocking so the graph renders as soon as edges land.
@@ -124,7 +133,7 @@ export default function SystemArchPage() {
       })
       .catch((err: unknown) => fail('Service time series', err));
 
-    await Promise.allSettled([pDeps, pSummaries, pBuckets]);
+    await Promise.allSettled([pDeps, pSummaries, pBuckets, pPeers]);
   }, [lookback, streamFilterEnabled]);
 
   function setView(value: ViewMode) {
@@ -239,7 +248,7 @@ export default function SystemArchPage() {
         <div className={s.spacer} />
         <div className={s.stats}>
           <span>
-            Services <span className={s.statValue}>{serviceNames.size}</span>
+            {peers.length ? 'Services and peers' : 'Services'} <span className={s.statValue}>{serviceNames.size}</span>
           </span>
           <span>
             Edges{' '}

@@ -1,3 +1,4 @@
+import type { EdgeKind } from './types';
 /**
  * Pre-filled context for the Copilot Investigator when launched from
  * within Cribl APM. This is what makes an embedded investigation
@@ -33,7 +34,7 @@ export interface InvestigationSeed {
   knownSignals?: string[];
   /** Optional: service topology edges to inform the agent about
    *  upstream/downstream relationships. */
-  topology?: Array<{ parent: string; child: string; kind?: 'rpc' | 'messaging' }>;
+  topology?: Array<{ parent: string; child: string; kind?: EdgeKind }>;
   /** Time range the user is looking at. Defaults to -15m/now. */
   earliest?: string;
   latest?: string;
@@ -206,6 +207,18 @@ plain dot syntax.
 
 ### Span field mappings (for trace/span data)
 
+Discover service names and edges in the current window. Treat examples below as
+illustrations only. Classify work by span kind and semantic attributes, including
+rpc.system.name or rpc.system, db.system.name or db.system, messaging and gen_ai.
+A client peer is not evidence that a server span exists. Inspect attribute keys
+by service before filtering. Different namespaces and runtimes can coexist even
+on one service. Prefer standard keys, then match complete suffixes such as
+product.id. Session coverage is optional. Link traces by a single consistent
+session.id across their spans. Fall back to trace_id if absent or ambiguous.
+Missing session IDs do not indicate failures. Avoid returning personal
+identifiers, prompts, messages or request payloads. A request span alone does
+not prove that an end-to-end transaction completed.
+
 | Concept | Expression |
 |---|---|
 | Service name | \`tostring(resource.attributes['service.name'])\` |
@@ -213,15 +226,15 @@ plain dot syntax.
 | Duration (microseconds) | \`(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0\` |
 | Error predicate | \`tostring(status.code)=="2"\` (status.code is a STRING "2", not int) |
 | Status message | \`status.message\` |
-| Span kind | \`kind\` (1=SERVER, 2=CLIENT, 3=PRODUCER, 4=CONSUMER) |
+| Span kind | \`kind\` (1=INTERNAL, 2=SERVER, 3=CLIENT, 4=PRODUCER, 5=CONSUMER or OTLP enum labels) |
 | Trace ID | \`trace_id\` |
 | Span ID | \`span_id\` |
 | Parent span | \`parent_span_id\` (empty string = root span) |
 | RPC method | \`tostring(attributes['rpc.method'])\` |
 | RPC service | \`tostring(attributes['rpc.service'])\` |
 | gRPC status code | \`tostring(attributes['rpc.grpc.status_code'])\` |
-| HTTP method | \`tostring(attributes['http.request.method'])\` |
-| HTTP status | \`toint(attributes['http.response.status_code'])\` |
+| HTTP method | \`tostring(coalesce(attributes['http.request.method'], attributes['http.method']))\` |
+| HTTP status | \`coalesce(toint(attributes['http.response.status_code']), toint(attributes['http.status_code']))\` |
 | K8s pod | \`tostring(resource.attributes['k8s.pod.name'])\` |
 | K8s deployment | \`tostring(resource.attributes['k8s.deployment.name'])\` |
 | Service version | \`tostring(resource.attributes['service.version'])\` |
@@ -922,12 +935,9 @@ question is almost always "what changed recently?").
      attribution is one *suspect*, not a verdict.
 
    This rule applies to ANY L7 proxy emitting transport-blame
-   flags toward an apparently-healthy upstream. Service-name
-   heuristics that suggest you're looking at a proxy:
-   \`frontend-proxy\`, \`*-gateway\`, \`*-ingress\`, \`envoy-*\`,
-   \`*-lb\`, \`nginx*\`. When the proxy's spans carry a
-   \`response_flags\` attribute at all (envoy-specific), assume
-   this rule applies.
+   flags toward an apparently healthy upstream. Identify proxy behavior
+   from transport flags, request direction and observed upstream edges.
+   Service names alone do not establish a proxy role.
 
    **This rule names WHERE — not WHY. It is not a complete
    diagnosis on its own.** "Currency Convert is returning EOF" is
@@ -1159,15 +1169,13 @@ question is almost always "what changed recently?").
    distribution (GC pauses, intermittent timeouts). A service
    whose p99 exceeds 5 seconds likely has stalled consumers or
    saturated connections. Look for the specific operation driving
-   the tail — kafka consumer operations like \`order-consumed\` or
-   gRPC streaming endpoints.
+   the tail. Check messaging attributes on CONSUMER spans and confirm
+   RPC streaming semantics before attributing latency to queueing.
 
-5. **Error propagation vs. origin.** An error-rate spike on a caller
-   (e.g. \`frontend-proxy\`, \`load-generator\`) is almost never the
-   root cause. Pull the set of trace_ids involved in the spike and
-   look for the *earliest failing span in the tree* — that service
-   is the origin. Example propagation query already documented in
-   the "Service-to-service dependency call graph" example above.
+5. **Error propagation and origin.** Trace failures through the observed
+   caller and callee spans. Look for failing children, missing responses
+   and incomplete traces before assigning responsibility. Use the
+   "Service-to-service dependency call graph" example above.
 
 6. **Representative trace + rendered waterfall.** Once you have a
    hypothesis, render one trace that illustrates the full call

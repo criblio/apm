@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { TraceSummary } from '../api/types';
 import s from './TraceTable.module.css';
@@ -24,6 +25,11 @@ function formatTime(us: number): string {
 
 export default function TraceTable({ traces }: Props) {
   const navigate = useNavigate();
+  const [grouped, setGrouped] = useState(false);
+  const hasSessions = traces.some(t => t.sessionGroup !== undefined);
+  const ordered = grouped && hasSessions
+    ? [...traces].sort((a, b) => (a.sessionGroup ?? Infinity) - (b.sessionGroup ?? Infinity))
+    : traces;
 
   if (traces.length === 0) {
     return (
@@ -39,6 +45,12 @@ export default function TraceTable({ traces }: Props) {
         <span className={s.headerTitle}>
           Traces <span className={s.headerCount}>({traces.length})</span>
         </span>
+        {hasSessions && (
+          <label>
+            <input type="checkbox" checked={grouped} onChange={e => setGrouped(e.target.checked)} />
+            Group by session
+          </label>
+        )}
       </div>
       <table className={s.table}>
         <thead>
@@ -52,9 +64,12 @@ export default function TraceTable({ traces }: Props) {
           </tr>
         </thead>
         <tbody>
-          {traces.map((t) => (
+          {ordered.map((t) => (
             <tr key={t.traceID} onClick={() => navigate(`/trace/${t.traceID}`)}>
               <td>
+                {grouped && hasSessions && (
+                  <div>{t.sessionGroup ? `Session ${t.sessionGroup}` : 'Trace only'}</div>
+                )}
                 <span className={s.traceId}>{t.traceID}</span>
               </td>
               <td className={s.rootCol}>

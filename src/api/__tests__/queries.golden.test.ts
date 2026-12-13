@@ -86,6 +86,8 @@ const BUILDERS: Array<{ id: string; call: () => string }> = [
   { id: 'rawRecentErrorSpans',           call: () => Q.rawRecentErrorSpans() },
   { id: 'podUptime',                     call: () => Q.podUptime('test-svc') },
   { id: 'errorRateHistory',              call: () => Q.errorRateHistory() },
+  { id: 'databaseDependencies', call: () => Q.databaseDependencies() },
+  { id: 'serviceInventory', call: () => Q.serviceInventory() },
   { id: 'attrCatalog',                   call: () => Q.attrCatalog() },
   { id: 'traceOriginators',              call: () => Q.traceOriginators() },
   { id: 'recentErrorTraces (all)',       call: () => Q.recentErrorTraces() },

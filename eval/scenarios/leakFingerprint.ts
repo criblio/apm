@@ -1,3 +1,5 @@
+import { kqlDatasetId } from '@criblio/app-utils/kql';
+import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import type { ScenarioDeclaration } from '../types.js';
 import { runQuery } from '../../tests/helpers/apmApp.js';
 import { generatedDatatypePredicate, ALERT_EVENT_DATATYPE } from '../../src/api/generatedEventContract.js';
@@ -28,13 +30,13 @@ export function risingTrend(rows: Record<string, unknown>[], endSec: number): bo
 
 export async function observeFrontend(): Promise<string | undefined> {
   const endSec = Math.floor(Date.now() / 1000);
-  const rows = await runQuery(`dataset="otel" | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
+  const rows = await runQuery(`dataset="${kqlDatasetId(getCurrentDataset())}" | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
     | where record_kind == "evaluation" and producer == "criblapm__home_alerts"
       and alert_id == "auto:health:frontend" and (isnull(is_canary) or tostring(is_canary) != "true")
     | project at=toreal(_time), rate=curr_error_rate, samples=curr_requests, evaluation_id`,
   '-7h', 'now', 500, 300_000);
   if (!risingTrend(rows, endSec)) return 'No sustained increase or insufficient filtered coverage over six hours';
-  const pods = await runQuery(`dataset="otel" | where isnotnull(end_time_unix_nano)
+  const pods = await runQuery(`dataset="${kqlDatasetId(getCurrentDataset())}" | where isnotnull(end_time_unix_nano)
     | where tostring(resource.attributes['service.name']) == "frontend"
     | summarize newest=max(tostring(resource.attributes['k8s.pod.start_time']))`, '-5m', 'now');
   const newest = Date.parse(String(pods[0]?.newest));

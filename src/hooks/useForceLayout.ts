@@ -1,3 +1,4 @@
+import type { EdgeKind } from '../api/types';
 /**
  * APM-typed wrapper over the shared d3-force simulation driver
  * (@criblio/app-utils/graph, extracted from this app). The generic hook
@@ -31,7 +32,7 @@ export interface SimLink extends SimulationLinkDatum<SimNode> {
   /** p95 latency (μs) of the child span on this edge. */
   p95DurUs: number;
   /** Edge kind — 'rpc' (parent→child span) or 'messaging' (kafka etc.). */
-  kind: 'rpc' | 'messaging';
+  kind: EdgeKind;
   /** Topic name for messaging edges, undefined for rpc. */
   topic?: string;
 }

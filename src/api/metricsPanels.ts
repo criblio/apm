@@ -1,3 +1,4 @@
+import { messageSide } from './transform';
 /**
  * Dark dual-read seam (M2) for RED panels.
  *
@@ -492,7 +493,7 @@ export async function readOperationAnomaliesViaMetrics(
 }
 
 // ── Dependency edges (RPC + messaging) — System Architecture ────────
-const MSG_PRODUCER_OPS = new Set(['publish', 'send', 'create']);
+
 
 /**
  * Service dependency edges (RPC self-join edges + messaging
@@ -536,21 +537,21 @@ export async function readDependencyEdgesViaMetrics(
 
     // Messaging: gather per-topic producer/consumer legs, then pair.
     interface Leg { svc: string; calls: number; errors: number; p95Us: number }
-    const topics = new Map<string, { producers: Map<string, Leg>; consumers: Map<string, Leg> }>();
-    const leg = (topic: string, side: 'producers' | 'consumers', svc: string): Leg => {
-      let t = topics.get(topic);
-      if (!t) { t = { producers: new Map(), consumers: new Map() }; topics.set(topic, t); }
+    const topics = new Map<string, { topic: string; producers: Map<string, Leg>; consumers: Map<string, Leg> }>();
+    const leg = (key: string, topic: string, side: 'producers' | 'consumers', svc: string): Leg => {
+      let t = topics.get(key);
+      if (!t) { t = { topic, producers: new Map(), consumers: new Map() }; topics.set(key, t); }
       let l = t[side].get(svc);
       if (!l) { l = { svc, calls: 0, errors: 0, p95Us: 0 }; t[side].set(svc, l); }
       return l;
     };
-    const sideOf = (op?: string): 'producers' | 'consumers' =>
-      op && MSG_PRODUCER_OPS.has(op.toLowerCase()) ? 'producers' : 'consumers';
     const applyMsg = (samples: MetricSample[], field: 'calls' | 'errors' | 'p95Us', scale = 1) => {
       for (const s of samples) {
         const svc = lbl(s, 'svc'), dest = lbl(s, 'dest');
         if (!svc || !dest) continue;
-        const l = leg(dest, sideOf(lbl(s, 'op')), svc);
+        const side = messageSide(lbl(s, 'op'));
+        if (!side) continue;
+        const l = leg(JSON.stringify([lbl(s, 'system') ?? '', dest]), dest, side, svc);
         if (field === 'p95Us') l.p95Us = Math.max(l.p95Us, s._value * scale);
         else l[field] += s._value;
       }
@@ -558,14 +559,14 @@ export async function readDependencyEdgesViaMetrics(
     applyMsg(mcalls, 'calls');
     applyMsg(merrs, 'errors');
     applyMsg(mp95, 'p95Us', 1000);
-    for (const [topic, { producers, consumers }] of topics) {
+    for (const [key, { topic, producers, consumers }] of topics) {
       // If a side is empty, still show the other as an edge to the topic
       // so a lone producer/consumer isn't dropped.
       const prod = producers.size ? [...producers.values()] : [{ svc: topic, calls: 0, errors: 0, p95Us: 0 }];
       const cons = consumers.size ? [...consumers.values()] : [{ svc: topic, calls: 0, errors: 0, p95Us: 0 }];
       for (const p of prod) for (const c of cons) {
         if (p.svc === c.svc) continue;
-        edges.set(`msg\u0000${p.svc}\u0000${c.svc}\u0000${topic}`, {
+        edges.set(`msg\u0000${p.svc}\u0000${c.svc}\u0000${key}`, {
           parent: p.svc, child: c.svc,
           callCount: Math.max(p.calls, c.calls),
           errorCount: Math.max(p.errors, c.errors),
