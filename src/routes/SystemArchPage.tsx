@@ -17,7 +17,7 @@ import {
 } from '../api/search';
 import { binSecondsFor, previousWindow } from '@criblio/app-utils/time';
 import { useStreamFilterEnabled } from '../hooks/useStreamFilter';
-import { HEALTH_LEGEND, serviceHealth } from '../utils/health';
+import { HEALTH_LEGEND, countServicesNeedingAttention } from '../utils/health';
 import type {
   DependencyEdge,
   ServiceSummary,
@@ -176,29 +176,7 @@ export default function SystemArchPage() {
     }
   }
 
-  // Count unhealthy services for the toolbar summary. Includes
-  // traffic-drop and silent (ghost) services so the count matches
-  // what the user sees visually — a kafka-lag'd service with 0
-  // errors still counts because its halo is purple, and a
-  // silently-gone service still counts because it's drawn as a
-  // ghost. Silent services are computed against the union of
-  // current and prior summaries so the prior-only ghost nodes are
-  // included in the total.
-  const allSvcNames = new Set<string>([
-    ...servicesMap.keys(),
-    ...prevServicesMap.keys(),
-  ]);
-  const unhealthyCount = Array.from(allSvcNames).filter((name) => {
-    const cur = servicesMap.get(name);
-    const h = serviceHealth(cur, prevServicesMap.get(name));
-    return (
-      h.bucket === 'critical' ||
-      h.bucket === 'warn' ||
-      h.bucket === 'watch' ||
-      h.bucket === 'traffic_drop' ||
-      h.bucket === 'silent'
-    );
-  }).length;
+  const unhealthyCount = countServicesNeedingAttention(servicesMap, prevServicesMap);
 
   // Lazy loader passed to each NodeTooltip — fetches per-service
   // operations on hover. Pre-binds the current lookback so the

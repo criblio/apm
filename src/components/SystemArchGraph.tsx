@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DependencyGraph from './DependencyGraph';
 import IsometricGraph from './IsometricGraph';
-import { serviceHealth } from '../utils/health';
+import { countServicesNeedingAttention } from '../utils/health';
 import { listOperationSummaries } from '../api/search';
 import type {
   DependencyEdge,
@@ -62,20 +62,10 @@ export default function SystemArchGraph({
     return names;
   }, [services, prevServices, edges]);
 
-  const unhealthyCount = useMemo(() => {
-    const allNames = new Set([...services.keys(), ...prevServices.keys()]);
-    return Array.from(allNames).filter((name) => {
-      const cur = services.get(name);
-      const h = serviceHealth(cur, prevServices.get(name));
-      return (
-        h.bucket === 'critical' ||
-        h.bucket === 'warn' ||
-        h.bucket === 'watch' ||
-        h.bucket === 'traffic_drop' ||
-        h.bucket === 'silent'
-      );
-    }).length;
-  }, [services, prevServices]);
+  const unhealthyCount = useMemo(
+    () => countServicesNeedingAttention(services, prevServices),
+    [services, prevServices],
+  );
 
   const loadOperations = useCallback(
     (svc: string) => listOperationSummaries(svc, lookback, 'now'),

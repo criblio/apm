@@ -17,7 +17,7 @@ import { listCachedHomePanels } from '../api/panelCache';
 import { runQuery } from '../api/cribl';
 import * as Q from '../api/queries';
 import { entityColor } from '@criblio/app-utils/viz';
-import { serviceHealth, healthRowBg } from '../utils/health';
+import { serviceHealth, healthRowBg, needsAttention } from '../utils/health';
 import { buildDetectedIssues, buildDetectedIssuesFromCache } from '../utils/detectedIssues';
 import InvestigateButton from '../components/InvestigateButton';
 import { previousWindow, relativeTimeMs } from '@criblio/app-utils/time';
@@ -210,9 +210,9 @@ export default function OverviewPage() {
         const health = serviceHealth(svc, prev, anomalousServices);
         return { svc, health };
       })
-      .filter(({ health }) => health.bucket !== 'healthy' && health.bucket !== 'idle' && health.bucket !== 'watch')
+      .filter(({ health }) => needsAttention(health.bucket))
       .sort((a, b) => {
-        const order: Record<string, number> = { critical: 0, silent: 1, warn: 2, traffic_drop: 3, latency_anomaly: 4, watch: 5 };
+        const order: Record<string, number> = { critical: 0, silent: 1, warn: 2, traffic_drop: 3, latency_anomaly: 4 };
         return (order[a.health.bucket] ?? 6) - (order[b.health.bucket] ?? 6);
       });
   }, [summaries, prevByService, anomalousServices]);

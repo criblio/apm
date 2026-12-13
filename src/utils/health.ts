@@ -134,6 +134,24 @@ export function serviceHealth(
     : { bucket: 'healthy', ...HEALTH.healthy };
 }
 
+/** Keep observed noise visible without escalating it in any service list. */
+export function needsAttention(bucket: HealthBucket): boolean {
+  return bucket !== 'idle' && bucket !== 'healthy' && bucket !== 'watch';
+}
+
+/** Count prior-only services as well, so a disappeared service is visible. */
+export function countServicesNeedingAttention(
+  current: ReadonlyMap<string, ServiceSummary>,
+  prior: ReadonlyMap<string, ServiceSummary>,
+): number {
+  const names = new Set([...current.keys(), ...prior.keys()]);
+  let count = 0;
+  for (const name of names) {
+    if (needsAttention(serviceHealth(current.get(name), prior.get(name)).bucket)) count++;
+  }
+  return count;
+}
+
 /** Descriptive colors for edges and operations without a comparison window. */
 export function healthFromRate(errorRate: number, requests: number = 1): HealthInfo {
   if (requests === 0) return { bucket: 'idle', ...HEALTH.idle };

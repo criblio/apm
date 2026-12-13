@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { serviceHealth, healthFromRate, MIN_BASELINE_REQUESTS } from '../health';
+import { serviceHealth, healthFromRate, MIN_BASELINE_REQUESTS, countServicesNeedingAttention } from '../health';
 import type { ServiceSummary } from '../../api/types';
 
 function makeSummary(overrides: Partial<ServiceSummary> = {}): ServiceSummary {
@@ -94,4 +94,16 @@ describe('serviceHealth', () => {
     const anomalous = new Set(['test']);
     expect(serviceHealth(curr, prev, anomalous).bucket).toBe('latency_anomaly');
   });
+});
+
+it('counts new spikes and missing services while keeping steady errors out of the attention count', () => {
+  const baseline = makeSummary({ errorRate: 0.08, errors: 80 });
+  const current = new Map([
+    ['noisy', baseline],
+    ['new', baseline],
+    ['worse', makeSummary({ errorRate: 0.15, errors: 150 })],
+  ]);
+  const prior = new Map([['noisy', baseline], ['gone', baseline], ['worse', baseline]]);
+  expect(countServicesNeedingAttention(current, prior)).toBe(2);
+  expect(countServicesNeedingAttention(current, new Map())).toBe(0);
 });

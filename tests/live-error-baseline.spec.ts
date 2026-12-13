@@ -30,3 +30,34 @@ for (const sensitive of [false, true]) {
     expect(byName.get('held-ok')).toMatchObject({ error_bad: false, error_ref_errors: 0 });
   });
 }
+
+test('steady noise, spike, sustained change and recovery produce one episode', async () => {
+  test.setTimeout(180_000);
+  const { alertStateKql } = await import('@criblio/app-utils/alert-state');
+  const { ALERT_DEBOUNCE } = await import('../src/api/queries');
+  // Each pair supplies the rolling reference and current errors per
+  // thousand spans. The reference eventually absorbs the entire fault.
+  const cycles = [
+    [80, 80], [80, 150], [80, 80],
+    [80, 150], [80, 150], [150, 150],
+    [150, 80], [150, 80], [150, 80], [90, 90],
+  ];
+  let query = `print persisted_status="ok", persisted_ref_n=0.0, persisted_ref_errors=0.0,
+    prev_bad=0, prev_good=0, prev_fire_count=0, prev_requests=1000.0,
+    curr_requests=1000.0, transitions=""`;
+  for (const [prior, current] of cycles) {
+    query += `
+      | extend prev_errors=${prior}.0, curr_errors=${current}.0, curr_error_rate=${current / 1000}
+      ${errorBaselineKql(false)}
+      | extend prev_status=persisted_status, is_bad=error_bad
+      ${alertStateKql(ALERT_DEBOUNCE)}
+      | extend persisted_status=alert_status, prev_bad=consecutive_bad,
+               prev_good=consecutive_good, prev_fire_count=fire_count,
+               persisted_ref_n=error_ref_n, persisted_ref_errors=error_ref_errors,
+               transitions=strcat(transitions, transitioned_to, "/")`;
+  }
+  const rows = await runQuery(query + ' | project transitions, fire_count, alert_status, error_ref_n', '-1m', 'now');
+  expect(rows).toEqual([expect.objectContaining({
+    transitions: '////firing////resolved//', fire_count: 1, alert_status: 'ok', error_ref_n: 0,
+  })]);
+});

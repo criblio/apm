@@ -47,20 +47,26 @@ None signaled. This is a spot check.
   of measured increase and a pod start predating that period. An absent
   precondition is unscored. Prior scores are not directly comparable.
 
-## Validation before staging CI
+## Validation
 
-- Node 24, clean dependency install, verification (571 tests), additional
+- Node 24, clean dependency install, verification (572 tests), additional
   TypeScript checks for eval and browser tests, static security, production
   build, package and archive inspection passed. Ten local Chromium checks
   passed, including light and dark Configuration and conclusion isolation.
 - Read-only Cribl replay passed 21 labeled samples and four episode states
-  in each mode. Search rejected scientific notation during development.
+  in each mode. A ten-cycle read-only Search replay combined the detector
+  and framework state machine. Steady 8% errors and an isolated spike
+  produced no firing. A sustained rise to 15% fired once, survived a
+  shifted rolling reference and resolved once after recovery. Search rejected scientific notation during development.
   The final queries use decimal literals. The four payment evidence queries
   returned no positives without a current fault. The passive trend check
   found no qualifying trend or insufficient coverage.
 - The provisioning dry run planned 32 unchanged searches and two updates,
   `criblapm__home_alerts_prev` and `criblapm__home_alerts`. Wait for a
-  fresh reference before interpreting an installed evaluator.
+  fresh reference before interpreting an installed evaluator. The first
+  staged upgrade produced a fresh reference and all 34 definitions matched
+  on the next dry run. The UI follow-up shares the attention rule between
+  Overview and both map counters. It leaves saved searches unchanged.
 - The post-merge [0.19.5 check](https://github.com/criblio/apm/actions/runs/49139530226)
   timed out twice on the evaluator. Bound that test at five minutes and
   retain the durable checks. This does not fix Search queue delays.
