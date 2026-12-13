@@ -1,0 +1,12 @@
+{
+  "name": "apm-service-map-study",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "npm run build && vite preview --host 127.0.0.1",
+    "preview:check": "node preview.mjs",
+    "build": "vite build && node size.mjs && node offline.mjs",
+    "test": "node navigation.test.mjs"
+  },
+  "dependencies": { "three": "0.187.0" }
+}
