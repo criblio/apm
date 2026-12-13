@@ -1,3 +1,4 @@
+import { percentOrMore, serviceCell } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -21,9 +22,9 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'servicesPaymentErrorChip',
       page: 'services',
-      locator: 'table tbody tr:has-text("payment") td:nth-child(3)',
+      locator: serviceCell('payment', 'Errors'),
       assertion: 'textMatches',
-      pattern: '[1-9]\\d*\\.\\d+%',
+      pattern: percentOrMore,
       timeoutMs: 30_000,
     },
     // Errors page — payment error group

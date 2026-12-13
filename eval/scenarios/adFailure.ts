@@ -1,3 +1,4 @@
+import { positiveErrorRate, serviceCell } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -14,9 +15,9 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeAdErrorChip',
       page: 'services',
-      locator: 'table tbody tr:has-text("ad") td:nth-child(3)',
+      locator: serviceCell('ad', 'Errors'),
       assertion: 'textMatches',
-      pattern: '[0-9]+\\.\\d+%',
+      pattern: positiveErrorRate,
       timeoutMs: 30_000,
     },
     {

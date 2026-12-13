@@ -1,3 +1,4 @@
+import { percentOrMore, serviceCell, serviceDelta } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -12,16 +13,16 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeRateDropChip',
       page: 'services',
-      locator: 'table tbody tr:has-text("payment") [title*="vs previous window"]',
+      locator: serviceDelta('payment', 'Rate', 'down'),
       assertion: 'visible',
       timeoutMs: 30_000,
     },
     {
       surface: 'homeCheckoutErrorChip',
       page: 'services',
-      locator: 'table tbody tr:has-text("checkout") td:nth-child(3)',
+      locator: serviceCell('checkout', 'Errors'),
       assertion: 'textMatches',
-      pattern: '[1-9]\\d*\\.\\d+%',
+      pattern: percentOrMore,
       timeoutMs: 30_000,
     },
     {
