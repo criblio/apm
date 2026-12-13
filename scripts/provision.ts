@@ -14,7 +14,8 @@
  * telemetry-dependent post-reconcile checks. The event contract remains
  * mandatory, and the waiver expires in code.
  */
-import { readFileSync } from 'node:fs';
+import { criblCredentialsFromEnv, loadTestEnv } from '@criblio/app-tooling/playwright';
+import { loadAppSettings } from '../src/api/storedSettings.js';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -35,29 +36,11 @@ import { getMetricsEmit } from '../src/api/metricsEmit.js';
 import { getMetricEmitters } from '../src/api/provisionedSearches.js';
 import { runMetricsBackfill } from '../src/api/metricsBackfill.js';
 import { makeNodeBackfillDeps } from './metricsBackfillDeps.js';
-import type { OAuthConfig } from '@criblio/app-utils/auth';
+import { getCachedBearerToken, type OAuthConfig } from '@criblio/app-utils/auth';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
 const OFFLINE_DATAGEN_WAIVER_EXPIRES = Date.parse('2026-08-31T23:59:59Z');
-
-function loadDotEnv(): Record<string, string> {
-  let text: string;
-  try {
-    text = readFileSync(resolve(REPO_ROOT, '.env'), 'utf8');
-  } catch {
-    return {};
-  }
-  const env: Record<string, string> = {};
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq === -1) continue;
-    env[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
-  }
-  return env;
-}
 
 function actionLabel(a: PlanAction): string {
   if (a.kind === 'create') return `  + create ${a.want.id}`;
@@ -67,31 +50,24 @@ function actionLabel(a: PlanAction): string {
   return `  · noop`;
 }
 
-async function loadAppSettingsFromKV(http: HttpClient): Promise<void> {
-  const raw = await http.get('/kvstore/settings/app').catch(() => undefined);
-  configureProvisioning(raw && typeof raw === 'object' ? raw as Record<string, unknown> : {});
-}
-
 async function main(): Promise<void> {
-  const env = loadDotEnv();
-  for (const [k, v] of Object.entries(env)) {
-    if (process.env[k] === undefined) process.env[k] = v;
-  }
-  const baseUrl = process.env.CRIBL_BASE_URL;
-  const clientId = process.env.CRIBL_CLIENT_ID;
-  const clientSecret = process.env.CRIBL_CLIENT_SECRET;
-  if (!baseUrl || !clientId || !clientSecret) {
-    console.error(
-      'CRIBL_BASE_URL / CRIBL_CLIENT_ID / CRIBL_CLIENT_SECRET must be set.',
-    );
-    process.exit(1);
-  }
-
+  loadTestEnv(resolve(REPO_ROOT, '.env'));
+  const credentials = criblCredentialsFromEnv();
   const dryRun = process.argv.includes('--dry');
   const firstInstall = process.argv.includes('--first-install');
-  const http = await createNodeHttpClient({ baseUrl, clientId, clientSecret });
+  const http = await createNodeHttpClient(credentials);
 
-  await loadAppSettingsFromKV(http);
+  // Outside the app proxy the CLI must scope the KV request itself.
+  configureProvisioning(await loadAppSettings({
+    signal: AbortSignal.timeout(15_000),
+    reader: async (key, init) => {
+      const headers = new Headers(init.headers);
+      headers.set('authorization', `Bearer ${await getCachedBearerToken(credentials)}`);
+      return fetch(`${credentials.baseUrl}/api/v1/a/apm/kvstore/${key}`, {
+        ...init, headers, redirect: 'error',
+      });
+    },
+  }));
 
   // P0.1 tripwire: the framework's plan guard runs inside planOnly() and
   // reconcile() and throws ProvisionPlanError before anything is written
@@ -193,7 +169,7 @@ async function main(): Promise<void> {
     }
   }
 
-  await maybeBackfillMetrics(http, { baseUrl, clientId, clientSecret });
+  await maybeBackfillMetrics(http, credentials);
 }
 
 /**
