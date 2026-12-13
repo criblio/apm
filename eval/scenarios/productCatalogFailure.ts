@@ -6,7 +6,7 @@ const scenario: ScenarioDeclaration = {
   flag: 'productCatalogFailure',
   variant: 'on',
   expectedService: 'product-catalog',
-  expectsIncident: true,
+  expectsIncident: { label: 'productcatalog', signals: ['error_rate'] },
   telemetryWaitMs: 7 * 60_000,
   cooldownMs: 10 * 60_000,
   surfaceChecks: [
@@ -49,28 +49,6 @@ const scenario: ScenarioDeclaration = {
     },
   ],
 
-  kqlChecks: [
-    {
-      surface: 'alertStateproductcatalogFiring',
-      query: 'dataset="$vt_results" | where jobName == "criblapm__home_alerts" and svc == "product-catalog" | project alert_status',
-      earliest: '-1h',
-      latest: 'now',
-      assertion: 'fieldMatches',
-      field: 'alert_status',
-      pattern: 'firing|pending',
-      timeoutMs: 8 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-    {
-      surface: 'alertHistoryproductcatalogFired',
-      query: 'dataset="otel" | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert" and svc == "product-catalog" and event_type == "firing"',
-      earliest: '-30m',
-      latest: 'now',
-      assertion: 'rowCountGt0',
-      timeoutMs: 10 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-  ],
   investigator: {
     prompt:
       'Why are there product-catalog errors in the last 15 minutes? Which product is affected?',

@@ -1,4 +1,5 @@
 import type { Page } from 'playwright-core';
+import { scoreInvestigation } from './investigation.js';
 import { beginFault } from '../tests/helpers/flagd.js';
 import { apmFrame, investigationPrompt, runQuery } from '../tests/helpers/apmApp.js';
 import {
@@ -305,46 +306,15 @@ async function runInvestigator(
         completed: false,
         mentionsRootCause: false,
         score: 0,
-        transcript: '(composer not visible)',
       };
     }
 
     await composer.fill(config.prompt);
-    await composer.press('Enter');
-
-    // Completion marker, either generation: the legacy summary heading,
-    // or the server view's "Investigated" status label once the run
-    // concludes and parks.
-    const summaryTitle = apm
-      .getByText('📋 Investigation summary')
-      .or(apm.getByText('Investigated', { exact: true }))
-      .first();
-    const arrived = await summaryTitle
-      .waitFor({ state: 'visible', timeout: config.waitMs })
-      .then(() => true)
-      .catch(() => false);
-
-    const transcript = await apm
-      .locator('[class*="transcript" i]')
-      .first()
-      .innerText()
-      .catch(() => '');
-
-    const re = new RegExp(config.expectedRootCausePattern, 'i');
-    const mentionsRootCause = re.test(transcript);
-
-    let score = 0;
-    if (arrived && mentionsRootCause) score = 1.0;
-    else if (arrived) score = 0.5;
-
-    return { completed: arrived, mentionsRootCause, score, transcript };
-  } catch (err) {
-    return {
-      completed: false,
-      mentionsRootCause: false,
-      score: 0,
-      transcript: err instanceof Error ? err.message : String(err),
-    };
+    return await scoreInvestigation(
+      apm, () => composer.press('Enter'), config.expectedRootCausePattern, config.waitMs,
+    );
+  } catch {
+    return { completed: false, mentionsRootCause: false, score: 0 };
   }
 }
 
@@ -362,14 +332,10 @@ export async function runScenario(
   const surfaceChecks = scenario.expectsIncident
     ? [...scenario.surfaceChecks, ...incidentSurfaceChecks(scenario.expectedService)]
     : scenario.surfaceChecks;
-  const kqlChecks = scenario.expectsIncident
-    ? [...(scenario.kqlChecks ?? []), ...incidentKqlChecks(scenario.expectedService)]
-    : scenario.kqlChecks;
-
   let restore: (() => Promise<void>) | undefined;
   let activatedAt = 0;
   try {
-    await closeOpenIncidents(options.isolation);
+    if (scenario.flag && scenario.variant) await closeOpenIncidents(options.isolation);
     if (page.isClosed()) throw new Error('Browser closed before fault activation');
     if (scenario.flag && scenario.variant) {
       console.log(`  [${scenario.name}] flipping ${scenario.flag}=${scenario.variant}`);
@@ -428,6 +394,9 @@ export async function runScenario(
     }
 
     // KQL checks — validate server-side state (alert status, history)
+    const kqlChecks = scenario.expectsIncident
+      ? [...(scenario.kqlChecks ?? []), ...incidentKqlChecks(scenario.expectedService, scenario.expectsIncident, activatedAt)]
+      : scenario.kqlChecks;
     if (kqlChecks) {
       for (const check of kqlChecks) {
         console.log(`  [${scenario.name}] KQL check: ${check.surface}...`);

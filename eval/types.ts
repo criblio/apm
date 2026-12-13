@@ -29,14 +29,20 @@ export interface ScenarioDeclaration {
    * step when flag is absent. */
   flag?: string;
   variant?: string;
+  /** A reason means the passive condition is absent or unverified. */
+  observe?: () => Promise<string | undefined>;
   expectedService: string;
   telemetryWaitMs: number;
   cooldownMs: number;
-  /** When true (scenarios whose alert reliably fires), the engine
+  /** For scenarios with an expected alert, the engine
    * appends the standard incident-layer checks from
    * eval/incidentChecks.ts: incident opened containing the service,
    * drill-in page renders, incident events + fold row present. */
-  expectsIncident?: boolean;
+  expectsIncident?: {
+    label: string;
+    signals: ('error_rate' | 'traffic_drop' | 'silent' | 'latency')[];
+    timeoutMinutes?: number;
+  };
   surfaceChecks: SurfaceCheck[];
   kqlChecks?: KqlCheck[];
   investigator?: {
@@ -57,7 +63,6 @@ export interface InvestigatorResult {
   completed: boolean;
   mentionsRootCause: boolean;
   score: number;
-  transcript: string;
 }
 
 export interface ScenarioResult {
@@ -74,5 +79,6 @@ export interface RunResult {
   packVersion: string;
   scenarios: ScenarioResult[];
   meanScore: number;
+  unscored: string[];
   durationMs: number;
 }

@@ -6,7 +6,7 @@ const scenario: ScenarioDeclaration = {
   flag: 'adFailure',
   variant: 'on',
   expectedService: 'ad',
-  expectsIncident: true,
+  expectsIncident: { label: 'ad', signals: ['error_rate'] },
   // 10% Bernoulli rate on ~10 GetAds/min = ~1 error/min.
   // Need 4+ minutes for reliable detection.
   telemetryWaitMs: 7 * 60_000,
@@ -51,28 +51,6 @@ const scenario: ScenarioDeclaration = {
     },
   ],
 
-  kqlChecks: [
-    {
-      surface: 'alertStateadFiring',
-      query: 'dataset="$vt_results" | where jobName == "criblapm__home_alerts" and svc == "ad" | project alert_status',
-      earliest: '-1h',
-      latest: 'now',
-      assertion: 'fieldMatches',
-      field: 'alert_status',
-      pattern: 'firing|pending',
-      timeoutMs: 8 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-    {
-      surface: 'alertHistoryadFired',
-      query: 'dataset="otel" | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert" and svc == "ad" and event_type == "firing"',
-      earliest: '-30m',
-      latest: 'now',
-      assertion: 'rowCountGt0',
-      timeoutMs: 10 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-  ],
   investigator: {
     prompt:
       'Are there any ad service errors in the last 15 minutes? Summarise root cause.',

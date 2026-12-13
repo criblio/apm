@@ -6,7 +6,7 @@ const scenario: ScenarioDeclaration = {
   flag: 'llmRateLimitError',
   variant: 'on',
   expectedService: 'product-reviews',
-  expectsIncident: true,
+  expectsIncident: { label: 'productreviews', signals: ['error_rate'] },
   telemetryWaitMs: 7 * 60_000,
   cooldownMs: 10 * 60_000,
   surfaceChecks: [
@@ -56,28 +56,6 @@ const scenario: ScenarioDeclaration = {
     },
   ],
 
-  kqlChecks: [
-    {
-      surface: 'alertStateproductreviewsFiring',
-      query: 'dataset="$vt_results" | where jobName == "criblapm__home_alerts" and svc == "product-reviews" | project alert_status',
-      earliest: '-1h',
-      latest: 'now',
-      assertion: 'fieldMatches',
-      field: 'alert_status',
-      pattern: 'firing|pending',
-      timeoutMs: 8 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-    {
-      surface: 'alertHistoryproductreviewsFired',
-      query: 'dataset="otel" | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert" and svc == "product-reviews" and event_type == "firing"',
-      earliest: '-30m',
-      latest: 'now',
-      assertion: 'rowCountGt0',
-      timeoutMs: 10 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-  ],
   investigator: {
     prompt:
       'Why are there product-reviews errors in the last 15 minutes? Summarise root cause.',
