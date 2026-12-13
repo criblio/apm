@@ -8,12 +8,17 @@ OpenTelemetry data landing in Cribl Search. It runs as a sandboxed
 APM reads an existing OpenTelemetry dataset. It stores settings in
 app-scoped KV and provisions Search resources for derived results and alerts.
 
-## Permissions for the saved-search preview
+## Review access before sharing APM
 
-APM requests GET access to the workspace saved-search collection and
-its child paths. This temporary access applies to the app UI and all backend functions.
-Members using APM may gain access to unrelated saved-search definitions,
-including query text. Review the audience before installing or sharing.
+**Share APM only with members trusted to read all Search datasets and
+saved-search definitions in this workspace.** APM requests GET on
+`/m/default_search/search/datasets/*` because administrators select the
+telemetry dataset at runtime. This setting directs queries but cannot
+limit authorization. Members may gain access through APM to unrelated data
+even when they lack direct access in Search.
+
+APM also requests GET on the saved-search collection and its child paths,
+including query text. These grants apply to the UI and every backend function.
 The lifecycle preview reports counts only. Provisioning changes still
 require the permissions of the person or CLI applying them.
 
@@ -91,8 +96,8 @@ the unit you drill into from the Alerts page.
 
 ## Access and data
 
-A fresh installation uses member permissions. Members need access to
-Search and the selected dataset. Setup also needs permission to manage
+A fresh installation combines member permissions with the app-wide grants
+listed above. Members need Search access. Setup also needs permission to manage
 scheduled searches, lookups, dataset configuration and any enabled
 notifications. If a request returns 403, ask an administrator to check
 product permissions and the installed app’s Strict mode setting.
