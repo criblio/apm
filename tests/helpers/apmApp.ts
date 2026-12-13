@@ -16,6 +16,7 @@
 import type { FrameLocator, Page } from '@playwright/test';
 import {
   appFrame,
+  appIdFromPath,
   criblCredentialsFromEnv,
   gotoApp,
   installCriblHostGlobals,
@@ -25,16 +26,6 @@ import {
 export { dismissHostAnnouncements } from '@criblio/app-tooling/playwright';
 
 export const APM_APP_PATH = process.env.CRIBL_APM_APP_PATH ?? '/app-ui/apm/';
-
-function appIdFromPath(path: string): string {
-  const match = /^\/app-ui\/([^/]+)\/?$/.exec(path);
-  if (!match) {
-    throw new Error(
-      `CRIBL_APM_APP_PATH must look like /app-ui/<app-id>/ (got ${JSON.stringify(path)})`,
-    );
-  }
-  return match[1];
-}
 
 /** App id the iframe is matched on — exact, so `apm` never matches `apm-lab`. */
 export const APM_APP_ID = appIdFromPath(APM_APP_PATH);

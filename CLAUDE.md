@@ -272,16 +272,23 @@ baselines for detection-quality measurements.
 
 ### Eval harness (Autoresearch loop)
 
-`npm run eval` runs the detection eval harness — 13 scenarios from
-`FAILURE-SCENARIOS.md` driven against the deployed pack with
-surface checks + Investigator scoring. See
-`docs/research/eval-harness/design.md` for the full design.
+Run `npx playwright test --project=setup` to refresh the Cribl host session.
+Check `scripts/flagd-set.sh --list` on the homelab first. Run one suite at a
+time with all flags off. Allow several hours for 13 faults and one passive
+observation, including telemetry waits, Investigator and cooldowns.
 
 ```bash
-npm run eval                              # full 13-scenario matrix (~2.5h)
-npm run eval -- --scenario paymentFailure # single scenario (~8min)
-npm run eval -- --no-investigator         # surface-only (~45min)
+npm run eval
+npm run eval -- --scenario paymentFailure
+npm run eval -- --no-investigator
 ```
+
+By default existing incidents remain open and may influence correlation.
+Only with explicit approval, set `EVAL_CLOSE_IDS` to the approved comma-separated
+incident IDs and/or `EVAL_CLOSE_CREATED=true` for incidents matching the service
+and active fault window of this run. Closure appends permanent events.
+Check `scripts/flagd-set.sh --status` after interruption and restore only
+the scenario flag if necessary. Failed detection or cleanup exits nonzero.
 
 Scenarios are declarations in `eval/scenarios/*.ts`. Adding a
 scenario means writing ~40 lines of TypeScript with the flag,
@@ -355,15 +362,8 @@ reproduce the scenarios catalogued in `FAILURE-SCENARIOS.md`.
 
 The script talks to flagd-ui's HTTP API directly — no SSH, no
 kubectl, no pod restarts. Set `FLAGD_UI_URL` (in `.env` or the
-shell) to a reachable flagd-ui endpoint and you're done. The
-demo cluster ships flagd as a `ClusterIP` service so you'll
-typically want a port-forward:
-
-```bash
-kubectl -n otel-demo port-forward --address 0.0.0.0 svc/flagd 4000:4000 &
-export FLAGD_UI_URL=http://localhost:4000
-scripts/flagd-set.sh --list
-```
+shell) to the homelab flagd-ui service on port 4000. Verify connectivity
+with `scripts/flagd-set.sh --list` before changing a flag.
 
 `FAILURE-SCENARIOS.md` has the full prerequisites and per-flag
 recipes. The script supports `--list`, `--status`, `--all-off`,
