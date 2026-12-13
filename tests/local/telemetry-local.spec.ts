@@ -29,7 +29,8 @@ async function fixture(page: Page, denied = false) {
         rows = ids.map((trace_id, i) => ({
           trace_id, span_id: trace_id.slice(0, 16), name: 'handle', service_name: 'shop',
           start_time_unix_nano: 1000, end_time_unix_nano: 3000,
-          attributes: i === 1 ? {} : { 'session.id': 'private-identifier' },
+          attributes: [JSON.stringify({ 'session.id': 'private-identifier' }), '{}',
+            { 'session.id': 'private-identifier' }][i],
         }));
       } else if (q.includes('trace_start_ns')) rows = ids.map(trace_id => ({ trace_id }));
       return route.fulfill({

@@ -14,9 +14,20 @@ import type {
   DependencyEdge,
 } from './types';
 
-/** Convert an attributes object { key: value, ... } into JaegerTag[]. */
-function toTags(attrs: Record<string, unknown> | null | undefined): JaegerTag[] {
-  if (!attrs || typeof attrs !== 'object' || Array.isArray(attrs)) return [];
+// Search can serialize projected dynamic columns as JSON strings. Decode
+// only the container, never an attribute value that happens to look like JSON.
+function decodeColumn(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value); } catch { return undefined; }
+}
+
+function attributes(value: unknown): Record<string, unknown> {
+  const decoded = decodeColumn(value);
+  return decoded && typeof decoded === 'object' && !Array.isArray(decoded)
+    ? decoded as Record<string, unknown> : {};
+}
+
+function toTags(attrs: Record<string, unknown>): JaegerTag[] {
   return Object.entries(attrs).map(([key, value]) => ({
     key,
     type: typeof value === 'number' ? (Number.isInteger(value) ? 'int64' : 'float64') : 'string',
@@ -24,10 +35,23 @@ function toTags(attrs: Record<string, unknown> | null | undefined): JaegerTag[] 
   }));
 }
 
-/** Coerce a value to an array — Cribl Search sometimes returns null/{} for empty lists. */
-function toArray<T>(v: unknown): T[] {
-  if (Array.isArray(v)) return v as T[];
-  return [];
+function eventLogs(value: unknown): JaegerLogEntry[] {
+  const events = decodeColumn(value);
+  if (!Array.isArray(events)) return [];
+  const logs: JaegerLogEntry[] = [];
+  for (const event of events) {
+    if (typeof event?.name !== 'string') continue;
+    const time = event.time_unix_nano;
+    if ((typeof time !== 'number' && typeof time !== 'string') || !Number.isFinite(Number(time))) continue;
+    logs.push({
+      timestamp: Number(time) / 1000,
+      fields: [
+        { key: 'event', type: 'string', value: event.name },
+        ...toTags(attributes(event.attributes)),
+      ],
+    });
+  }
+  return logs;
 }
 
 /** Build a stable processID from service name + instance id. */
@@ -43,16 +67,12 @@ interface OtelSpanRow {
   kind?: number | string;
   start_time_unix_nano: number;
   end_time_unix_nano: number;
-  attributes?: Record<string, unknown>;
-  events?: Array<{
-    time_unix_nano: number;
-    name: string;
-    attributes?: Record<string, unknown>;
-  }>;
+  attributes?: unknown;
+  events?: unknown;
   status_code?: string;
   status_message?: string;
   service_name: string;
-  resource_attributes?: Record<string, unknown>;
+  resource_attributes?: unknown;
 }
 
 /**
@@ -80,8 +100,9 @@ export function toJaegerTraces(rows: Record<string, unknown>[]): JaegerTrace[] {
 
     const jaegerSpans: JaegerSpan[] = spans.map((s) => {
       const svcName = s.service_name || 'unknown';
-      const instanceId = s.resource_attributes?.['service.instance.id'] as string | undefined;
-      const pk = processKey(svcName, instanceId);
+      const resource = attributes(s.resource_attributes);
+      const instanceId = resource['service.instance.id'];
+      const pk = processKey(svcName, typeof instanceId === 'string' ? instanceId : undefined);
 
       let pid = pidMap.get(pk);
       if (!pid) {
@@ -89,7 +110,7 @@ export function toJaegerTraces(rows: Record<string, unknown>[]): JaegerTrace[] {
         pidMap.set(pk, pid);
         processes[pid] = {
           serviceName: svcName,
-          tags: toTags(s.resource_attributes),
+          tags: toTags(resource),
         };
       }
 
@@ -101,8 +122,9 @@ export function toJaegerTraces(rows: Record<string, unknown>[]): JaegerTrace[] {
         refs.push({ refType: 'CHILD_OF', traceID, spanID: s.parent_span_id });
       }
 
-      const tags: JaegerTag[] = toTags(s.attributes);
-      const family = protocol(s.attributes ?? {});
+      const attrs = attributes(s.attributes);
+      const tags: JaegerTag[] = toTags(attrs);
+      const family = protocol(attrs);
       if (family) tags.push({ key: 'span.protocol', type: 'string', value: family });
       if (s.kind != null) {
         tags.push({ key: 'span.kind', type: 'string', value: kindName(s.kind) });
@@ -110,18 +132,6 @@ export function toJaegerTraces(rows: Record<string, unknown>[]): JaegerTrace[] {
       if (s.status_code === '2') {
         tags.push({ key: 'error', type: 'bool', value: true });
       }
-
-      const logs: JaegerLogEntry[] = toArray<{
-        time_unix_nano: number;
-        name: string;
-        attributes?: Record<string, unknown>;
-      }>(s.events).map((e) => ({
-        timestamp: Number(e.time_unix_nano) / 1000,
-        fields: [
-          { key: 'event', type: 'string', value: e.name },
-          ...toTags(e.attributes),
-        ],
-      }));
 
       return {
         traceID,
@@ -131,7 +141,7 @@ export function toJaegerTraces(rows: Record<string, unknown>[]): JaegerTrace[] {
         startTime: startUs,
         duration: endUs - startUs,
         tags,
-        logs,
+        logs: eventLogs(s.events),
         processID: pid,
         warnings: null,
       };

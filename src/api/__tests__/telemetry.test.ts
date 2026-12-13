@@ -91,3 +91,32 @@ it('samples the entire range without missing the endpoints of an upgrade window'
   expect(sampleWindows('-5m', 'now')).toEqual([['-5m', 'now']]);
   expect(sampleWindows('-1h', '-15m')).toEqual([['-1h', '-15m']]);
 });
+
+it('reads object and serialized Search columns in the same trace without parsing tag values', () => {
+  const span = { trace_id: 'a', service_name: 'api', name: 'read', start_time_unix_nano: 1000, end_time_unix_nano: 4000 };
+  const attrs = { 'session.id': 'same', 'http.request.method': 'GET', note: '{"text":true}' };
+  const [trace] = toJaegerTraces([
+    { ...span, span_id: '1', attributes: JSON.stringify(attrs),
+      resource_attributes: '{"service.instance.id":"one"}',
+      events: JSON.stringify([null, {}, { name: 'ready', time_unix_nano: '2000', attributes: '{"attempt":2}' }]) },
+    { ...span, span_id: '2', attributes: attrs, resource_attributes: { 'service.instance.id': 'two' } },
+  ]);
+  expect([...sessionGroups([trace])]).toEqual([['a', 1]]);
+  expect(trace.spans[0].tags).toEqual(trace.spans[1].tags);
+  expect(trace.spans[0].tags).toContainEqual({ key: 'note', type: 'string', value: attrs.note });
+  expect(trace.spans[0].tags).toContainEqual({ key: 'span.protocol', type: 'string', value: 'http' });
+  expect(Object.keys(trace.processes)).toHaveLength(2);
+  expect(trace.spans[0].logs).toEqual([{ timestamp: 2, fields: [
+    { key: 'event', type: 'string', value: 'ready' }, { key: 'attempt', type: 'int64', value: 2 },
+  ] }]);
+});
+
+it('keeps spans with malformed or missing dynamic fields available by trace ID', () => {
+  const traces = toJaegerTraces(['{', '[]', 'null', 'false', undefined].map((value, i) => ({
+    trace_id: String(i), span_id: 'a', name: 'read', service_name: 'api', attributes: value,
+    start_time_unix_nano: 1000, end_time_unix_nano: 2000, events: value, resource_attributes: value,
+  })));
+  expect(sessionGroups(traces).size).toBe(0);
+  expect(traces.map(t => summarizeTrace(t).spanCount)).toEqual([1, 1, 1, 1, 1]);
+  for (const t of traces) expect(t.spans[0]).toMatchObject({ tags: [], logs: [] });
+});

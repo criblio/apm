@@ -1,6 +1,6 @@
 # Mixed OpenTelemetry discovery
 
-APM 0.19.8 builds on the change-based alert candidate in [#226](https://github.com/criblio/apm/pull/226).
+APM 0.19.9 builds on the change-based alert candidate in [#226](https://github.com/criblio/apm/pull/226).
 The same dataset contained both telemetry generations during the rollout.
 The app continues to query Cribl Search and Cribl Metrics. No Jaeger,
 collector component, flagd or external proxy configuration is needed inside
@@ -44,16 +44,32 @@ the app.
 - Local Chromium with live key samples over two hours and replayed native
   metric metadata offered a single filter covering all three product ID
   spellings and displayed both cart latency metrics. No browser errors.
-- Node 24, clean npm install, 597 unit and query tests, lint, TypeScript
+- Node 24, clean npm install, 599 unit and query tests, lint, TypeScript
   including the evaluation and scenario entry points, dependency audit,
   static security scan, build, package and inspection passed. All 15
   local browser tests passed, including mixed session coverage, keyboard
   grouping, access denial and both themes.
-- The dry run showed 19 updates and 15 unchanged searches. Dataset
-  acceleration was already configured. No provisioning, install,
-  incident closure or outage injection was performed in this review.
+- The initial dry run showed 19 updates and 15 unchanged searches. Dataset
+  acceleration was already configured. CI upgraded staging. No demo flags were changed or incidents closed manually.
   Local archive SHA-256 is
-  `7c2adf161e4aa713a5574ffbf975baa44d13409064283394a1ca9422403aadc9`.
+  `ddbfc7c4c05ff45b1648f05d98964c290c4741f27336a4c5a813470d24490ce0`.
+
+## Installed app validation
+
+Staging 0.19.8 displayed both generations of the cart latency metric,
+the five target service rows and database peers. Trace Search returned
+20 traces without a grouping control. A two-minute aggregate found 209
+of 210 frontend traces had one session. All 100 sampled Search rows
+contained JSON strings for span attributes, resource attributes and events.
+The old decoder ignored those columns. In a fresh 100-span sample the
+corrected decoder recovered session groups for 11 of 11 traces. Browser
+fixtures now mix native objects and JSON strings. Invalid or empty containers
+leave their spans available. No session values were recorded here.
+
+The corrected frontend requires 0.19.9 because staging skips uploads of
+the same version. Its dry run left all 34 saved searches unchanged.
+The initial workflow timed out on live Search reads. The PR tracks the
+rerun and the corrected candidate separately.
 
 ## Evaluation coverage
 
