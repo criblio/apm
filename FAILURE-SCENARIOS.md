@@ -1,10 +1,31 @@
 # Failure scenarios — enabling demo flags and validating them in the UI
 
-The upstream OpenTelemetry Demo ships a [flagd](https://flagd.dev/) service
-with 15 failure-injection flags. This document covers how to turn each one
-on against your demo cluster, what telemetry signals to expect, and
-which view in the Cribl APM app is supposed to surface it. Use this as a
-regression test plan when iterating on the app.
+## Environment inventory
+
+Use `npm run --silent eval -- --inventory` before planning an exercise.
+This mode reads APM's configured dataset, the Cribl Metrics catalog and
+`GET /api/read` on the configured flagd UI. It performs no flag writes,
+browser actions or incident closures. The JSON includes service and inbound
+span counts, session coverage, observed edges, sampled attribute names,
+metric names, candidate roles, flag variants and scenario availability.
+Check `partial` for unavailable sources. Without flagd, the telemetry
+inventory is still useful. Treat the output as internal operational metadata.
+
+The inventory uses a 15-minute Search window. Metric metadata can include
+inactive series. A full run checks live flags and inbound traffic again
+before each injection. Unavailable scenarios are unscored. An explicitly
+requested unavailable case or a run with no scored cases exits nonzero.
+Traffic on a service is a prerequisite, not proof a particular transaction
+or fault path ran. With shared telemetry, verify the configured flagd
+instance drives the traffic under test.
+
+The examples below document earlier exercises. Flag names, service names
+and supported variants vary by deployment. Automatic runs use only reviewed
+scenario contracts and explicitly supported variants. An absent LLM flag
+does not authorize an AI fault as a substitute. Unreviewed flags, including
+PII emission and browser-only exercises, remain inventory-only. The CLI
+can use a percentage for cart failures or a duration for queue delay when
+the corresponding boolean scenario is unavailable.
 
 ## Prerequisites
 
@@ -20,7 +41,7 @@ regression test plan when iterating on the app.
   Persist `FLAGD_UI_URL` in `.env` so you don't have to re-export it
   every session
 - Cribl APM app is deployed to the Cribl Cloud staging environment
-  and the OTel telemetry pipeline is shipping data to the `otel` dataset
+  and the OTel telemetry pipeline is shipping data to the dataset selected in APM
 
 ## Helper script
 
@@ -39,8 +60,6 @@ scripts/flagd-set.sh emailMemoryLeak 100x
 # Revert one flag
 scripts/flagd-set.sh paymentFailure off
 
-# Revert every flag at once (use this after any test session)
-scripts/flagd-set.sh --all-off
 ```
 
 Under the hood the script just calls flagd-ui's HTTP API
@@ -58,13 +77,14 @@ under a second with no pod restart.
   / p95 / p99). They compute `current-window vs previous-window-of-same-
   length`, so the cleanest signal is when the flag was off for the whole
   previous window and is on now.
-- **After testing, revert with `--all-off`.** Leaving flags on skews every
-  future observation until you do.
+- **Restore only the flag you changed.** The automated harness checks its
+  own activation and cleanup. A manual blanket reset can undo another
+  operator’s changes.
 
 ## Automated catalog validation
 
-`tests/scenarios/flagd-catalog-validation.spec.ts` flips each of the
-flags tagged §6 / §7 / §14 below in turn and confirms each one injects
+`tests/scenarios/flagd-catalog-validation.spec.ts` checks the available
+targets in §6, §7 and §14 sequentially. It looks for new
 `status.code=2` spans on the expected service, using a post-flip
 timestamp filter so residual errors from prior runs don't satisfy the
 assertion. Run it after bumping otel-demo's upstream services to catch
@@ -78,7 +98,8 @@ npx playwright test tests/scenarios/flagd-catalog-validation.spec.ts
 
 The spec prints a per-flag summary with error counts and first-
 observed elapsed time on exit. Treat a zero-error row or a timeout as
-a signal to open an upstream issue against `open-telemetry/opentelemetry-demo`.
+a prompt to verify target traffic and flag exposure. Background errors alone
+can also satisfy a positive count.
 
 ---
 
@@ -397,7 +418,7 @@ in k8s events and kubelet logs, not in app traces.
 
 ---
 
-### 13. `llmInaccurateResponse` — semantic bug (no telemetry)
+### 13. Legacy `llmInaccurateResponse` — semantic bug (no telemetry)
 
 ```bash
 scripts/flagd-set.sh llmInaccurateResponse on
@@ -416,7 +437,7 @@ latency change. Only visible by reading the response body.
 
 ---
 
-### 14. `llmRateLimitError` — LLM rate limit
+### 14. Legacy `llmRateLimitError` — LLM rate limit
 
 ```bash
 scripts/flagd-set.sh llmRateLimitError on

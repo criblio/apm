@@ -124,7 +124,7 @@ values to calibrate, not a confidence guarantee.
 
 | Priority | Evidence and next verification |
 |---|---|
-| P0 | Check actual fault exposure before scoring. During cart and email tests, trace checkout through PlaceOrder, EmptyCart, payment and email. Confirm review traffic reaches the LLM and readiness changes cart routing. Retest when traffic reaches each operation. Keep unrelated background errors running. |
+| P0 | [Environment discovery](FAILURE-SCENARIOS.md#environment-inventory) checks available flags, reviewed variants and inbound traffic. Still verify that each injected fault actually ran on the target deployment before scoring. Follow observed trace edges through a completed transaction. Distinguish incomplete transactions, missing traffic and unaffected concurrent versions. Add reviewed checks for newly observed fault paths and keep ordinary background errors running. |
 | P0 | The harness separates repeated services and now requires a fresh signal, firing and incident evidence after activation. Verify that each attachment and fold points to the same firing ID. Check stale folds, active-to-active signal changes, resolution and repeated retries. |
 | P0 | The harness now only matches a new conclusion and checks for a rising six-hour filtered trend and pod age before scoring the passive case. Validate supporting evidence, healthy and insufficient-evidence cases, multi-pod continuity and longer drifts. A keyword match or fitted slope cannot establish cause. |
 | P0 | Keep exact column, service and direction checks. GC showed +62% p99 while Kafka showed −100%. The same chip cannot prove both increases. CPU and homepage flood passed their corrected reruns. Classify navigation and query timeouts separately. |

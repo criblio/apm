@@ -33,7 +33,7 @@ name `otel`). The dataset needs:
 
 - **Spans** — OTel span rows with `end_time_unix_nano` populated
 - **Logs** — rows with a `body` field
-- **Metrics** — rows where `datatype == "generic_metrics"`
+- **Metrics** — native Cribl Metrics, or dataset rows with `datatype == "generic_metrics"`
 
 No OTel data flowing yet? The companion repo
 [`criblio/otel-demo-criblcloud`](https://github.com/criblio/otel-demo-criblcloud)
@@ -78,12 +78,12 @@ the unit you drill into from the Alerts page.
   signals, services needing attention.
 - **Services / Service Detail** — the health catalog and per-service
   RED charts, top operations, instances, and spotlight diffs.
-- **Service Map** — force-directed service dependency graph (RPC +
-  messaging edges).
-- **Traces** — Jaeger-style trace search; full waterfall span detail;
-  structural diff between two traces (Compare).
-- **Logs / Metrics** — log search scoped to your services; metric
-  discovery and charting over the wide-column store.
+- **Service Map** shows parent/child calls, messaging edges and database
+  peers observed on client spans. Peer latency is measured at the caller.
+- **Traces** supports attribute filters, session grouping, waterfall details
+  and structural comparison between traces.
+- **Logs / Metrics** supports service-scoped log search and metric discovery
+  across native and dataset-backed metrics.
 - **Alerts & Incidents** — server-evaluated alerts (error rate,
   latency regression, traffic drop, silent service) rolling up into
   incidents; each incident has a warroom page with the summary
@@ -93,6 +93,28 @@ the unit you drill into from the Alerts page.
 - **Errors** — error-class rollup with noise filtering.
 - **Investigate** — open Copilot from an alert or incident, or ask a question
   in your browser. Review the proposed queries and findings before acting.
+
+## Working across instrumentation changes
+
+In **Traces**, choose a lookback covering the rollout. Add a filter and type
+a suffix such as `product.id`. Select a single observed key for an exact
+match or a comma-separated group for a search across aliases. Standard HTTP
+and RPC shortcuts check both generations of semantic conventions. Spotlight
+probes up to nine dimensions. Suggestions come from a bounded sample of up
+to 5,000 spans and can miss rare keys. You can always type a known key.
+
+**Group by session** places matching traces next to one another when their
+spans agree on one nonempty session ID. Labels are local to the results.
+Traces with missing or conflicting IDs stay separate. A span or session
+does not establish that a transaction finished.
+
+In **Metrics**, try `cart.add_item.latency` or `runtime`. Matches retain
+their original names and series. Check units before comparing charts.
+Services with the same name still share service-level aggregates.
+
+For the read-only [environment inventory](FAILURE-SCENARIOS.md#environment-inventory),
+run `npm run --silent eval -- --inventory` from the repository. No flag
+service or Jaeger connection is required by the installed app.
 
 ## Access and data
 
