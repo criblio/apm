@@ -86,15 +86,18 @@ jobs:
           CRIBL_CLIENT_SECRET: ${{ secrets.CRIBL_RELEASE_VALIDATION_CLIENT_SECRET }}
           CRIBL_TEST_EMAIL: ${{ secrets.CRIBL_RELEASE_VALIDATION_TEST_EMAIL }}
           CRIBL_TEST_PASSWORD: ${{ secrets.CRIBL_RELEASE_VALIDATION_TEST_PASSWORD }}
-          # Temporary: keep query validation but waive durable-row assertions.
-          APM_ALLOW_OFFLINE_DATAGEN: 'true'
         run: |
           set -euo pipefail
           test -n "$CRIBL_TEST_EMAIL"
           test -n "$CRIBL_TEST_PASSWORD"
+          # Deploy skips uploads for the same version. Verify the host
+          # actually loads the entry from this specific candidate archive.
+          entry=$(tar -tzf build/apm-*.tgz | grep -E '/static/assets/index-[a-zA-Z0-9_-]+[.]js$')
+          export APM_EXPECT_FRONTEND_ENTRY="${entry##*/}"
           npx playwright test \
             tests/apm-smoke.spec.ts \
             tests/resilience-routes.spec.ts \
+            tests/live-error-baseline.spec.ts \
             tests/live-generated-events.spec.ts \
             tests/live-alert-transition.spec.ts \
             --project=chromium

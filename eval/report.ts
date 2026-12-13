@@ -21,9 +21,9 @@ function surfacesSummary(r: ScenarioResult): string {
 
 function investigatorSummary(r: ScenarioResult): string {
   if (!r.investigator) return '—';
-  if (!r.investigator.completed) return 'timed out';
-  if (r.investigator.mentionsRootCause) return '✓ root cause';
-  return '✗ wrong/missing';
+  if (!r.investigator.completed) return 'no conclusion';
+  if (r.investigator.mentionsRootCause) return '✓ pattern match';
+  return '✗ no match';
 }
 
 export function printReport(result: RunResult): void {
@@ -48,6 +48,11 @@ export function printReport(result: RunResult): void {
     );
   }
 
+  for (const skipped of result.unscored) console.log(` Unscored — ${skipped}`);
+  if (!result.scenarios.length) {
+    console.log(' No eligible scenarios. No score.');
+    return;
+  }
   const fullyDetected = result.scenarios.filter((s) => s.score >= 0.99).length;
   console.log('');
   console.log(
@@ -70,7 +75,7 @@ export function printReport(result: RunResult): void {
       }
       if (s.investigator && !s.investigator.mentionsRootCause) {
         console.log(
-          `    ✗ investigator — ${s.investigator.completed ? 'summary produced but root cause not mentioned' : 'timed out'}`,
+          `    ✗ investigator — ${s.investigator.completed ? 'conclusion did not match the expected pattern' : 'no conclusion'}`,
         );
       }
       console.log('');

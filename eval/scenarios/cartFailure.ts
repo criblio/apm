@@ -6,7 +6,7 @@ const scenario: ScenarioDeclaration = {
   flag: 'cartFailure',
   variant: 'on',
   expectedService: 'cart',
-  expectsIncident: true,
+  expectsIncident: { label: 'cart', signals: ['error_rate'] },
   telemetryWaitMs: 7 * 60_000,
   cooldownMs: 10 * 60_000,
   surfaceChecks: [
@@ -57,28 +57,6 @@ const scenario: ScenarioDeclaration = {
     },
   ],
 
-  kqlChecks: [
-    {
-      surface: 'alertStatecartFiring',
-      query: 'dataset="$vt_results" | where jobName == "criblapm__home_alerts" and svc == "cart" | project alert_status',
-      earliest: '-1h',
-      latest: 'now',
-      assertion: 'fieldMatches',
-      field: 'alert_status',
-      pattern: 'firing|pending',
-      timeoutMs: 8 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-    {
-      surface: 'alertHistorycartFired',
-      query: 'dataset="otel" | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert" and svc == "cart" and event_type == "firing"',
-      earliest: '-30m',
-      latest: 'now',
-      assertion: 'rowCountGt0',
-      timeoutMs: 10 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-  ],
   investigator: {
     prompt:
       'Why are there cart service errors in the last 15 minutes? Summarise root cause.',

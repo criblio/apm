@@ -413,16 +413,13 @@ export default function SettingsPage() {
       <div id="low-volume" className={s.card}>
         <h2 className={s.sectionTitle}>Low-volume mode</h2>
         <p className={s.sectionHelp}>
-          The default alert thresholds are tuned for production-shaped
-          traffic — ≥5% error rate with ≥20 spans, or a 3× deviation
-          above a stable baseline with ≥100 prior requests, or a
-          catastrophic ramp on a previously-clean service. Services
-          with very thin traffic (homelab, demo workloads, rarely-called
-          endpoints) won't clear those thresholds even when broken.
-          Enabling this restores an older arm that fires on as little as
-          2 errors at ≥1% rate — useful for catching things like an LLM
-          rate-limit blowup on a low-RPS endpoint at the cost of more
-          background noise on noisier workloads.
+          Error alerts compare the last 15 minutes with the 15 minutes ending
+          one hour ago. Steady errors remain visible. A new alert needs a
+          sustained increase above normal variation, at least 20 current
+          spans and 100 prior spans. Low-volume mode also checks services
+          with at least 20 prior spans, two current errors and a 1% error
+          rate. It can detect smaller incidents but increases the risk of
+          false alarms.
         </p>
 
         <label className={s.toggleRow}>
@@ -433,7 +430,7 @@ export default function SettingsPage() {
             onChange={(e) => void handleLowVolumeToggle(e.target.checked)}
           />
           <div>
-            <div className={s.toggleTitle}>Enable low-volume detection arm (≥2 errors AND ≥1% rate)</div>
+            <div className={s.toggleTitle}>Enable low-volume detection</div>
             <div className={s.toggleSub}>
               Off by default. Toggling requires a re-provision below to
               take effect — the alert search bakes in its KQL at

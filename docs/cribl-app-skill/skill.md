@@ -157,14 +157,17 @@ time. Seed lookups with an init query in the provisioner before
 creating searches that reference them.
 
 ### Alert state machine
-Three-search pattern for server-side alerting without a browser:
-1. Previous-window summary → export to lookup
-2. Evaluator → reads current from $vt_results, joins prev from
-   lookup, applies state machine, outputs to $vt_results for the UI
-3. State export → exports state to lookup for the next cycle
+Use two scheduled searches. The reference search exports the filtered
+15-minute window ending an hour ago to `criblapm_alert_prev` with its
+refresh time. The evaluator uses the same filters for the current 15
+minutes, joins prior immutable events and applies the shared framework
+state machine. The [error policy](../../src/api/errorBaseline.ts) keeps
+the original reference counts through pending, firing and resolving.
+A constant high error rate alone should never start an episode.
 
-Optional: `| send group="search"` for writing history events back
-to the dataset as queryable records.
+Commit the evaluation once with `| export tee=true to search`. This also
+populates `$vt_results` for the UI. Suppress same-bucket retries. Keep
+one writer and test replay, stale lookups and the full recovery sequence.
 
 State machine lifecycle: ok → pending → firing → resolving → ok.
 Use `fireAfter` (consecutive bad evaluations before firing) and

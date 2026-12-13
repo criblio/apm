@@ -157,8 +157,9 @@ export function buildDetectedIssues(
  */
 export function buildDetectedIssuesFromCache(
   rows: CachedAlertRow[],
-  rangeMinutes: number,
 ): DetectedIssue[] {
+  // Match the fixed windows in alertEvaluator, independent of the UI range.
+  const priorMinutes = 15;
   const issues: DetectedIssue[] = [];
 
   for (const r of rows) {
@@ -191,11 +192,11 @@ export function buildDetectedIssuesFromCache(
         break;
       case 'traffic_drop': {
         const dropPct = Math.round((1 - r.currRequests / r.prevRequests) * 100);
-        detail = `Request rate dropped ${dropPct}% (was ${fmtRate(r.prevRequests, rangeMinutes)})`;
+        detail = `Request rate dropped ${dropPct}% (was ${fmtRate(r.prevRequests, priorMinutes)})`;
         break;
       }
       case 'silent':
-        detail = `No traffic (was ${fmtRate(r.prevRequests, rangeMinutes)})`;
+        detail = `No traffic (was ${fmtRate(r.prevRequests, priorMinutes)})`;
         break;
       case 'latency':
         detail = `Service p95 latency regressed vs the previous hour`;

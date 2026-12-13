@@ -111,6 +111,7 @@ async function main(): Promise<void> {
     process.on(signal, () => { void browser.close(); });
   }
   const runStart = Date.now();
+  const unscored: string[] = [];
   const results: import('./types.js').ScenarioResult[] = [];
 
   for (let i = 0; i < scenarios.length; i++) {
@@ -122,6 +123,12 @@ async function main(): Promise<void> {
     try {
       // Refuse to start an outage if the host session has expired.
       await gotoApm(page);
+      const reason = await scenario.observe?.();
+      if (reason) {
+        unscored.push(`${scenario.name} — ${reason}`);
+        console.log(`  Unscored — ${reason}`);
+        continue;
+      }
       const result = await runScenario(scenario, page, gotoApm, {
         skipInvestigator, isolation,
       });
@@ -157,6 +164,7 @@ async function main(): Promise<void> {
     commitSha,
     packVersion,
     scenarios: results,
+    unscored,
     meanScore: Math.round(meanScore * 100) / 100,
     durationMs: Date.now() - runStart,
   };

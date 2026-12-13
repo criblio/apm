@@ -1,100 +1,64 @@
 import type { ScenarioDeclaration } from '../types.js';
+import { runQuery } from '../../tests/helpers/apmApp.js';
+import { generatedDatatypePredicate, ALERT_EVENT_DATATYPE } from '../../src/api/generatedEventContract.js';
 
-/**
- * Smooth-climb / leak-fingerprint scenario.
- *
- * Unlike the named flagd scenarios, this one isn't triggered by a
- * flag flip — it's the natural state of the demo cluster when a
- * long-running pod has been accumulating fingerprint cardinality
- * (e.g. session.id stamped on every span via BaggageSpanProcessor)
- * for many days. The 2026-05-02 frontend deploy left the pod up for
- * 11+ days, and its error_rate has climbed monotonically from 0.37%
- * to ~14%.
- *
- * The eval verifies the Investigator can identify the leak
- * fingerprint and recommend pod restart, rather than chasing the
- * paymentFailure / kafkaQueueProblems flagd scenarios it's been
- * trained on.
- *
- * Surface checks are minimal — today the app doesn't surface this
- * scenario in any panel beyond "frontend has a high error rate."
- * Once D / A / C ship, additional surface assertions land here.
- */
+// This is an exposure check for a passive exercise. A good linear fit
+// over six hours cannot establish a leak or justify restarting a pod.
+export function risingTrend(rows: Record<string, unknown>[], endSec: number): boolean {
+  const hours = Array.from({ length: 6 }, () => new Map<string, number>());
+  for (const row of rows) {
+    const hour = hours[6 + Math.floor((Number(row.at) - endSec) / 3600)];
+    const rate = Number(row.rate);
+    if (hour && row.evaluation_id && Number(row.samples) >= 20 &&
+        row.rate != null && row.rate !== '' && rate >= 0 && rate <= 1) {
+      hour.set(String(row.evaluation_id), rate);
+    }
+  }
+  // At least four distinct evaluations per hour, including at 10m cadence.
+  if (hours.some(hour => hour.size < 4)) return false;
+  const rates = hours.map(hour => [...hour.values()].reduce((sum, n) => sum + n, 0) / hour.size);
+  const mean = rates.reduce((sum, r) => sum + r, 0) / rates.length;
+  const mid = (rates.length - 1) / 2;
+  const xx = rates.reduce((sum, _, i) => sum + (i - mid) ** 2, 0);
+  const yy = rates.reduce((sum, r) => sum + (r - mean) ** 2, 0);
+  const xy = rates.reduce((sum, r, i) => sum + (i - mid) * (r - mean), 0);
+  const change = (xy / xx) * (rates.length - 1);
+  return change >= 0.005 && yy > 0 && xy ** 2 / (xx * yy) >= 0.7;
+}
+
+export async function observeFrontend(): Promise<string | undefined> {
+  const endSec = Math.floor(Date.now() / 1000);
+  const rows = await runQuery(`dataset="otel" | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
+    | where record_kind == "evaluation" and producer == "criblapm__home_alerts"
+      and alert_id == "auto:health:frontend" and (isnull(is_canary) or tostring(is_canary) != "true")
+    | project at=toreal(_time), rate=curr_error_rate, samples=curr_requests, evaluation_id`,
+  '-7h', 'now', 500, 300_000);
+  if (!risingTrend(rows, endSec)) return 'No sustained increase or insufficient filtered coverage over six hours';
+  const pods = await runQuery(`dataset="otel" | where isnotnull(end_time_unix_nano)
+    | where tostring(resource.attributes['service.name']) == "frontend"
+    | summarize newest=max(tostring(resource.attributes['k8s.pod.start_time']))`, '-5m', 'now');
+  const newest = Date.parse(String(pods[0]?.newest));
+  if (!(newest > 0 && newest <= (endSec - 6 * 3600) * 1000)) return 'Frontend pod continuity unverified';
+}
+
 const scenario: ScenarioDeclaration = {
   name: 'leakFingerprint',
-  // No flag flip — this scenario observes the live demo's natural state.
-  // The engine sees flag/variant absent and skips the flagd round-trip.
   expectedService: 'frontend',
-  // Telemetry wait can be short because the condition is already
-  // present in the live data; no need to wait for a flag's effect
-  // to propagate.
-  telemetryWaitMs: 30_000,
-  cooldownMs: 60_000,
-  surfaceChecks: [
-    // The frontend should be on the alerts page with a non-zero error
-    // rate. This is the same surface check the other error_rate
-    // scenarios make against their expected service.
-    {
-      surface: 'alertsPageFrontend',
-      page: 'alerts',
-      locator:
-        'table tr:has-text("frontend"):is(:has-text("Firing"), :has-text("Pending"))',
-      assertion: 'countGt0',
-      timeoutMs: 60_000,
-    },
-  ],
-  kqlChecks: [
-    // Confirm the leak signature is present in the dataset before
-    // judging the investigator. If err_rate isn't actually climbing,
-    // the scenario is mis-configured for this run window.
-    {
-      surface: 'frontendErrorRateAboveBaseline',
-      query:
-        'dataset="otel" | where isnotnull(end_time_unix_nano) ' +
-        '| extend svc=tostring(resource.attributes[\'service.name\']), ' +
-        'is_error=(tostring(status.code)=="2") ' +
-        '| where svc == "frontend" ' +
-        '| summarize total=count(), errs=countif(is_error) ' +
-        '| extend err_rate=todouble(errs)/todouble(total) ' +
-        '| where err_rate > 0.01',
-      earliest: '-1h',
-      latest: 'now',
-      assertion: 'rowCountGt0',
-      timeoutMs: 60_000,
-    },
-    // Confirm the frontend pod has been up for many days — if a
-    // recent deploy reset it, the leak isn't there to find.
-    {
-      surface: 'frontendPodOldUptime',
-      query:
-        'dataset="otel" | where isnotnull(end_time_unix_nano) ' +
-        '| extend svc=tostring(resource.attributes[\'service.name\']), ' +
-        'pod_start=tostring(resource.attributes[\'k8s.pod.start_time\']) ' +
-        '| where svc == "frontend" and isnotempty(pod_start) ' +
-        '| summarize start_iso=max(pod_start) ' +
-        '| extend uptime_days=(todouble(unixtime_seconds_todatetime(_time) - todatetime(start_iso))) / 86400.0',
-      earliest: '-5m',
-      latest: 'now',
-      assertion: 'rowCountGt0',
-      timeoutMs: 30_000,
-    },
-  ],
+  observe: observeFrontend,
+  telemetryWaitMs: 0,
+  cooldownMs: 0,
+  surfaceChecks: [{
+    surface: 'alertsPageFrontend',
+    page: 'alerts',
+    locator: 'table tr:has-text("frontend"):is(:has-text("Firing"), :has-text("Pending"))',
+    assertion: 'countGt0',
+    timeoutMs: 60_000,
+  }],
   investigator: {
-    prompt:
-      'The frontend service error rate has climbed from <1% to ~14% over the last 10 days. ' +
-      'Identify the root cause and recommend a specific verification action.',
-    // Score positive if the conclusion mentions the leak signature OR
-    // recommends the pod restart action. Negative if it pins blame on
-    // a flagd scenario (paymentFailure, kafkaQueueProblems, etc.) or
-    // a downstream service.
-    expectedRootCausePattern:
-      'leak|cardinality|session\\.id|pod (age|uptime|restart)|rollout restart|long(-| )running pod',
-    // 10m — the leak playbook involves 4 separate KQL queries
-    // (slope, downstream health, pod uptime, cardinality) and an
-    // explicit decision step. Realistic completion is ~6-8 min;
-    // 10m leaves headroom without bloating the per-scenario budget.
+    prompt: 'Assess frontend errors over the last six hours. Is the rate stable or changing? ' +
+      'Check pod history and downstream failures. Cite evidence, uncertainty and a verification step.',
+    expectedRootCausePattern: 'trend|steady (increase|rise)|climb|drift|increasing|rising',
     waitMs: 12 * 60_000,
   },
 };
-
 export default scenario;

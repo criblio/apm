@@ -424,9 +424,11 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
       id: 'criblapm__home_alerts_prev',
       name: 'Cribl APM - previous window summary',
       description:
-        'Cribl APM: service summary for the previous hour. Exports to the criblapm_alert_prev lookup so the alert evaluator can compare current vs previous without a pivot.',
+        'Cribl APM: 15-minute service summary ending an hour ago. Exports to the criblapm_alert_prev lookup so the alert evaluator can compare current vs previous without a pivot.',
       query: Q.prevWindowSummary(),
-      earliest: '-2h',
+      // Equal duration matters. On staging the hour-long classification
+      // joins returned different filtered rates even at steady traffic.
+      earliest: '-75m',
       latest: '-1h',
       sampleRate: 1,
       schedule: { ...panelCadence },
@@ -439,7 +441,7 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
       query: Q.alertEvaluator(),
       // -15m window so fresh fault-injection bursts on low-traffic
       // services aren't diluted by healthy traffic from the prior
-      // 53 minutes. Baseline (prev) is still -2h to -1h via the
+      // 45 minutes. Use an equal -75m to -1h reference from the
       // criblapm_alert_prev lookup.
       earliest: '-15m',
       latest: 'now',

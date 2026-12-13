@@ -1,0 +1,26 @@
+// [case, previous span count, previous errors, current spans, current errors,
+// default detection, low-volume detection]. Keep these inputs independent
+// of the scorer. Both the browser and the live KQL test consume them.
+export const errorSamples = [
+  ['high-steady', 4000, 1000, 1000, 250, false, false],
+  ['always-broken', 4000, 4000, 1000, 1000, false, false],
+  ['high-base-outage', 4000, 3400, 1000, 1000, true, true],
+  ['exact-five-point-jump', 40000, 8000, 10000, 2500, true, true],
+  ['small-relative-shift', 40000, 8000, 10000, 2200, false, false],
+  ['user-noise', 4000, 240, 1000, 65, false, false],
+  ['volume-only', 4000, 200, 8000, 400, false, false],
+  ['sampling-jitter', 100, 5, 20, 2, false, false],
+  ['tiny-at-scale', 100000, 0, 25000, 10, false, false],
+  ['recovering', 4000, 1200, 1000, 80, false, false],
+  ['missing-reference', 0, 0, 1000, 900, false, false],
+  ['thin-reference', 10, 0, 1000, 900, false, false],
+  ['no-current', 4000, 40, 0, 0, false, false],
+  ['single-error', 400, 0, 2, 1, false, false],
+  ['thin-change', 80, 0, 10, 2, false, true],
+  ['thin-steady', 80, 16, 10, 2, false, false],
+  ['new-break', 4000, 0, 1000, 10, true, true],
+  ['noisy-then-worse', 4000, 400, 1000, 150, true, true],
+  ['catalog-steady', 185760, 2848, 186880, 2837, false, false],
+  ['catalog-eval', 182784, 2666, 55317, 4766, true, true],
+  ['ad-eval', 20860, 0, 6927, 344, true, true],
+] as const;

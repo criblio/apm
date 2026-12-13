@@ -44,7 +44,7 @@ export const GENERATED_EVENTS = defineGeneratedEvents({
       record_kind: 'evaluation', evaluation_id: canaryId, evaluated_at: kqlExpr('now()'),
       event_type: 'evaluated',
       alert_id: '__canary__', alert_status: 'ok', svc: '__canary__',
-      signal_type: 'canary', consecutive_bad: 0, consecutive_good: 0, fire_count: 0,
+      signal_type: 'canary', error_ref_n: 0, error_ref_errors: 0, consecutive_bad: 0, consecutive_good: 0, fire_count: 0,
     }),
     [DEPLOY_EVENT_DATATYPE]: (canaryId) => ({
       record_kind: 'deploy', svc: '__canary__', version: canaryId,
@@ -77,6 +77,9 @@ export interface AlertEvaluationEvent extends GeneratedEventBase {
   alert_status: 'ok' | 'pending' | 'firing' | 'resolving';
   svc: string;
   signal_type: string;
+  /** Pre-change counts. Older evaluations lack these fields. */
+  error_ref_n?: number;
+  error_ref_errors?: number;
   consecutive_bad: number;
   consecutive_good: number;
   fire_count: number;

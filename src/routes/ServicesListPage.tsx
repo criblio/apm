@@ -21,6 +21,7 @@ import {
 } from '../api/search';
 import { listCachedHomePanels } from '../api/panelCache';
 import { entityColor } from '@criblio/app-utils/viz';
+import { getMetricsRead } from '../api/metricsRead';
 import { serviceHealth, healthRowBg } from '../utils/health';
 import { useRangeParam } from '@criblio/app-utils/url-state';
 import { usePageLoad } from '@criblio/app-utils/page-load';
@@ -141,7 +142,7 @@ function buildHomeRowSeed(
   }
 
   const hypothesis =
-    errPct >= 5
+    bucket === 'critical' || bucket === 'warn'
       ? `The ${svc.service} service has an error rate of ${errPct.toFixed(2)}%. Investigate the root cause.`
       : bucket === 'latency_anomaly'
         ? `The ${svc.service} service has a latency anomaly (p95=${fmtUs(svc.p95Us)}). Investigate what's driving it.`
@@ -207,6 +208,7 @@ export default function ServicesListPage() {
       .then((r) => {
         if (!isCurrent()) return;
         setSummaries(r);
+        setPrevSummaries([]);
         void listServiceLatencies(range, 'now')
           .then((lat) => {
             if (!lat || !isCurrent()) return;
@@ -402,7 +404,9 @@ export default function ServicesListPage() {
         <div>
           <h1 className={s.heroTitle}>Services</h1>
           <div className={s.heroSubtitle}>
-            Service catalog with rate, errors, and latency metrics.
+            {getMetricsRead()
+              ? 'Errors measure failed server and consumer spans over the selected range. Alerts compare filtered spans in 15-minute windows.'
+              : 'Rate, errors and latency over the selected range. Alerts use 15-minute windows.'}
           </div>
         </div>
         <div className={s.heroControls}>

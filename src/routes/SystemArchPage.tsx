@@ -17,7 +17,7 @@ import {
 } from '../api/search';
 import { binSecondsFor, previousWindow } from '@criblio/app-utils/time';
 import { useStreamFilterEnabled } from '../hooks/useStreamFilter';
-import { HEALTH_LEGEND, serviceHealth } from '../utils/health';
+import { HEALTH_LEGEND, countServicesNeedingAttention } from '../utils/health';
 import type {
   DependencyEdge,
   ServiceSummary,
@@ -81,23 +81,13 @@ export default function SystemArchPage() {
     setLoadingDeps(true);
     setError(null);
 
-    // Previous-window summaries always live — range-dependent,
-    // not cacheable. Fires in the background and feeds traffic-
-    // drop detection in serviceHealth().
-    // An unparseable ?range= (hand-edited URL, snapped `-1d@d`) has no
-    // well-defined prior window: skip the comparison rather than compare
-    // against a guessed one (the old helper assumed 1h).
+    // Fetch both periods in parallel. Commit them together so a quick
+    // prior read cannot temporarily turn every service into a silent one.
     const prev = previousWindow(lookback);
-    let pPrev: Promise<void> = Promise.resolve();
-    if (!prev) {
-      setPrevSummaries([]);
-    } else {
-      pPrev = listServiceSummaries(prev.earliest, prev.latest)
-        .then((r) => {
-          if (isCurrent()) setPrevSummaries(r);
-        })
-        .catch((err: unknown) => fail('Prior-window comparison', err));
-    }
+    const prior = prev
+      ? listServiceSummaries(prev.earliest, prev.latest)
+          .catch((err: unknown) => { fail('Prior-window comparison', err); return []; })
+      : Promise.resolve([]);
 
     // All three panels here (dependencies, summaries, time series) are
     // metric-backed — read metrics-first via the source functions, each
@@ -116,9 +106,15 @@ export default function SystemArchPage() {
         if (isCurrent()) setLoadingDeps(false);
       });
 
-    const pSummaries = listServiceSummaries(lookback, 'now')
-      .then((r) => {
-        if (isCurrent()) setSummaries(r);
+    const pSummaries = Promise.all([listServiceSummaries(lookback, 'now'), prior])
+      .then(([current, previous]) => {
+        if (!isCurrent()) return;
+        if (!current.length && previous.length) {
+          fail('Service health summaries', new Error('No current samples. Service changes cannot be determined.'));
+          return;
+        }
+        setSummaries(current);
+        setPrevSummaries(previous);
       })
       .catch((err: unknown) => fail('Service health summaries', err));
 
@@ -128,7 +124,7 @@ export default function SystemArchPage() {
       })
       .catch((err: unknown) => fail('Service time series', err));
 
-    await Promise.allSettled([pPrev, pDeps, pSummaries, pBuckets]);
+    await Promise.allSettled([pDeps, pSummaries, pBuckets]);
   }, [lookback, streamFilterEnabled]);
 
   function setView(value: ViewMode) {
@@ -176,29 +172,7 @@ export default function SystemArchPage() {
     }
   }
 
-  // Count unhealthy services for the toolbar summary. Includes
-  // traffic-drop and silent (ghost) services so the count matches
-  // what the user sees visually — a kafka-lag'd service with 0
-  // errors still counts because its halo is purple, and a
-  // silently-gone service still counts because it's drawn as a
-  // ghost. Silent services are computed against the union of
-  // current and prior summaries so the prior-only ghost nodes are
-  // included in the total.
-  const allSvcNames = new Set<string>([
-    ...servicesMap.keys(),
-    ...prevServicesMap.keys(),
-  ]);
-  const unhealthyCount = Array.from(allSvcNames).filter((name) => {
-    const cur = servicesMap.get(name);
-    const h = serviceHealth(cur, prevServicesMap.get(name));
-    return (
-      h.bucket === 'critical' ||
-      h.bucket === 'warn' ||
-      h.bucket === 'watch' ||
-      h.bucket === 'traffic_drop' ||
-      h.bucket === 'silent'
-    );
-  }).length;
+  const unhealthyCount = countServicesNeedingAttention(servicesMap, prevServicesMap);
 
   // Lazy loader passed to each NodeTooltip — fetches per-service
   // operations on hover. Pre-binds the current lookback so the

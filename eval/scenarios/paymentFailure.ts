@@ -6,7 +6,7 @@ const scenario: ScenarioDeclaration = {
   flag: 'paymentFailure',
   variant: '50%',
   expectedService: 'payment',
-  expectsIncident: true,
+  expectsIncident: { label: 'Payment', signals: ['error_rate'] },
   telemetryWaitMs: 7 * 60_000,
   cooldownMs: 10 * 60_000,
   surfaceChecks: [
@@ -57,28 +57,6 @@ const scenario: ScenarioDeclaration = {
       locator: '[data-testid="alert-badge"]',
       assertion: 'visible',
       timeoutMs: 30_000,
-    },
-  ],
-  kqlChecks: [
-    {
-      surface: 'alertStatePaymentFiring',
-      query: 'dataset="$vt_results" | where jobName == "criblapm__home_alerts" and svc == "payment" | project alert_status',
-      earliest: '-1h',
-      latest: 'now',
-      assertion: 'fieldMatches',
-      field: 'alert_status',
-      pattern: 'firing|pending',
-      timeoutMs: 8 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-    {
-      surface: 'alertHistoryPaymentFired',
-      query: 'dataset="otel" | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert" and svc == "payment" and event_type == "firing"',
-      earliest: '-30m',
-      latest: 'now',
-      assertion: 'rowCountGt0',
-      timeoutMs: 10 * 60_000,
-      pollIntervalMs: 30_000,
     },
   ],
   investigator: {

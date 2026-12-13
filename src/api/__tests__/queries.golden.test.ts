@@ -201,17 +201,17 @@ describe('queries.ts — June 2026 outage regressions', () => {
     expect(errs.some((e) => e.rule === 'case-insensitive-regex-before-export')).toBe(true);
   });
 
-  it('low-volume mode (P1.2) injects a 4th detection arm when on', () => {
+  it('low-volume mode relaxes sample gates but still requires a change', () => {
     expect(getLowVolumeMode()).toBe(false);
     const off = Q.alertEvaluator();
-    expect(off.includes('curr_errors >= 2 and curr_err_pct >= 1')).toBe(false);
+    expect(off.includes('curr_errors >= 2 and curr_error_rate >= 0.01')).toBe(false);
     setLowVolumeMode(true);
     try {
       const on = Q.alertEvaluator();
-      expect(on.includes('curr_errors >= 2 and curr_err_pct >= 1')).toBe(true);
+      expect(on.includes('curr_errors >= 2 and curr_error_rate >= 0.01')).toBe(true);
       expect(
         on.includes(
-          'prev_errors < 1 or curr_err_pct >= prev_err_pct * 3',
+          'curr_error_rate + 0.000000000001 >= base_rate * 3 and delta_sq >= 4 * rate_variance',
         ),
       ).toBe(true);
       // Invariants still hold with the extra arm
@@ -224,9 +224,10 @@ describe('queries.ts — June 2026 outage regressions', () => {
   it('uses the same filtered error population for current and baseline windows', () => {
     const query = Q.alertEvaluator();
     expect(query).toContain('extend counts_as_error = not(');
-    expect(query).toContain(
-      'curr_errors=toreal(coalesce(filtered_errors, tolong(0)))',
-    );
+    const shared = query.slice(0, query.indexOf('| project svc, curr_requests')).trim();
+    expect(Q.prevWindowSummary()).toContain(shared);
+    expect(shared).toContain('actionable=coalesce(filtered_errors, tolong(0))');
+    expect(query).toContain('curr_errors=toreal(actionable)');
     expect(query).not.toContain('curr_errors=toreal(countif(is_error))');
   });
 

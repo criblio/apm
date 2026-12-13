@@ -10,6 +10,7 @@
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { alertStateKql, type AlertDebounce } from '@criblio/app-utils/alert-state';
 import { streamFilterKqlClause, streamFilterSpanKqlClause } from './streamFilter';
+import { errorBaselineKql } from './errorBaseline';
 import { getLowVolumeMode } from './lowVolumeMode';
 import {
   METRIC_REQUESTS_TOTAL,
@@ -421,7 +422,7 @@ export function traceSpans(traceIds: string[], opts?: QueryOpts): string {
  * every run. Restricting the joins to the error subset (typically
  * <5% of spans) gets the same answer with a fraction of the work.
  */
-function filteredErrorsBranch(svcFilter: string, opts?: QueryOpts): string {
+function filteredErrorsBranch(spanFilter: string, opts?: QueryOpts): string {
   // Predicate pushed BEFORE the extend block — same rationale as
   // rawRecentErrorSpans. The svc filter follows immediately so
   // both pushdowns can fire on the indexed columns.
@@ -432,7 +433,7 @@ function filteredErrorsBranch(svcFilter: string, opts?: QueryOpts): string {
              http_status=toint(attributes['http.response.status_code']),
              grpc_status=toint(attributes['rpc.grpc.status_code']),
              sid=tostring(span_id)
-    ${svcFilter}
+    ${spanFilter}
     ${errorClassificationJoins(opts)}
     | extend counts_as_error = not(${DEFAULT_FILTER_KQL})
     | where counts_as_error
@@ -477,22 +478,25 @@ export function serviceSummary(service?: string, opts?: QueryOpts): string {
     | sort by requests desc`;
 }
 
-/**
- * Previous-window service summary — identical to serviceSummary()
- * but scheduled with earliest=-2h, latest=-1h so it captures the
- * window immediately before the current one. Exports to a lookup
- * so the alert evaluator can join against it without a pivot.
- */
+// Share the denominator, duration cap and actionable-error population across
+// both alert windows. Filter idle streams before counting the numerator too.
+function alertWindow(): string {
+  const duration = `dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0`;
+  // The personal trace display toggle must not change shared alert definitions.
+  const cap = streamFilterSpanKqlClause(true);
+  return `${spansBase()}
+    | extend svc=tostring(resource.attributes['service.name']), ${duration},
+             is_error=(tostring(status.code)=="2")
+    ${cap}
+    | summarize samples=count(), raw_errors=countif(is_error), window_p95=percentile(dur_us, 95) by svc
+    | join kind=leftouter (
+        ${filteredErrorsBranch(`| extend ${duration} ${cap}`)}
+      ) on svc
+    | extend actionable=coalesce(filtered_errors, tolong(0))`;
+}
+
+/** Reference window (-75m to -1h). Record refresh time separately from event time. */
 export function prevWindowSummary(): string {
-  // Same branch-split pattern as serviceSummary (see comment there
-  // for the reasoning). The triple-scan version of this query was
-  // failing on every scheduled run on staging — `"Unexpected
-  // 'reset' signal"` from Cribl's lakehouse pipeline, almost
-  // certainly because -2h to -1h is a wider span set than -1h to
-  // now and the joins hit a resource ceiling. Limiting the joins
-  // to is_error=true spans gets the same numbers with a fraction
-  // of the work; validated via MCP at ~3.5s vs the failing
-  // 60+ s monolithic.
   // Sentinel-first pattern: the sentinel is the base pipeline and
   // the real aggregation is unioned in as a branch. If we tried the
   // reverse (real pipeline first, sentinel unioned in) the Cribl
@@ -503,22 +507,11 @@ export function prevWindowSummary(): string {
   // no spans yet.
   return `print svc="__sentinel__", prev_req=tolong(0), prev_err=tolong(0), prev_raw_err=tolong(0), prev_p95_us=todouble(0.0), prev_err_rate=todouble(0.0)
     | union (
-        ${spansBase()}
-        | extend svc=tostring(resource.attributes['service.name']),
-                dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
-                is_error=(tostring(status.code)=="2")
-        ${streamFilterSpanKqlClause()}
-        | summarize prev_req=count(),
-                    prev_raw_err=countif(is_error),
-                    prev_p95_us=percentile(dur_us, 95)
-          by svc
-        | join kind=leftouter (
-            ${filteredErrorsBranch('')}
-          ) on svc
-        | extend prev_err=coalesce(filtered_errors, tolong(0))
-        | extend prev_err_rate=iff(prev_req > 0, toreal(prev_err)/toreal(prev_req), 0.0)
-        | project svc, prev_req, prev_err, prev_raw_err, prev_p95_us, prev_err_rate
+        ${alertWindow()}
+        | project svc, prev_req=samples, prev_err=actionable, prev_raw_err=raw_errors,
+                  prev_p95_us=window_p95, prev_err_rate=toreal(actionable)/toreal(samples)
       )
+    | extend baseline_at=toreal(now())
     | export mode=overwrite
              description="Cribl APM - previous window service summary"
              to lookup criblapm_alert_prev`;
@@ -555,7 +548,7 @@ function latestAlertEvaluationRows(): string {
  * accepted during the upgrade window; v1 evaluation rows are the steady-state
  * source of truth.
  */
-function priorAlertStateJoin(): string {
+function priorAlertStateJoin(health = false): string {
   return `
     | join kind=leftouter (
         ${latestAlertEvaluationRows()}
@@ -563,7 +556,9 @@ function priorAlertStateJoin(): string {
                     persisted_status=max(tostring(alert_status)),
                     persisted_bad=max(tolong(consecutive_bad)),
                     persisted_good=max(tolong(consecutive_good)),
-                    persisted_fire_count=max(tolong(fire_count))
+                    persisted_fire_count=max(tolong(fire_count))${health ? `,
+                    persisted_ref_n=max(toreal(error_ref_n)),
+                    persisted_ref_errors=max(toreal(error_ref_errors))` : ''}
           by alert_id
       ) on alert_id`;
 }
@@ -615,39 +610,8 @@ function alertStateMachineKql(indent: string): string {
  * available.
  */
 export function alertEvaluator(): string {
-  // Low-volume mode (P1.2): when on, inject a fourth detection
-  // arm matching the older chaos-eval thresholds. Read at query-
-  // build time so toggling requires a re-provision (the alert
-  // search bakes in its KQL at scheduled-search creation).
-  const lowVol = getLowVolumeMode();
-  const lowVolPredicate =
-    'curr_errors >= 2 and curr_err_pct >= 1 and (prev_errors < 1 or curr_err_pct >= prev_err_pct * 3)';
-  const lowVolArm = lowVol
-    ? `${lowVolPredicate}, "error_rate",\n               `
-    : '';
-  const lowVolBoolArm = lowVol
-    ? `or (${lowVolPredicate})\n               `
-    : '';
-
-  // curr_* are computed from spans over the search's earliest
-  // window (-15m), NOT from home_service_summary's -1h
-  // $vt_results. Why: a 7-min flag-on burst on a low-traffic
-  // service was getting diluted by 53 minutes of healthy traffic
-  // in the -1h window, dropping the error rate below the 1%
-  // threshold even when the burst itself was much higher. The
-  // -15m window keeps the signal fresh. Baseline (prev) stays on
-  // the -1h lookup so the alert evaluator still compares against
-  // a longer healthy reference.
-  return `${spansBase()}
-    | extend svc=tostring(resource.attributes['service.name'])
-    | summarize curr_requests=toreal(count()) by svc
-    // Apply the same actionable-error rules as the previous window.
-    // Comparing raw current errors with a filtered baseline makes steady
-    // propagation/caller-fault noise look like a fresh regression.
-    | join kind=leftouter (
-        ${filteredErrorsBranch('')}
-      ) on svc
-    | extend curr_errors=toreal(coalesce(filtered_errors, tolong(0)))
+  return `${alertWindow()}
+    | project svc, curr_requests=toreal(samples), curr_errors=toreal(actionable), curr_p95=window_p95
     // Silent-service driver rows: a fully-down service emits NO spans,
     // so it has no summarize row — which made the "silent" arm
     // structurally unreachable AND froze its alert state machine
@@ -698,108 +662,38 @@ export function alertEvaluator(): string {
             | summarize current_n=dcount(svc) by jkey
           ) on jkey
         | where (baseline_n - current_n) * 3 <= baseline_n
-        | project svc, curr_requests=toreal(0), curr_errors=toreal(0)
+        | project svc, curr_requests=toreal(0), curr_errors=toreal(0), curr_p95=toreal(0)
       )
     | extend curr_error_rate=iff(curr_requests > 0, curr_errors/curr_requests, 0.0)
     | lookup criblapm_alert_prev on svc
-    // Service-level p95 in a subquery join, NOT inline in the summarize
-    // above: the baseline (prevWindowSummary) computes p95 with the
-    // >30s streaming-span filter applied, so the current side must
-    // match or services with idle-wait roots (accounting) would show
-    // a fake 10x. Request counts above stay unfiltered; errors use the
-    // same actionable-error filter as the baseline.
-    | join kind=leftouter (
-        ${spansBase()}
-        | extend svc=tostring(resource.attributes['service.name']),
-                 dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0
-        ${streamFilterSpanKqlClause()}
-        | summarize curr_p95_us=percentile(dur_us, 95) by svc
-      ) on svc
-    | extend prev_requests=iff(isnotnull(prev_req), toreal(prev_req), 0.0),
-             prev_errors=iff(isnotnull(prev_err), toreal(prev_err), 0.0),
-             prev_error_rate=iff(isnotnull(prev_err_rate), toreal(prev_err_rate), 0.0),
-             curr_p95=iff(isnotnull(curr_p95_us), toreal(curr_p95_us), 0.0),
-             prev_p95=iff(isnotnull(prev_p95_us), toreal(prev_p95_us), 0.0)
-    | extend curr_err_pct=curr_error_rate * 100,
-             prev_err_pct=prev_error_rate * 100,
-             // is_persistent is informational — used by notification
-             // logic to suppress repeat pings, NOT by detection.
-             // A 25% error rate that's been 25% for an hour is still
-             // a real problem that should be visible.
-             is_persistent=(prev_error_rate * 100 >= 1 and (curr_error_rate * 100 - prev_error_rate * 100) < 2),
-             // traffic_ratio normalizes to requests-per-minute so the
-             // -15m curr window and -60m prev window compare on the
-             // same scale. Without normalization a healthy service
-             // would look like it's at 25% of prior traffic (15/60).
-             traffic_ratio=iff(prev_requests >= 50,
-                               (curr_requests / 15.0) / (prev_requests / 60.0),
-                               1.0)
-    // Three error_rate paths, tuned for production noise tolerance.
-    // The prior ≥1% / ≥2-error floors were over-fit to chaos-
-    // engineered eval scenarios (llmRateLimit, recommendationCache)
-    // and fired on normal background error rates of real services.
-    //   1. High absolute rate — ≥5% with ≥20 spans. Paging-worthy
-    //      regardless of baseline.
-    //   2. Sharp deviation from a stable baseline — current rate
-    //      ≥3× prev AND ≥2% absolute AND prev window had ≥100
-    //      requests (baseline is statistically meaningful).
-    //   3. Catastrophic ramp on previously-clean service — ≥10
-    //      errors when the prior window had effectively zero,
-    //      gated on ≥50 current requests to distinguish "real
-    //      service just broke" from low-volume background noise.
-    // Tradeoff: silences chaos scenarios on ultra-low-volume
-    // services (llmRateLimit / recommendationCache product-reviews).
-    // The low-volume-mode setting (P1.2) re-enables a sensitive arm
-    // for those, but still requires a clean baseline or a 3x increase
-    // so steady background noise does not become a permanent alert.
-    // Service-level p95 regression arm (the P2 detection gap, found
-    // 2026-08-18): the per-op latency arm's 250ms floor sat above
-    // real regressions on fast services — recommendationCacheFailure
-    // degrades recommendation from ~45ms to ~140ms p95 (3.5x, "both
-    // chips fire" per FAILURE-SCENARIOS) and never alerted. Service
-    // p95 over all spans runs lower than op-level entry-span p95, so
-    // the floor here is 100ms with the same 3x ratio; volume gates
-    // match the sharp-deviation error arm. Baseline caveat: prev is
-    // the -2h..-1h window, so a degradation older than ~2h has
-    // normalized into the baseline and only FRESH regressions fire.
+    // Discard a failed/stale refresh after two of the slowest (10m) cycles.
+    // The sentinel, incomplete rows and pre-upgrade lookup lack a usable sample.
+    | extend reference_age=toreal(now()) - toreal(baseline_at)
+    | extend reference_ok=(isnotempty(tostring(baseline_at)) and isnotempty(tostring(prev_err))
+                          and reference_age >= 0 and reference_age <= 1200
+                          and toreal(prev_req) > 0 and toreal(prev_err) >= 0
+                          and toreal(prev_err) <= toreal(prev_req))
+    | extend prev_requests=iff(reference_ok, toreal(prev_req), 0.0),
+             prev_errors=iff(reference_ok, toreal(prev_err), 0.0),
+             prev_p95=iff(reference_ok, toreal(prev_p95_us), 0.0),
+             alert_id=strcat("auto:health:", svc),
+             evaluation_id=strcat("criblapm-eval:", tostring(bin(now(), 5m)))
+    ${priorAlertStateJoin(true)}
+    ${errorBaselineKql(getLowVolumeMode())}
+    // Both windows cover 15 minutes.
+    | extend traffic_ratio=iff(prev_requests >= 50, curr_requests / prev_requests, 1.0)
     | extend signal_type=case(
                curr_requests == 0 and prev_requests >= 50, "silent",
-               curr_err_pct >= 5 and curr_requests >= 20, "error_rate",
-               curr_err_pct >= 2 and curr_err_pct >= prev_err_pct * 3
-                 and prev_requests >= 100, "error_rate",
-               curr_errors >= 10 and prev_errors < 1
-                 and curr_requests >= 50, "error_rate",
+               error_bad, "error_rate",
                curr_p95 >= prev_p95 * 3 and curr_p95 >= 100000
                  and prev_p95 > 0 and curr_requests >= 20
                  and prev_requests >= 100, "latency",
-               ${lowVolArm}traffic_ratio <= 0.5 and prev_requests >= 50, "traffic_drop",
-               "none"),
-             is_bad=(
-               (curr_requests == 0 and prev_requests >= 50)
-               or (curr_err_pct >= 5 and curr_requests >= 20)
-               or (curr_err_pct >= 2 and curr_err_pct >= prev_err_pct * 3
-                   and prev_requests >= 100)
-               or (curr_errors >= 10 and prev_errors < 1
-                   and curr_requests >= 50)
-               or (curr_p95 >= prev_p95 * 3 and curr_p95 >= 100000
-                   and prev_p95 > 0 and curr_requests >= 20
-                   and prev_requests >= 100)
-               ${lowVolBoolArm}or (traffic_ratio <= 0.5 and prev_requests >= 50))
-    // alert_id is STABLE per service (doesn't include signal_type).
-    // Why: when a service recovers, signal_type rotates from
-    // "error_rate" → "none", so an signal_type-keyed alert_id
-    // would change too. The state export uses mode=overwrite, so
-    // the old "auto:error_rate:svc" row gets wiped before the
-    // state machine ever sees prev_status="firing" on the new
-    // "auto:none:svc" key — meaning the resolving→ok walk never
-    // fires, no "resolved" event is emitted, and the Alert Timeline
-    // shows the alert as "ongoing" forever. Stable key fixes this.
-    | extend alert_id=strcat("auto:health:", svc),
-             evaluation_id=strcat("criblapm-eval:", tostring(bin(now(), 5m)))
-    ${priorAlertStateJoin()}
+               traffic_ratio <= 0.5 and prev_requests >= 50, "traffic_drop",
+               "none")
+    | extend is_bad=(signal_type != "none")
     ${alertStateMachineKql('    ')}
     | project svc, curr_requests, curr_errors, curr_error_rate,
-              prev_requests, prev_errors, prev_error_rate,
+              prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
               alert_id, evaluation_id, is_retry,
               signal_type, is_bad, is_persistent,
               alert_status, consecutive_bad, consecutive_good,
@@ -880,7 +774,7 @@ export function alertEvaluator(): string {
                  // what resolved. (The Alerts page pairs episodes on
                  // alert_id, so pairing no longer depends on this.)
                  signal_type="latency",
-                 is_persistent=false,
+                 is_persistent=false, error_ref_n=0.0, error_ref_errors=0.0,
                  curr_errors=0.0, curr_error_rate=0.0,
                  prev_requests=prev_op_requests, prev_errors=0.0, prev_error_rate=0.0
         ${priorAlertStateJoin()}
@@ -891,7 +785,7 @@ export function alertEvaluator(): string {
         // has alert_status="ok", so the next cycle emits nothing.
         | where is_bad or prev_status != "ok"
         | project svc, curr_requests, curr_errors, curr_error_rate,
-                  prev_requests, prev_errors, prev_error_rate,
+                  prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
                   alert_id, evaluation_id, is_retry,
                   signal_type, is_bad, is_persistent,
                   alert_status, consecutive_bad, consecutive_good,
@@ -913,7 +807,7 @@ export function alertEvaluator(): string {
               event_type, alert_id, alert_status, svc,
               signal_type, is_bad, is_persistent,
               curr_error_rate, prev_error_rate,
-              curr_requests, prev_requests,
+              curr_requests, prev_requests, error_ref_n, error_ref_errors,
               fire_count, consecutive_bad, consecutive_good
     | export tee=true to search "${quoteDataset()}"`;
 }

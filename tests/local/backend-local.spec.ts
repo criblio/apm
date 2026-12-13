@@ -39,6 +39,11 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(page.getByText(/Access denied\. Ask an administrator/)).toBeVisible();
     await expect(page.getByText(/GoatTown|Server-side investigations/i)).toHaveCount(0);
     await expect(page.getByLabel(/connected-app token/i)).toHaveCount(0);
+    await expect(page.getByText(/Error alerts compare the last 15 minutes/)).toBeVisible();
+    const lowVolume = page.locator('#low-volume input');
+    await lowVolume.focus();
+    await expect(lowVolume).toBeFocused();
+    await expect(lowVolume).not.toBeChecked();
     mode = '0.18.3';
     await page.getByRole('button', { name: 'Retry backend' }).click();
     await expect(page.getByText(/Check the backend deployment/)).toBeVisible();

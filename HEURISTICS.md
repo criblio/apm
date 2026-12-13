@@ -155,46 +155,17 @@ shipping.
   look more error-prone than one closer to the edge for the
   same actual incident.
 
-## Known gap — caller-fault rate regression won't fire `error_rate` alerts
+## Known gap — caller-fault regressions
 
-The combined heuristics 3 + 4 mean the error_rate metric (after
-the metric-layer fix lands) won't move when user-trace
-caller-faults spike. Specifically:
+The default classifier can hide a rise in filtered caller faults, for
+example a service incorrectly returning NOT_FOUND for valid IDs after a
+deploy. APM compares actionable error rates between matched 15-minute
+windows. The [change policy](src/api/errorBaseline.ts) tolerates steady
+background errors but cannot detect a change excluded from both inputs.
 
-- **Scenario:** A deploy to `product-catalog` introduces a bug
-  where it returns NOT_FOUND for product IDs that should
-  exist. Load generator hits it at the usual rate; user-trace
-  gRPC NOT_FOUND goes from ~5% to ~50%.
-- **Today, after the metric-layer fix:** `serviceSummary`
-  applies `user-trace-grpc-client-fault` filter; the spike
-  doesn't show up in `error_rate`; `auto:error_rate:product-catalog`
-  doesn't fire. The home panel correctly hides the noise but
-  also hides the regression.
-
-This is a deliberate tradeoff in v1. Reasoning: the alternative
-(don't filter caller-faults from metrics) means every steady-state
-synthetic-user fault rate triggers a permanent paging condition,
-which is worse. The catch-rate cost of missing a real catalog
-regression is mitigated by the slow-trace panel and operation
-anomaly detector noticing the latency change first.
-
-**Mitigations to consider before users complain:**
-
-- Ship a second alert family that tracks `caller_fault_rate`
-  per service (the inverted complement of the existing
-  metric). Threshold on `Δ vs prior window` rather than
-  absolute value — so steady-state 5% NOT_FOUND doesn't
-  page, but a jump to 50% does.
-- Surface caller-fault rate as a chip in the home panel near
-  each service so operators can spot the trend without
-  waiting for an alert.
-- Add an eval scenario that simulates the catalog-regression
-  case (load-gen Δ NOT_FOUND rate) and asserts the
-  caller_fault_rate alert fires while error_rate stays
-  quiet.
-
-Not in v1 scope, but the bug-shape is documented so the next
-review knows it's a known gap, not an oversight.
+Track raw and classified rates together. Test a rise in a specific HTTP
+or gRPC class independently of the aggregate. See the [roadmap](ROADMAP.md)
+for priorities and acceptance checks.
 
 ## Layers a heuristic might live at
 
@@ -205,7 +176,7 @@ When you add a new heuristic, walk this list before declaring done:
 | Live KQL queries | `src/api/queries.ts` | Powers the live (non-cached) Home / Services / Errors paths via `listErrorClasses` et al. |
 | Cached scheduled searches | `src/api/provisionedSearches.ts` + `src/api/queries.ts` | Drives the `criblapm__*` cached panels (`home_error_spans`, `home_service_summary`, etc.) read by Home. |
 | Metric aggregation | `Q.serviceSummary`, `Q.prevWindowSummary`, `Q.allOperationsSummary` | Feeds the error_rate that drives alerts. **Must agree with display layer.** |
-| Alert evaluator | `Q.alertEvaluator`, `Q.alertEvaluatorExportState` | The state-machine layer. Reads aggregates from cached metric search results. |
+| Alert evaluator | `Q.alertEvaluator` | Reads current spans and prior immutable events. Commits state and UI results together. |
 | Client-side display filter | `src/api/errorFilter.ts` `DEFAULT_FILTER_RULES` | What the user actually sees on Home. **Must agree with metric layer.** |
 | Eval scenarios | `eval/scenarios/*.ts` | Locks the behavior in. New heuristic → new scenario verifying it fires (or doesn't) as expected. |
 | Settings UI | `SettingsPage` | Where users can see and override. Surface confidence (signal counts) so users can audit. |

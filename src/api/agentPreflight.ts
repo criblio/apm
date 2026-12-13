@@ -28,14 +28,15 @@
  *   2. **Rate drops**: services whose request rate fell ≥50% vs the
  *      prior window with at least 50 prior samples. Usually upstream
  *      kafka lag, stuck consumers, or partial isolation.
- *   3. **Error spikes**: services whose error-rate delta jumped by
- *      ≥1pp vs the prior window. Already part of the seeded button
- *      flow but worth surfacing in free-form prompts too.
+ *   3. **Error spikes**: services whose error rates rose beyond
+ *      expected sampling noise compared with the prior window.
  *
  * The output is a list of plain-string lines that slot into the
  * existing `signalsBlock` in `agentContext.ts` — no schema changes
  * to InvestigationSeed required.
  */
+import { errorRateIncreased } from './errorBaseline';
+import { getLowVolumeMode } from './lowVolumeMode';
 import { listServiceSummaries, listRecentDeploys, type RecentDeploy } from './search';
 import { browserSearchClient, type SearchClient } from './searchClient';
 import { previousWindow } from '@criblio/app-utils/time';
@@ -54,7 +55,7 @@ export interface PreflightResult {
     priorRequests: number;
     dropPct: number;
   }>;
-  /** Services whose error-rate jumped by ≥1pp vs the prior window. */
+  /** Services whose error rate rose beyond expected sampling noise vs the prior window. */
   errorSpikes: Array<{
     service: string;
     currentErrorRate: number;
@@ -79,12 +80,6 @@ const DEPLOY_LOOKBACK_MIN = 120;
  * and the agent agree on what "dropped" means.
  */
 const RATE_DROP_THRESHOLD = 0.5;
-
-/**
- * Threshold for the errorSpikes bucket — absolute percentage points
- * change vs prior window.
- */
-const ERROR_SPIKE_PP = 1.0;
 
 /**
  * Run the preflight queries against the given range. Returns an
@@ -200,7 +195,7 @@ export async function runPreflight(
     const curPct = cur.errorRate * 100;
     const prePct = pre.errorRate * 100;
     const deltaPp = curPct - prePct;
-    if (deltaPp >= ERROR_SPIKE_PP) {
+    if (errorRateIncreased(cur, pre, getLowVolumeMode())) {
       result.errorSpikes.push({
         service: cur.service,
         currentErrorRate: cur.errorRate,
@@ -252,7 +247,7 @@ export function formatPreflightSignals(p: PreflightResult): string[] {
 
   if (p.errorSpikes.length > 0) {
     lines.push(
-      `**Error-rate spikes (Δ≥1pp vs prior window)**: services whose error rate jumped recently:`,
+      `**Error-rate spikes (above prior window and noise floor)**: services whose error rate jumped recently:`,
     );
     for (const e of p.errorSpikes.slice(0, 5)) {
       lines.push(

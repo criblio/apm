@@ -171,8 +171,8 @@ export function streamFilterKqlClause(): string {
  *   - traceLogs / searchLogs (log queries, not span-duration-based)
  *   - traceSpans (single-trace detail — show the full trace)
  */
-export function streamFilterSpanKqlClause(): string {
-  if (!streamFilterStore.get()) return '';
+export function streamFilterSpanKqlClause(enabled = streamFilterStore.get()): string {
+  if (!enabled) return '';
   return `| where dur_us < ${STREAM_DURATION_US}`;
 }
 

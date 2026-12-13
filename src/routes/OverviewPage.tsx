@@ -17,7 +17,7 @@ import { listCachedHomePanels } from '../api/panelCache';
 import { runQuery } from '../api/cribl';
 import * as Q from '../api/queries';
 import { entityColor } from '@criblio/app-utils/viz';
-import { serviceHealth, healthRowBg } from '../utils/health';
+import { serviceHealth, healthRowBg, needsAttention } from '../utils/health';
 import { buildDetectedIssues, buildDetectedIssuesFromCache } from '../utils/detectedIssues';
 import InvestigateButton from '../components/InvestigateButton';
 import { previousWindow, relativeTimeMs } from '@criblio/app-utils/time';
@@ -98,13 +98,10 @@ export default function OverviewPage() {
     // An unparseable ?range= has no defined prior window: compare
     // against nothing rather than a guessed 1h (the old helper's fallback).
     const prev = previousWindow(range);
-    if (!prev) {
-      setPrevSummaries([]);
-    } else {
-      listServiceSummaries(prev.earliest, prev.latest)
-        .then((r) => { if (isCurrent()) setPrevSummaries(r); })
-        .catch((e: unknown) => fail('Previous-window comparison', e));
-    }
+    const prior = prev
+      ? listServiceSummaries(prev.earliest, prev.latest)
+          .catch((err: unknown) => { fail('Previous-window comparison', err); return []; })
+      : Promise.resolve([]);
 
     getDependencies(range, 'now')
       .then((r) => { if (isCurrent()) setEdges(r); })
@@ -120,7 +117,7 @@ export default function OverviewPage() {
       listCachedHomePanels()
         .then((cached) => {
           if (isCurrent() && cached.alertRows && cached.alertRows.length > 0) {
-            setCachedIssues(buildDetectedIssuesFromCache(cached.alertRows, 60));
+            setCachedIssues(buildDetectedIssuesFromCache(cached.alertRows));
           }
         })
         .catch(() => { /* issues are best-effort; don't surface */ });
@@ -133,7 +130,15 @@ export default function OverviewPage() {
     await listServiceCounts(range, 'now')
       .then((r) => {
         if (!isCurrent()) return;
+        // A prior response alone cannot establish that the fleet vanished.
+        // Pair the comparison with this load without blocking first paint.
         setSummaries(r);
+        setPrevSummaries([]);
+        void prior.then(previous => {
+          if (!isCurrent()) return;
+          if (r.length) setPrevSummaries(previous);
+          else if (previous.length) fail('Service health', new Error('No current samples. Service changes cannot be determined.'));
+        });
         void listServiceLatencies(range, 'now')
           .then((lat) => {
             if (!lat || !isCurrent()) return;
@@ -149,7 +154,7 @@ export default function OverviewPage() {
       .catch((e: unknown) => {
         if (!isCurrent()) return;
         setError(e instanceof Error ? e.message : String(e));
-        setSummaries([]);
+        // Keep the last successful pair visible alongside the error.
       });
     if (!isCurrent()) return;
 
@@ -210,9 +215,9 @@ export default function OverviewPage() {
         const health = serviceHealth(svc, prev, anomalousServices);
         return { svc, health };
       })
-      .filter(({ health }) => health.bucket !== 'healthy' && health.bucket !== 'idle')
+      .filter(({ health }) => needsAttention(health.bucket))
       .sort((a, b) => {
-        const order: Record<string, number> = { critical: 0, silent: 1, warn: 2, traffic_drop: 3, latency_anomaly: 4, watch: 5 };
+        const order: Record<string, number> = { critical: 0, silent: 1, warn: 2, traffic_drop: 3, latency_anomaly: 4 };
         return (order[a.health.bucket] ?? 6) - (order[b.health.bucket] ?? 6);
       });
   }, [summaries, prevByService, anomalousServices]);

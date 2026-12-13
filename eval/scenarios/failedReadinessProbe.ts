@@ -10,7 +10,7 @@ const scenario: ScenarioDeclaration = {
   // get connection refused. Check checkout's surfaces since it's
   // the direct caller.
   expectedService: 'checkout',
-  expectsIncident: true,
+  expectsIncident: { label: 'checkout', signals: ['error_rate'] },
   // Readiness probe failure → k8s removes cart from endpoints →
   // upstream callers get connection errors. Propagation is slow.
   telemetryWaitMs: 7 * 60_000,
@@ -55,28 +55,6 @@ const scenario: ScenarioDeclaration = {
     },
   ],
 
-  kqlChecks: [
-    {
-      surface: 'alertStatecheckoutFiring',
-      query: 'dataset="$vt_results" | where jobName == "criblapm__home_alerts" and svc == "checkout" | project alert_status',
-      earliest: '-1h',
-      latest: 'now',
-      assertion: 'fieldMatches',
-      field: 'alert_status',
-      pattern: 'firing|pending',
-      timeoutMs: 8 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-    {
-      surface: 'alertHistorycheckoutFired',
-      query: 'dataset="otel" | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert" and svc == "checkout" and event_type == "firing"',
-      earliest: '-30m',
-      latest: 'now',
-      assertion: 'rowCountGt0',
-      timeoutMs: 10 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-  ],
   investigator: {
     prompt:
       'Checkout is experiencing errors calling the cart service. Is cart having availability issues in the last 15 minutes?',

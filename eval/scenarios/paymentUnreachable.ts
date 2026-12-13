@@ -6,7 +6,7 @@ const scenario: ScenarioDeclaration = {
   flag: 'paymentUnreachable',
   variant: 'on',
   expectedService: 'payment',
-  expectsIncident: true,
+  expectsIncident: { label: 'payment', signals: ['silent', 'traffic_drop'] },
   telemetryWaitMs: 7 * 60_000,
   cooldownMs: 10 * 60_000,
   surfaceChecks: [
@@ -63,28 +63,6 @@ const scenario: ScenarioDeclaration = {
     },
   ],
 
-  kqlChecks: [
-    {
-      surface: 'alertStatepaymentFiring',
-      query: 'dataset="$vt_results" | where jobName == "criblapm__home_alerts" and svc == "payment" | project alert_status',
-      earliest: '-1h',
-      latest: 'now',
-      assertion: 'fieldMatches',
-      field: 'alert_status',
-      pattern: 'firing|pending',
-      timeoutMs: 8 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-    {
-      surface: 'alertHistorypaymentFired',
-      query: 'dataset="otel" | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert" and svc == "payment" and event_type == "firing"',
-      earliest: '-30m',
-      latest: 'now',
-      assertion: 'rowCountGt0',
-      timeoutMs: 10 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-  ],
   investigator: {
     prompt:
       'The payment service appears unreachable. What is causing checkout failures in the last 15 minutes? Summarise root cause.',

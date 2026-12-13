@@ -6,7 +6,7 @@ const scenario: ScenarioDeclaration = {
   flag: 'emailMemoryLeak',
   variant: '100x',
   expectedService: 'email',
-  expectsIncident: true,
+  expectsIncident: { label: 'email', signals: ['latency', 'silent', 'traffic_drop'] },
   // 100x leak → OOM in minutes. Need enough time for latency
   // drift to become visible on the Duration chart.
   telemetryWaitMs: 7 * 60_000,
@@ -50,28 +50,6 @@ const scenario: ScenarioDeclaration = {
     },
   ],
 
-  kqlChecks: [
-    {
-      surface: 'alertStateemailFiring',
-      query: 'dataset="$vt_results" | where jobName == "criblapm__home_alerts" and svc == "email" | project alert_status',
-      earliest: '-1h',
-      latest: 'now',
-      assertion: 'fieldMatches',
-      field: 'alert_status',
-      pattern: 'firing|pending',
-      timeoutMs: 8 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-    {
-      surface: 'alertHistoryemailFired',
-      query: 'dataset="otel" | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert" and svc == "email" and event_type == "firing"',
-      earliest: '-30m',
-      latest: 'now',
-      assertion: 'rowCountGt0',
-      timeoutMs: 10 * 60_000,
-      pollIntervalMs: 30_000,
-    },
-  ],
   investigator: {
     prompt:
       'The email service latency is increasing over time. What could be causing gradual performance degradation?',

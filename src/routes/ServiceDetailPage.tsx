@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { errorRateIncreased } from '../api/errorBaseline';
+import { getLowVolumeMode } from '../api/lowVolumeMode';
 import TimeRangePicker from '../components/TimeRangePicker';
 import { binSecondsFor, previousWindow, relativeTimeMs } from '@criblio/app-utils/time';
 import LineChart, { type LineSeries } from '../components/LineChart';
@@ -204,8 +206,8 @@ function buildServiceSeed(
     }
   }
 
-  const hasErrors = summary && summary.errorRate > 0.01;
-  const question = hasErrors
+  const elevated = summary && errorRateIncreased(summary, prev ?? undefined, getLowVolumeMode());
+  const question = elevated
     ? `The ${serviceName} service has an error rate of ${((summary?.errorRate ?? 0) * 100).toFixed(2)}%. Investigate the root cause and identify which operations and downstream dependencies are involved.`
     : `Investigate the current behavior of the ${serviceName} service. Look for any anomalies in latency, error patterns, or traffic compared to baseline.`;
 

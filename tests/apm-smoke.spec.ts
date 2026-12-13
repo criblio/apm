@@ -24,6 +24,12 @@ test('APM app shell renders on Cribl Cloud', async ({ page }) => {
   });
   await expect(apm.getByText('Services', { exact: true }).first()).toBeVisible();
   await expect(apm.getByText('Investigate', { exact: true }).first()).toBeVisible();
+  const expected = process.env.APM_EXPECT_FRONTEND_ENTRY;
+  if (expected) {
+    const entries = await apm.locator('script[src]').evaluateAll(scripts =>
+      scripts.map(script => new URL((script as HTMLScriptElement).src).pathname.split('/').pop()));
+    expect(entries, 'Loaded entry differs from the pack. Bump the app version before deploying changed assets.').toContain(expected);
+  }
 });
 
 test('Configuration verifies the deployed backend and has no external investigation setup', async ({ page }) => {

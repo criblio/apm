@@ -1,26 +1,7 @@
-/**
- * Map a service's recent stats into a health bucket + display color.
- *
- * Two independent signals feed the bucket:
- *
- *  - Error rate (primary): countif(status=error) / count(). Error-
- *    rate bucketing stays as-is — watch / warn / critical thresholds
- *    at 0 / 1% / 5%. Always-slow is not the same as unhealthy (the
- *    workload may just be compute-heavy), so latency doesn't drive
- *    color.
- *  - Traffic-drop: a significant fall in request rate vs the
- *    immediately-previous window of the same length. Catches the
- *    class of outages where a service is quietly starving for work
- *    (upstream kafka lag, stuck consumer, failed job runner) —
- *    error rate stays at 0, latency is fine, but requests just
- *    stop arriving. Error rate alone would keep the service green.
- *
- * Bucket precedence: if error rate is already at `warn`/`critical`
- * severity the error bucket wins (an erroring service is still
- * erroring regardless of volume). Below that, a significant traffic
- * drop promotes to `traffic_drop` so the signal doesn't get lost
- * among the green rows.
- */
+// Service warnings require a change from the previous window. Edge colors
+// remain descriptive because dependency edges have no prior rate here.
+import { errorRateIncreased } from '../api/errorBaseline';
+import { getLowVolumeMode } from '../api/lowVolumeMode';
 import type { ServiceSummary } from '../api/types';
 
 export type HealthBucket =
@@ -41,9 +22,9 @@ export interface HealthInfo {
 
 const HEALTH: Record<HealthBucket, { color: string; label: string }> = {
   healthy: { color: '#10b981', label: 'Healthy (0 errors)' },
-  watch: { color: '#eab308', label: 'Watch (<1% errors)' },
-  warn: { color: '#f59e0b', label: 'Warn (1–5% errors)' },
-  critical: { color: '#dc2626', label: 'Critical (>5% errors)' },
+  watch: { color: '#eab308', label: 'Errors observed' },
+  warn: { color: '#f59e0b', label: 'Elevated error rate' },
+  critical: { color: '#dc2626', label: 'High error rate (≥5%)' },
   idle: { color: '#9ca3af', label: 'No recent traffic' },
   silent: {
     color: '#dc2626',
@@ -123,13 +104,10 @@ export function serviceHealth(
     }
     return { bucket: 'idle', ...HEALTH.idle };
   }
-  const errInfo = healthFromRate(summary.errorRate);
-  // Errors dominate when they're already significant — an erroring
-  // service is still erroring. A persistent 25% error rate is still
-  // a real problem that should be visible. Notification suppression
-  // for persistent issues happens at the alert layer, not here.
-  if (errInfo.bucket === 'critical' || errInfo.bucket === 'warn') {
-    return errInfo;
+  if (errorRateIncreased(summary, prev, getLowVolumeMode())) {
+    return summary.errorRate >= 0.05
+      ? { bucket: 'critical', ...HEALTH.critical }
+      : { bucket: 'warn', ...HEALTH.warn };
   }
   // Latency anomaly beats traffic-drop in precedence — a specific
   // operation that's 5×+ slower than baseline is the more actionable
@@ -151,10 +129,30 @@ export function serviceHealth(
       };
     }
   }
-  return errInfo;
+  return summary.errorRate > 0
+    ? { bucket: 'watch', ...HEALTH.watch }
+    : { bucket: 'healthy', ...HEALTH.healthy };
 }
 
-/** Same bucketing logic, usable for anything with an error rate: edges, operations, ... */
+/** Keep observed noise visible without escalating it in any service list. */
+export function needsAttention(bucket: HealthBucket): boolean {
+  return bucket !== 'idle' && bucket !== 'healthy' && bucket !== 'watch';
+}
+
+/** Count prior-only services as well, so a disappeared service is visible. */
+export function countServicesNeedingAttention(
+  current: ReadonlyMap<string, ServiceSummary>,
+  prior: ReadonlyMap<string, ServiceSummary>,
+): number {
+  const names = new Set([...current.keys(), ...prior.keys()]);
+  let count = 0;
+  for (const name of names) {
+    if (needsAttention(serviceHealth(current.get(name), prior.get(name)).bucket)) count++;
+  }
+  return count;
+}
+
+/** Descriptive colors for edges and operations without a comparison window. */
 export function healthFromRate(errorRate: number, requests: number = 1): HealthInfo {
   if (requests === 0) return { bucket: 'idle', ...HEALTH.idle };
   const errPct = errorRate * 100;
