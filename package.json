@@ -1,11 +1,11 @@
 {
   "name": "apm",
   "private": true,
-  "version": "0.19.0",
+  "version": "0.19.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && apps build",
+    "build": "tsc -b && vite build && apps build && node scripts/check-backend.mjs",
     "lint": "eslint . --max-warnings=0",
     "preview": "vite preview",
     "package": "apps package --version $npm_package_version",
@@ -13,8 +13,8 @@
     "audit": "node scripts/audit.mjs",
     "security:static": "cribl-app-security",
     "release:evidence": "cribl-app-release-evidence --require-empty-proxies",
-    "inspect:pack": "cribl-app-inspect --require-empty-proxies",
-    "deploy": "cribl-app-deploy --require-empty-proxies --require-no-policies",
+    "inspect:pack": "cribl-app-inspect --require-empty-proxies --only-get-policy /m/default_search/search/saved --include-get-children",
+    "deploy": "cribl-app-deploy --require-empty-proxies --only-get-policy /m/default_search/search/saved --include-get-children",
     "provision": "tsx scripts/provision.ts",
     "browser:smoke": "node scripts/browser-smoke.js",
     "test": "vitest run",
@@ -28,7 +28,7 @@
     "@capra/core": "^1.24.1",
     "@capra/icons": "^1.11.2",
     "@capra/theme": "^2.0.2",
-    "@criblio/app-utils": "^0.13.0",
+    "@criblio/app-utils": "^0.13.2",
     "d3-array": "^3.2.4",
     "d3-force": "^3.0.0",
     "d3-scale": "^4.0.2",
@@ -44,7 +44,7 @@
   "devDependencies": {
     "@capra/dx-tokens-postcss-plugin": "^0.4.0",
     "@cribl/apps": "1.4.0",
-    "@criblio/app-tooling": "^0.4.2",
+    "@criblio/app-tooling": "^0.5.2",
     "@eslint/js": "^9.39.4",
     "@playwright/test": "^1.59.1",
     "@types/d3-array": "^3.2.2",
@@ -68,7 +68,7 @@
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.58.0",
     "vite": "^8.0.4",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   },
   "overrides": {
     "esbuild": "0.28.1",

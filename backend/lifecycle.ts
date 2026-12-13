@@ -1,3 +1,4 @@
+import { previewSearches } from './preview.js';
 import { version } from '../package.json';
 
 export interface Context {
@@ -35,7 +36,9 @@ export async function initialize(context: Context): Promise<Response> {
       if (!saved.ok) throw new Error('KV write failed');
       console.info('APM lifecycle initialized', version, context.invocationId);
     }
-    return Response.json({ ...current, state: 'ready' });
+    const preview = await previewSearches();
+    console.info('APM saved-search preview', JSON.stringify(preview), context.invocationId);
+    return Response.json({ ...current, state: 'ready', preview });
   } catch {
     console.error('APM lifecycle check failed', context.invocationId);
     return Response.json({ state: 'unavailable' }, { status: 503 });

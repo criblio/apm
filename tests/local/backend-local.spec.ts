@@ -21,7 +21,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
         expect(route.request().method()).toBe('POST');
         if (mode === 'denied') return route.fulfill({ status: 403 });
         if (mode === 'unavailable') return route.fulfill({ status: 503 });
-        return route.fulfill({ json: { state: 'ready', schema: 1, version: mode } });
+        return route.fulfill({ json: { state: 'ready', schema: 1, version: mode,
+          preview: colorScheme === 'dark' ? { state: 'denied' } : {
+            state: 'preview', unchanged: 34, missing: 0, changed: 0, obsolete: 0, review: 34,
+          } } });
       }
       if (url.pathname.endsWith('/kvstore/settings/app')) {
         return route.fulfill({ json: { serverInvestigations: true } });
@@ -42,9 +45,11 @@ for (const colorScheme of ['light', 'dark'] as const) {
     mode = version;
     await page.getByRole('button', { name: 'Retry backend' }).press('Enter');
     await expect(page.getByText(`APM ${version} backend ready.`)).toBeVisible();
+    await expect(page.getByText(colorScheme === 'dark' ? /Backend Search access denied/ : /34 matching.*34 need ownership review/)).toBeVisible();
     mode = 'unavailable';
     await page.getByRole('button', { name: 'Check backend' }).click();
     await expect(page.getByText(/Last successful check/)).toBeVisible();
+    if (colorScheme === 'light') await expect(page.getByText(/Last successful preview .*34 matching/)).toBeVisible();
     expect(requests.filter(url => /goattown|notification-targets|alerts\/fire/i.test(url))).toEqual([]);
     expect(await page.pageErrors()).toEqual([]);
   });

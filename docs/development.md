@@ -32,7 +32,7 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   `npm run security:static`, `npm run package` and `npm run inspect:pack`
   for release changes. Validate UI through Playwright in a test workspace.
   Include constrained access, empty data, and interrupted requests.
-- The package requires empty external proxies and no policies. See
+- The package requires empty external proxies and two saved-search GET policies. See
   [investigation retirement](server-side-investigations.md) for upgrades.
 
 ## Updating the scaffold
@@ -47,8 +47,16 @@ From a clean commit, run `npx @cribl/apps@latest upgrade`, then `npm install`.
 Review both managed instruction blocks, Vite changes, the lockfile, the
 CLI engine requirement and the generated scaffold marker. The CLI release
 and scaffold version can differ. Keep the Search-specific dedupe list.
-Do not ship sample functions, schedules or grants. APM's deploy check
-rejects policies. Review authorization changes separately with an admin.
+Do not ship sample functions, schedules or grants. The inspector verifies the
+packaged policy and deploy also verifies the server preinstall response.
+Both require exactly GET on `/m/default_search/search/saved` and
+`/m/default_search/search/saved/*`. In staging the collection alone returned
+zero visible entries while the CLI matched all 34 planned searches. Missing
+visibility can look like missing resources. Never use this preview alone to
+authorize creation. These grants apply across the app and may reveal unrelated
+definitions to members. Track the replacement under PLAT-19320.
+Replace it with installation-scoped access when available. Keep the current
+authorization mode and avoid adding job or mutation grants. Review authorization changes separately with an admin.
 Repeat the checks above and test Live Preview. See the
 [Builder Guide](https://docs.cribl.io/apps/builder-guide/).
 
@@ -74,6 +82,21 @@ An incompatible schema or inaccessible KV leaves existing data intact. Verify th
 record and app-backend.log before retrying. This marker is advisory and never
 authorizes work. Search reconciliation still runs through the CLI or Settings.
 Uninstall logs retention of shared resources and leaves app KV teardown to Cribl.
+
+After the KV check succeeds, the upgrade hook, schedule and Settings use
+the same read-only saved-search comparison. It reads `settings/app` and uses
+the CLI plan with at most five Search inventory requests. Settings and the
+backend log show aggregate counts only. A matching search still needs ownership
+review because this preview stores no receipts. No Search write grants or
+automatic adoption are enabled. A denied preview means the backend cannot list
+saved searches. An unavailable preview can also indicate invalid settings,
+an incomplete inventory or a timeout. Check these independently of KV readiness.
+Use the provisioning panel or CLI for changes.
+
+The build executes each bundled handler with simulated platform callbacks and
+no browser or Node globals. Import shared dataset functions and `createStore`
+from `@criblio/app-utils/backend-state` in backend dependencies to keep React
+out of these bundles.
 
 CI checks the backend deployment status separately from the version returned
 to the iframe. For a disposable workspace, install without provisioning, wait

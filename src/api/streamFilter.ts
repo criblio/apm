@@ -53,7 +53,7 @@
  * when the toggle changes, the same mechanism as `dataset.ts`.
  */
 
-import { createStore } from '@criblio/app-utils/store';
+import { createStore } from '@criblio/app-utils/backend-state';
 
 /** Minimum trace duration (μs) at which the filter even considers a trace. */
 export const STREAM_DURATION_US = 30_000_000;

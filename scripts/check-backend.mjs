@@ -1,0 +1,39 @@
+// Exercise the actual Cribl bundles with no Node, React or browser globals.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import manifest from '../package.json' with { type: 'json' };
+
+const { version } = manifest;
+const context = { appId: 'apm', invocationId: 'check' };
+const marker = '/api/v1/kvstore/lifecycle/status';
+const settings = '/api/v1/kvstore/settings/app';
+const inventory = '/api/v1/m/default_search/search/saved?limit=200&offset=0';
+for (const event of ['status', 'upgrade', 'uninstall']) {
+  const calls = [];
+  const module = { exports: {} };
+  const file = 'backend-build/backend/' + event + '.js';
+  runInNewContext(readFileSync(file, 'utf8'), {
+    module, Response,
+    fetch: async (path, options) => {
+      calls.push([options?.method ?? 'GET', path]);
+      if (path === marker) return Response.json({ schema: 1, version });
+      if (path === settings) return Response.json({});
+      if (path === inventory) return Response.json({ count: 0, totalCount: 0, offset: 0, items: [] });
+      throw new Error('Unexpected backend request');
+    },
+  }, { filename: file });
+  const result = await module.exports.onRequest(new Request('https://example.invalid', {
+    method: 'POST', body: JSON.stringify({ event, appId: context.appId, toVersion: version, version }),
+  }), context);
+  if (event === 'uninstall') {
+    assert.equal(result.status, 204);
+    assert.deepEqual(calls, []);
+  } else {
+    assert.equal(result.status, 200);
+    const { preview } = await result.json();
+    assert.equal(preview.state, 'preview');
+    assert.ok(preview.missing > 0);
+    assert.deepEqual(calls, [marker, settings, inventory].map(path => ['GET', path]));
+  }
+}

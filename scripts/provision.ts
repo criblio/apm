@@ -30,10 +30,8 @@ import {
   apply as applyDatasetProvisioning,
   getStatus as getDatasetStatus,
 } from '../src/api/datasetProvisioner.js';
-import { setSearchCadence } from '@criblio/app-utils/cadence';
-import { setCurrentDataset } from '@criblio/app-utils/dataset';
-import { setLowVolumeMode } from '../src/api/lowVolumeMode.js';
-import { setMetricsEmit, getMetricsEmit } from '../src/api/metricsEmit.js';
+import { configureProvisioning } from '../src/api/provisioningSettings.js';
+import { getMetricsEmit } from '../src/api/metricsEmit.js';
 import { getMetricEmitters } from '../src/api/provisionedSearches.js';
 import { runMetricsBackfill } from '../src/api/metricsBackfill.js';
 import { makeNodeBackfillDeps } from './metricsBackfillDeps.js';
@@ -70,31 +68,8 @@ function actionLabel(a: PlanAction): string {
 }
 
 async function loadAppSettingsFromKV(http: HttpClient): Promise<void> {
-  // Default the dataset to 'otel' first so the in-memory store has
-  // a value even when KV is unreachable. Without this, every saved
-  // search gets `dataset=""` baked in at provision time and reads
-  // produce zero rows — a complete outage of every panel.
-  setCurrentDataset('otel');
-  try {
-    const raw = await http.get('/kvstore/settings/app');
-    if (raw && typeof raw === 'object') {
-      const settings = raw as Record<string, unknown>;
-      if (settings.searchCadence && typeof settings.searchCadence === 'string') {
-        setSearchCadence(settings.searchCadence);
-      }
-      if (settings.dataset && typeof settings.dataset === 'string' && settings.dataset.trim()) {
-        setCurrentDataset(settings.dataset.trim());
-      }
-      if (settings.lowVolumeMode === true) {
-        setLowVolumeMode(true);
-      }
-      if (typeof settings.metricsEmit === 'boolean') {
-        setMetricsEmit(settings.metricsEmit);
-      }
-    }
-  } catch {
-    // KV not available or empty — defaults already applied above.
-  }
+  const raw = await http.get('/kvstore/settings/app').catch(() => undefined);
+  configureProvisioning(raw && typeof raw === 'object' ? raw as Record<string, unknown> : {});
 }
 
 async function main(): Promise<void> {

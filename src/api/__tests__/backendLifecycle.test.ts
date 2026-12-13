@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { previewSearches } from '../../../backend/preview';
+import { getProvisioningPlan } from '../provisionedSearches';
+import { configureProvisioning } from '../provisioningSettings';
 import { version } from '../../../package.json';
 import { onRequest as status } from '../../../backend/status';
 import { onRequest as upgrade } from '../../../backend/upgrade';
@@ -18,7 +21,13 @@ function transport() {
   vi.stubGlobal('fetch', fetch);
   vi.spyOn(console, 'info').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  return fetch;
+  return fetch.mockImplementation(async (url: string) => {
+    if (url === '/api/v1/kvstore/settings/app') return missing();
+    if (url === '/api/v1/m/default_search/search/saved?limit=200&offset=0') {
+      return Response.json({ count: 0, totalCount: 0, offset: 0, items: [] });
+    }
+    throw new Error('Unexpected request');
+  });
 }
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -31,18 +40,47 @@ describe('APM lifecycle', () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     const response = await status(post({ ...uninstallEvent, scheduledFor: 'now',
       path: '/api/v1/kvstore/settings/app', serverInvestigations: true }), context);
-    expect(await response.json()).toEqual({ schema: 1, version, state: 'ready' });
+    expect(await response.json()).toEqual({ schema: 1, version, state: 'ready',
+      preview: { state: 'preview', missing: 34, unchanged: 0, changed: 0, review: 0, obsolete: 0 } });
     expect(http.mock.calls).toEqual([[path], [path, {
       method: 'PUT', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ schema: 1, version }),
-    }]]);
+    }], ['/api/v1/kvstore/settings/app', expect.any(Object)],
+    ['/api/v1/m/default_search/search/saved?limit=200&offset=0', expect.objectContaining({ method: 'GET' })]]);
+  });
+
+  it('compares configured plans without exposing inventory or leaking state across calls', async () => {
+    const settings = { dataset: 'custom', searchCadence: '2m', lowVolumeMode: true, metricsEmit: false };
+    configureProvisioning(settings);
+    const rows = getProvisioningPlan();
+    const items = [...rows, { id: 'criblapm__old' }, { id: 'unrelated' }];
+    const http = transport().mockResolvedValueOnce(Response.json(settings))
+      .mockResolvedValueOnce(Response.json({ count: items.length, totalCount: items.length, offset: 0, items }));
+    expect(await previewSearches()).toEqual({
+      state: 'preview', unchanged: rows.length, review: rows.length, missing: 0, obsolete: 1, changed: 0,
+    });
+    expect(await previewSearches()).toMatchObject({ missing: 34 });
+    expect(getProvisioningPlan().some(row => row.query.includes('dataset="otel"'))).toBe(true);
+    expect(http.mock.calls.every(([, init]) => !init.method || init.method === 'GET')).toBe(true);
+  });
+
+  it('keeps readiness independent of permission denial and never guesses after a broken settings read', async () => {
+    const http = transport().mockResolvedValueOnce(Response.json({ schema: 1, version }))
+      .mockResolvedValueOnce(missing()).mockResolvedValueOnce(new Response('private', { status: 403 }))
+      .mockResolvedValueOnce(new Response('private', { status: 503 }));
+    const response = await upgrade(post(upgradeEvent), context);
+    expect(await response.json()).toEqual({ schema: 1, version, state: 'ready', preview: { state: 'denied' } });
+    expect(await previewSearches()).toEqual({ state: 'unavailable' });
+    expect(http).toHaveBeenCalledTimes(4);
   });
 
   it('updates a previous marker once and tolerates repeated upgrades', async () => {
     const http = transport().mockResolvedValueOnce(Response.json({ schema: 1, version: '0.18.3' }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
       .mockResolvedValueOnce(Response.json({ schema: 1, version }));
     for (let i = 0; i < 2; i++) expect((await upgrade(post(upgradeEvent), context)).ok).toBe(true);
-    expect(http).toHaveBeenCalledTimes(3);
+    expect(http).toHaveBeenCalledTimes(7);
   });
 
   it('recovers on the next tick after an interrupted migration', async () => {
@@ -51,7 +89,7 @@ describe('APM lifecycle', () => {
       .mockResolvedValueOnce(missing()).mockResolvedValueOnce(new Response());
     expect((await upgrade(post(upgradeEvent), context)).status).toBe(503);
     expect((await status(post({ scheduledFor: 'now' }), context)).ok).toBe(true);
-    expect(http).toHaveBeenCalledTimes(4);
+    expect(http).toHaveBeenCalledTimes(6);
   });
 
   it.each([

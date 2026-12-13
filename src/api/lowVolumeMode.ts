@@ -24,7 +24,7 @@
  * re-provision to take effect).
  */
 
-import { createStore } from '@criblio/app-utils/store';
+import { createStore } from '@criblio/app-utils/backend-state';
 
 /** OFF by default; users in low-traffic environments opt in via Settings. */
 export const lowVolumeModeStore = createStore(false);

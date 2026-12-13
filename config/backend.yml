@@ -2,7 +2,7 @@ runtime: js
 endpoints:
   - name: lifecycleStatus
     script: backend/status.ts
-    description: Initialize and check the APM lifecycle record in app KV.
+    description: Check the APM lifecycle marker and preview saved-search changes.
 hooks:
   upgrade:
     script: backend/upgrade.ts
