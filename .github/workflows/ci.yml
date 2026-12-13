@@ -95,6 +95,7 @@ jobs:
           npx playwright test \
             tests/apm-smoke.spec.ts \
             tests/resilience-routes.spec.ts \
+            tests/live-error-baseline.spec.ts \
             tests/live-generated-events.spec.ts \
             tests/live-alert-transition.spec.ts \
             --project=chromium

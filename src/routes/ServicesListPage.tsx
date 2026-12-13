@@ -141,7 +141,7 @@ function buildHomeRowSeed(
   }
 
   const hypothesis =
-    errPct >= 5
+    bucket === 'critical' || bucket === 'warn'
       ? `The ${svc.service} service has an error rate of ${errPct.toFixed(2)}%. Investigate the root cause.`
       : bucket === 'latency_anomaly'
         ? `The ${svc.service} service has a latency anomaly (p95=${fmtUs(svc.p95Us)}). Investigate what's driving it.`

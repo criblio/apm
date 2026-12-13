@@ -56,22 +56,18 @@ describe('serviceHealth', () => {
     expect(serviceHealth(makeSummary({ requests: 0 }), prev).bucket).toBe('idle');
   });
 
-  it('high error rate → critical', () => {
-    expect(serviceHealth(makeSummary({ errorRate: 0.06 })).bucket).toBe('critical');
+  it('keeps errors visible without escalating a missing or steady baseline', () => {
+    const noisy = makeSummary({ errorRate: 0.25 });
+    expect(serviceHealth(noisy).bucket).toBe('watch');
+    expect(serviceHealth(noisy, noisy).bucket).toBe('watch');
+    expect(serviceHealth(noisy, { ...noisy, errorRate: 0.3 }).bucket).toBe('watch');
   });
 
-  it('medium error rate → warn', () => {
-    expect(serviceHealth(makeSummary({ errorRate: 0.02 })).bucket).toBe('warn');
-  });
-
-  it('low error rate → watch', () => {
-    expect(serviceHealth(makeSummary({ errorRate: 0.001 })).bucket).toBe('watch');
-  });
-
-  it('error rate dominates over traffic drop', () => {
-    const curr = makeSummary({ requests: 20, errorRate: 0.06 });
-    const prev = makeSummary({ requests: 100 });
-    expect(serviceHealth(curr, prev).bucket).toBe('critical');
+  it('distinguishes a real increase from a traffic drop with ordinary noise', () => {
+    const prev = makeSummary({ errorRate: 0.06 });
+    expect(serviceHealth(makeSummary({ requests: 200, errorRate: 0.06 }), prev).bucket).toBe('traffic_drop');
+    expect(serviceHealth(makeSummary({ requests: 200, errorRate: 0.3 }), prev).bucket).toBe('critical');
+    expect(serviceHealth(makeSummary({ errorRate: 0.03 }), makeSummary()).bucket).toBe('warn');
   });
 
   it('traffic drop detected when error rate is low', () => {
@@ -87,7 +83,9 @@ describe('serviceHealth', () => {
 
   it('error rate dominates over latency anomaly', () => {
     const anomalous = new Set(['test']);
-    expect(serviceHealth(makeSummary({ errorRate: 0.06 }), undefined, anomalous).bucket).toBe('critical');
+    const noisy = makeSummary({ errorRate: 0.06 });
+    expect(serviceHealth(noisy, makeSummary(), anomalous).bucket).toBe('critical');
+    expect(serviceHealth(noisy, noisy, anomalous).bucket).toBe('latency_anomaly');
   });
 
   it('latency anomaly dominates over traffic drop', () => {

@@ -28,18 +28,17 @@ describe('alertEvaluator latency arm', () => {
     expect(arm).toContain('prev_requests >= 100');
   });
 
-  it('latency condition also gates is_bad (drives the state machine)', () => {
-    const isBad = q.slice(q.indexOf('is_bad=('), q.indexOf('alert_id=strcat'));
-    expect(isBad).toContain('curr_p95 >= prev_p95 * 3');
+  it('derives debounce input once from the winning signal', () => {
+    expect(q).toContain('is_bad=(signal_type != "none")');
   });
 
-  it('current p95 subquery applies the same streaming-span filter as the baseline', () => {
-    // prevWindowSummary filters dur_us < 30s; the evaluator's curr-side
-    // p95 join must match (dur_us computed then filtered).
-    const joinStart = q.indexOf('curr_p95_us=percentile(dur_us, 95)');
-    expect(joinStart).toBeGreaterThan(-1);
-    const beforeJoin = q.slice(q.indexOf('| lookup criblapm_alert_prev'), joinStart);
-    expect(beforeJoin).toContain('dur_us < 30000000');
+  it('filters streams for p95, request counts and error counts in both windows', () => {
+    for (const window of [Q.prevWindowSummary(), q.split('// Silent-service')[0]]) {
+      expect(window.match(/dur_us < 30000000/g)).toHaveLength(2);
+      expect(window).toContain('window_p95=percentile(dur_us, 95)');
+      expect(window.indexOf('dur_us < 30000000')).toBeLessThan(window.indexOf('samples=count()'));
+      expect(window.lastIndexOf('dur_us < 30000000')).toBeLessThan(window.indexOf('filtered_errors=count()'));
+    }
   });
 
   it('synthesizes driver rows for silent services (the silent arm is reachable)', () => {

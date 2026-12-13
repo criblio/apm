@@ -120,7 +120,7 @@ export default function OverviewPage() {
       listCachedHomePanels()
         .then((cached) => {
           if (isCurrent() && cached.alertRows && cached.alertRows.length > 0) {
-            setCachedIssues(buildDetectedIssuesFromCache(cached.alertRows, 60));
+            setCachedIssues(buildDetectedIssuesFromCache(cached.alertRows));
           }
         })
         .catch(() => { /* issues are best-effort; don't surface */ });
@@ -210,7 +210,7 @@ export default function OverviewPage() {
         const health = serviceHealth(svc, prev, anomalousServices);
         return { svc, health };
       })
-      .filter(({ health }) => health.bucket !== 'healthy' && health.bucket !== 'idle')
+      .filter(({ health }) => health.bucket !== 'healthy' && health.bucket !== 'idle' && health.bucket !== 'watch')
       .sort((a, b) => {
         const order: Record<string, number> = { critical: 0, silent: 1, warn: 2, traffic_drop: 3, latency_anomaly: 4, watch: 5 };
         return (order[a.health.bucket] ?? 6) - (order[b.health.bucket] ?? 6);

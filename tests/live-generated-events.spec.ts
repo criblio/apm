@@ -7,18 +7,19 @@ const OFFLINE_DATAGEN_WAIVER_EXPIRES = Date.parse('2026-08-31T23:59:59Z');
 
 test('live Cribl accepts the generated-event evaluator and all consumer queries', async () => {
   // The evaluator, parallel consumers and durable check run in sequence.
-  // Staging completed the seven-day scan in 153–165s, beyond the usual 150s.
-  const weekScanMs = 5 * 60_000;
-  test.setTimeout(150_000 + weekScanMs + 150_000 + 30_000);
+  // Both the evaluator and the seven-day scan have exceeded 150s on
+  // staging. Keep their individual deadlines bounded even under contention.
+  const slowQueryMs = 5 * 60_000;
+  test.setTimeout(slowQueryMs * 2 + 150_000 + 30_000);
   setCurrentDataset('otel');
 
   // Executing the real evaluator query is safe and idempotent within its
   // cadence bucket. This catches Cribl-dialect errors that snapshots cannot.
-  await runQuery(Q.alertEvaluator(), '-15m', 'now', 200);
+  await runQuery(Q.alertEvaluator(), '-15m', 'now', 200, slowQueryMs);
 
   const [history, noise, deploys] = await Promise.all([
     runQuery(Q.alertHistory(25), '-24h', 'now', 25),
-    runQuery(Q.noiseBudgetByService(), '-7d', 'now', 200, weekScanMs),
+    runQuery(Q.noiseBudgetByService(), '-7d', 'now', 200, slowQueryMs),
     runQuery(Q.recentDeployEvents(25), '-24h', 'now', 25),
   ]);
   expect(Array.isArray(history)).toBe(true);
