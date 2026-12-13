@@ -1384,6 +1384,19 @@ exports[`queries.ts — golden snapshots + invariants > operations > snapshot st
     | sort by name asc"
 `;
 
+exports[`queries.ts — golden snapshots + invariants > placementUtilization > snapshot stable 1`] = `
+"dataset="otel" | where datatype == "generic_metrics"
+    | extend proc_ratio=coalesce(iff(tostring(_metric)=="process.cpu.utilization", toreal(_value), toreal(['process.cpu.utilization'])), iff(tostring(_metric)=="process_cpu_utilization_ratio", toreal(_value), toreal(['process_cpu_utilization_ratio']))),
+             cpu_ratio=coalesce(iff(tostring(_metric)=="k8s.node.cpu.utilization", toreal(_value), toreal(['k8s.node.cpu.utilization'])), iff(tostring(_metric)=="k8s_node_cpu_utilization_ratio", toreal(_value), toreal(['k8s_node_cpu_utilization_ratio']))),
+             mem_ratio=coalesce(iff(tostring(_metric)=="k8s.node.memory.utilization", toreal(_value), toreal(['k8s.node.memory.utilization'])), iff(tostring(_metric)=="k8s_node_memory_utilization_ratio", toreal(_value), toreal(['k8s_node_memory_utilization_ratio'])))
+    | where isnotnull(proc_ratio) or isnotnull(cpu_ratio) or isnotnull(mem_ratio)
+    | extend svc=tostring(['service.name']), instance_id=tostring(['service.instance.id']), scope_env=tostring(['deployment.environment.name']), legacy_env=tostring(['deployment.environment']), scope_ns=tostring(['service.namespace']), cluster_uid=tostring(['k8s.cluster.uid']), cluster_name=tostring(['k8s.cluster.name']), node_uid=tostring(['k8s.node.uid']), node_name=tostring(['k8s.node.name']), host_id=tostring(['host.id']), host_name=tostring(['host.name']), pod_uid=tostring(['k8s.pod.uid']), pod_name=tostring(['k8s.pod.name']), pid=tostring(['process.pid']), started=tostring(['process.creation.time'])
+    | summarize cpu=avg(cpu_ratio), memory=avg(mem_ratio), process_cpu=avg(proc_ratio),
+                first_seen=min(_time), last_seen=max(_time)
+      by svc, instance_id, scope_env, legacy_env, scope_ns, cluster_uid, cluster_name, node_uid, node_name, host_id, host_name, pod_uid, pod_name, pid, started
+    | limit 1001"
+`;
+
 exports[`queries.ts — golden snapshots + invariants > podUptime > snapshot stable 1`] = `
 "dataset="otel" | where isnotnull(end_time_unix_nano)
     | extend svc=tostring(resource.attributes['service.name']),
@@ -1657,6 +1670,25 @@ exports[`queries.ts — golden snapshots + invariants > serviceOperations > snap
     | extend error_rate=toreal(errors)/toreal(requests)
     | sort by requests desc
     | limit 50"
+`;
+
+exports[`queries.ts — golden snapshots + invariants > servicePlacement > snapshot stable 1`] = `
+"dataset="otel" | where isnotnull(end_time_unix_nano)
+    | extend svc=tostring(resource.attributes['service.name']),
+            instance_id=tostring(resource.attributes['service.instance.id']), scope_env=tostring(resource.attributes['deployment.environment.name']), legacy_env=tostring(resource.attributes['deployment.environment']), scope_ns=tostring(resource.attributes['service.namespace']), cluster_uid=tostring(resource.attributes['k8s.cluster.uid']), cluster_name=tostring(resource.attributes['k8s.cluster.name']), node_uid=tostring(resource.attributes['k8s.node.uid']), node_name=tostring(resource.attributes['k8s.node.name']), host_id=tostring(resource.attributes['host.id']), host_name=tostring(resource.attributes['host.name']), pod_uid=tostring(resource.attributes['k8s.pod.uid']), pod_name=tostring(resource.attributes['k8s.pod.name']), pid=tostring(resource.attributes['process.pid']), started=tostring(resource.attributes['process.creation.time']), kube_ns=tostring(resource.attributes['k8s.namespace.name']), kube_ns_uid=tostring(resource.attributes['k8s.namespace.uid']), container_name=tostring(resource.attributes['k8s.container.name']), deployment_name=tostring(resource.attributes['k8s.deployment.name']), deployment_uid=tostring(resource.attributes['k8s.deployment.uid']), statefulset_name=tostring(resource.attributes['k8s.statefulset.name']), statefulset_uid=tostring(resource.attributes['k8s.statefulset.uid']), daemonset_name=tostring(resource.attributes['k8s.daemonset.name']), daemonset_uid=tostring(resource.attributes['k8s.daemonset.uid']), cronjob_name=tostring(resource.attributes['k8s.cronjob.name']), cronjob_uid=tostring(resource.attributes['k8s.cronjob.uid']), job_name=tostring(resource.attributes['k8s.job.name']), job_uid=tostring(resource.attributes['k8s.job.uid']), replicaset_name=tostring(resource.attributes['k8s.replicaset.name']), replicaset_uid=tostring(resource.attributes['k8s.replicaset.uid']),
+            dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
+            is_error=(tostring(status.code)=="2")
+    | where isnotempty(svc)
+    | where tolower(tostring(kind)) in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")
+    | where dur_us < 30000000
+    | summarize requests=count(),
+                errors=countif(is_error),
+                p50_us=percentile(dur_us, 50),
+                p95_us=percentile(dur_us, 95),
+                p99_us=percentile(dur_us, 99), first_seen=min(_time), last_seen=max(_time)
+      by instance_id, svc, scope_env, legacy_env, scope_ns, cluster_uid, cluster_name, node_uid, node_name, host_id, host_name, pod_uid, pod_name, pid, started, kube_ns, kube_ns_uid, container_name, deployment_name, deployment_uid, statefulset_name, statefulset_uid, daemonset_name, daemonset_uid, cronjob_name, cronjob_uid, job_name, job_uid, replicaset_name, replicaset_uid
+    | extend error_rate=toreal(errors)/toreal(requests)
+    | sort by requests desc | limit 1001"
 `;
 
 exports[`queries.ts — golden snapshots + invariants > serviceStatusCodeMix > snapshot stable 1`] = `

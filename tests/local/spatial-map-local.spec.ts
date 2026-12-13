@@ -1,0 +1,237 @@
+import { expect, test, type Page } from '@playwright/test';
+
+test.use({
+  launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
+  reducedMotion: 'reduce',
+  viewport: { width: 1480, height: 950 },
+});
+
+async function mapFixture(page: Page, scenario: 'ok' | 'denied' | 'empty' | 'unplaced' | 'kube' = 'ok') {
+  await page.addInitScript(() => {
+    window.CRIBL_BASE_PATH = '/';
+    window.CRIBL_API_URL = location.origin + '/api/v1';
+  });
+  const jobs = new Map<string, string>();
+  const counts = { reads: 0, guide: 0 };
+  const services = scenario === 'empty' ? [] : ['frontend', 'shipping'];
+  const rows = services.map((svc) => ({
+    svc,
+    instance_id: svc + '-a',
+    host_id: scenario === 'unplaced' ? '' : 'machine',
+    p95_us: 90000,
+    first_seen: 10,
+    last_seen: 20,
+    requests: 100,
+  }));
+  if (scenario === 'ok') rows.push({ ...rows[0], instance_id: 'frontend-b' });
+  if (scenario === 'kube') {
+    rows.forEach((row, i) =>
+      Object.assign(row, {
+        cluster_uid: 'secret-cluster',
+        kube_ns: 'ns',
+        deployment_name: row.svc,
+        node_name: 'worker-a',
+        pod_uid: 'pod-' + i,
+        pod_name: row.svc + '-0',
+        container_name: 'main',
+        replicaset_name: row.svc + '-abc',
+      }),
+    );
+    rows.push({
+      ...rows[0],
+      ...{
+        pod_uid: 'other',
+        pod_name: 'frontend-1',
+        node_name: 'worker-b',
+        instance_id: 'frontend-b',
+        p95_us: 300000,
+      },
+    });
+  }
+  const ndjson = (items: object[]) => ({
+    contentType: 'application/x-ndjson',
+    body:
+      [{ isFinished: true, totalEventCount: items.length }, ...items]
+        .map((x) => JSON.stringify(x))
+        .join('\n') + '\n',
+  });
+  await page.route('**/api/v1/**', async (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (url.pathname.endsWith('/ai/q/agents/local_search')) {
+      counts.guide++;
+      const context = JSON.parse(req.postDataJSON().messages[0].content);
+      if (req.postDataJSON().tools[0].id === 'suggest_map') {
+        const action =
+          context.view === 'placement'
+            ? { label: 'Compare both nodes', mode: 'nodes' }
+            : { label: 'Inspect replica', mode: 'pod' };
+        return route.fulfill(
+          ndjson([
+            {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  id: 'ideas',
+                  function: {
+                    name: 'suggest_map',
+                    arguments: JSON.stringify({ moves: [{ ...action, ref: context.selected, instance: 0 }] }),
+                  },
+                },
+              ],
+            },
+          ]),
+        );
+      }
+      const ref = context.services.find((s: { service: string }) => s.service === 'shipping').ref;
+      return route.fulfill(
+        ndjson([
+          {
+            role: 'assistant',
+            tool_calls: [
+              {
+                id: 'single',
+                function: { name: 'navigate_map', arguments: JSON.stringify({ ref, mode: 'callers' }) },
+              },
+            ],
+          },
+        ]),
+      );
+    }
+    if (url.pathname.endsWith('/search/query')) {
+      const q = url.searchParams.get('query') ?? '';
+      return route.fulfill(
+        ndjson(
+          q.includes('criblapm_requests_total')
+            ? services.map((svc) => ({ _kind: 'sample', svc, outcome: 'ok', _time: 1000, _value: 100 }))
+            : [],
+        ),
+      );
+    }
+    if (url.pathname.endsWith('/search/jobs') && req.method() === 'POST') {
+      const { query } = req.postDataJSON();
+      if (query.includes('cluster_uid')) {
+        counts.reads++;
+        if (scenario === 'denied') return route.fulfill({ status: 403, json: { message: 'Access denied' } });
+      }
+      const id = String(jobs.size + 1);
+      jobs.set(id, query);
+      return route.fulfill({ json: { items: [{ id, status: 'completed' }] } });
+    }
+    if (url.pathname.endsWith('/results')) {
+      const q = jobs.get(url.pathname.split('/').at(-2)!) ?? '';
+      return route.fulfill(
+        ndjson(
+          q.includes('proc_ratio')
+            ? [{ ...rows[0], cpu: 0.25, memory: 0.8 }]
+            : q.includes('cluster_uid')
+              ? rows
+              : [],
+        ),
+      );
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/map?range=-15m');
+  await expect(page.getByRole('tab', { name: '3D' })).toHaveAttribute('aria-selected', 'true');
+  return counts;
+}
+
+test('3D follows the shell, requests placement on demand and retains the two other views', async ({
+  page,
+}) => {
+  const counts = await mapFixture(page);
+  const canvas = page.locator('#map-panel canvas');
+  await expect(canvas).toHaveAttribute('data-ready', 'services');
+  expect(counts.reads).toBe(0);
+  const picker = page.getByLabel('Find map entity');
+  await picker.selectOption('frontend');
+  await canvas.press('ArrowRight');
+  await canvas.press('Home');
+  const surface = () =>
+    canvas.evaluate((el) => getComputedStyle(el).getPropertyValue('--map-surface').trim());
+  const light = await surface();
+  expect(light).not.toBe('');
+  await page.evaluate(() => window.postMessage({ type: 'CRIBL_APP_LAYOUT', theme: 'dark' }, location.origin));
+  await expect(page.locator('body')).toHaveClass(/dark/);
+  await expect.poll(surface).not.toBe(light);
+  await page.getByText('Placement', { exact: true }).first().click();
+  await expect(canvas).toHaveAttribute('data-depth', '50');
+  await expect(page.getByText('25%', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Inside host' }).click();
+  await expect(canvas).toHaveAttribute('data-depth', '100');
+  const residents = page.locator('button[data-kind=resident]');
+  await expect(residents.filter({ hasText: 'frontend-a' })).toBeVisible();
+  await expect(residents.filter({ hasText: 'frontend-b' })).toBeVisible();
+  await residents.filter({ hasText: 'shipping' }).click();
+  await expect(picker).toHaveValue('shipping');
+  await page.getByLabel('Undo navigation').click();
+  await expect(picker).toHaveValue('frontend');
+  await page.getByLabel('Placement depth').press('Home');
+  await expect(canvas).toHaveAttribute('data-depth', '0');
+  expect(counts.reads).toBe(2);
+  await expect(page.getByRole('region', { name: 'Map guide' })).toBeVisible();
+  expect(counts.guide).toBe(0);
+  await page.getByLabel('Map question').fill('Who calls shipping?');
+  await page.getByRole('button', { name: 'Ask Copilot' }).click();
+  await expect(canvas).toHaveAttribute('data-ready', 'callers');
+  expect(counts.guide).toBe(1);
+  await expect(picker).toHaveValue('shipping');
+  await page.getByRole('tab', { name: '3D' }).press('ArrowRight');
+  await expect(page).toHaveURL(/range=-15m&view=graph/);
+  await page.getByRole('tab', { name: 'Graph' }).press('ArrowRight');
+  await expect(page).toHaveURL(/view=isometric/);
+  await page.getByRole('tab', { name: 'Isometric' }).press('Home');
+  await expect(canvas).toBeVisible();
+  await canvas.dispatchEvent('webglcontextlost');
+  await expect(page.getByRole('tab', { name: 'Graph' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText(/WebGL 2 is unavailable/)).toBeVisible();
+});
+
+for (const scenario of ['denied', 'empty', 'unplaced'] as const) {
+  test('map remains usable with ' + scenario + ' data', async ({ page }) => {
+    await mapFixture(page, scenario);
+    if (scenario === 'empty') {
+      await expect(page.getByText(/No services or peers/)).toBeVisible();
+      return;
+    }
+    await page.getByText('Placement', { exact: true }).first().click();
+    await expect(
+      page.getByText(scenario === 'denied' ? /Instance search failed/ : /No stable host identity/),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Inside host' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'View service' })).toHaveAttribute('href', /range=-15m/);
+    await page.getByLabel('Find map entity').selectOption('shipping');
+    await expect(page.getByRole('heading', { name: 'shipping' })).toBeVisible();
+  });
+}
+
+test('Kubernetes placement keeps pods scoped and refreshes Copilot guidance only after opt-in', async ({
+  page,
+}) => {
+  const counts = await mapFixture(page, 'kube');
+  const canvas = page.locator('#map-panel canvas');
+  const guide = page.getByRole('region', { name: 'Map guide' });
+  await page.getByLabel('Find map entity').selectOption('frontend');
+  await guide.getByRole('button', { name: 'Locate frontend' }).click();
+  await expect(canvas).toHaveAttribute('data-depth', '50');
+  await expect(page.locator('button[data-kind=pod]:visible')).toHaveCount(2);
+  await expect(page.getByText('shipping-0', { exact: true })).toHaveCount(0);
+  await expect(guide.getByText('Group by 2 nodes')).toBeVisible();
+  expect(counts.guide).toBe(0);
+  await guide.getByText('Enable AI suggestions').click();
+  await expect(guide.getByText('Compare both nodes')).toBeVisible();
+  await expect(page.locator('[data-kind=controller]:visible')).toHaveCount(1);
+  await guide.getByText('Compare both nodes').click();
+  await expect(page.locator('[data-kind=controller]:visible')).toHaveCount(2);
+  await expect(guide.getByText('Inspect replica')).toBeVisible();
+  expect(counts.guide).toBe(2);
+  await guide.getByText('Inspect replica').click();
+  await guide.getByText('Stop AI suggestions').click();
+  await expect(canvas).toHaveAttribute('data-ready', 'pod');
+  await expect(page.locator('button[data-kind=resident]:visible')).toHaveCount(1);
+  await expect(page.getByText('Also on this host')).toHaveCount(0);
+  await expect(guide.getByText('Compare 2 pods')).toBeVisible();
+  await expect(page.locator('button[data-kind=resident]:visible')).toContainText('main');
+  expect(counts.reads).toBe(2);
+});

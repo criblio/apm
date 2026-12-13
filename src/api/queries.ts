@@ -13,6 +13,7 @@ import { streamFilterKqlClause, streamFilterSpanKqlClause } from './streamFilter
 import { errorBaselineKql } from './errorBaseline';
 import { attributeExpr, semanticExpr } from './telemetry';
 import { getLowVolumeMode } from './lowVolumeMode';
+import { controllers } from './kubernetes';
 import {
   METRIC_REQUESTS_TOTAL,
   METRIC_REQUEST_DURATION_MS,
@@ -1515,23 +1516,71 @@ export function serviceOperations(service: string, opts?: QueryOpts): string {
  * into the service-level aggregate.
  */
 export function serviceInstances(service: string, opts?: QueryOpts): string {
-  const s = kqlStringLiteral(service);
+  return instanceRollup(service, opts);
+}
+
+// Preserve source identity before grouping across services. One bounded
+// inventory on drill-in avoids a separate search for every node.
+export function servicePlacement(): string {
+  return instanceRollup(undefined);
+}
+
+const placementFields = {
+  scope_env: 'deployment.environment.name', legacy_env: 'deployment.environment',
+  scope_ns: 'service.namespace', cluster_uid: 'k8s.cluster.uid', cluster_name: 'k8s.cluster.name',
+  node_uid: 'k8s.node.uid', node_name: 'k8s.node.name', host_id: 'host.id', host_name: 'host.name',
+  pod_uid: 'k8s.pod.uid', pod_name: 'k8s.pod.name', pid: 'process.pid', started: 'process.creation.time',
+};
+
+// Controller names come from resource attributes, never from parsing pod names.
+// Keep these dimensions off the utilization query to preserve its series grain.
+const runtimeFields = {
+  ...placementFields,
+  kube_ns: 'k8s.namespace.name', kube_ns_uid: 'k8s.namespace.uid', container_name: 'k8s.container.name',
+  ...Object.fromEntries(controllers.map(name => name.toLowerCase())
+    .flatMap(kind => ['name', 'uid'].map(field => [kind + '_' + field, 'k8s.' + kind + '.' + field]))),
+};
+
+function identityFields(prefix: string, fields = placementFields) {
+  return Object.entries(fields)
+    .map(([name, key]) => `${name}=tostring(${prefix}['${key}'])`).join(', ');
+}
+
+function instanceRollup(service: string | undefined, opts?: QueryOpts): string {
+  const inventory = service === undefined;
   return `${spansBase()}
     | extend svc=${svcExpr(opts)},
-            instance_id=tostring(resource.attributes['service.instance.id']),
+            instance_id=tostring(resource.attributes['service.instance.id']),${inventory ? ' ' + identityFields('resource.attributes', runtimeFields) + ',' : ''}
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
-    | where svc==${s}
+    | where ${inventory ? 'isnotempty(svc)' : 'svc==' + kqlStringLiteral(service)}
     ${entrySpanKindClause()}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
                 p50_us=percentile(dur_us, 50),
                 p95_us=percentile(dur_us, 95),
-                p99_us=percentile(dur_us, 99)
-      by instance_id
+                p99_us=percentile(dur_us, 99)${inventory ? ', first_seen=min(_time), last_seen=max(_time)' : ''}
+      by instance_id${inventory ? ', svc, ' + Object.keys(runtimeFields).join(', ') : ''}
     | extend error_rate=toreal(errors)/toreal(requests)
-    | sort by requests desc`;
+    | sort by requests desc${inventory ? ' | limit 1001' : ''}`;
+}
+
+// Only use explicit utilization ratios. Never substitute cumulative CPU time,
+// container limits or unscoped machine measurements for utilization.
+export function placementUtilization(): string {
+  const ratio = (metric: string) =>
+    `coalesce(${metricValue(metric)}, ${metricValue(metric.replaceAll('.', '_') + '_ratio')})`;
+  return `${metricsBase()}
+    | extend proc_ratio=${ratio('process.cpu.utilization')},
+             cpu_ratio=${ratio('k8s.node.cpu.utilization')},
+             mem_ratio=${ratio('k8s.node.memory.utilization')}
+    | where isnotnull(proc_ratio) or isnotnull(cpu_ratio) or isnotnull(mem_ratio)
+    | extend svc=tostring(['service.name']), instance_id=tostring(['service.instance.id']), ${identityFields('')}
+    | summarize cpu=avg(cpu_ratio), memory=avg(mem_ratio), process_cpu=avg(proc_ratio),
+                first_seen=min(_time), last_seen=max(_time)
+      by svc, instance_id, ${Object.keys(placementFields).join(', ')}
+    | limit 1001`;
 }
 
 /**

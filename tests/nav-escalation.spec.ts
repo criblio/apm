@@ -33,7 +33,7 @@ interface Step { label: string; navText: string; marker: (apm: FrameLocator) => 
 
 const markers = {
   services: (apm: FrameLocator) => apm.getByText(/^Services \(\d+\)/).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT_MS }),
-  map: (apm: FrameLocator) => apm.locator('svg').first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT_MS }),
+  map: (apm: FrameLocator) => apm.locator('#map-panel :is(canvas[data-ready],svg)').first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT_MS }),
   overview: (apm: FrameLocator) => apm.getByText(/detected issues/i).first().waitFor({ state: 'visible', timeout: STEP_TIMEOUT_MS }),
 };
 

@@ -77,6 +77,8 @@ const BUILDERS: Array<{ id: string; call: () => string }> = [
   { id: 'serviceTimeSeries',             call: () => Q.serviceTimeSeries(60) },
   { id: 'serviceStatusCodeMix',          call: () => Q.serviceStatusCodeMix(60, 'test-svc') },
   { id: 'serviceOperations',             call: () => Q.serviceOperations('test-svc') },
+  { id: 'servicePlacement',              call: () => Q.servicePlacement() },
+  { id: 'placementUtilization',          call: () => Q.placementUtilization() },
   { id: 'serviceInstances',              call: () => Q.serviceInstances('test-svc') },
   { id: 'allServiceOperations',          call: () => Q.allServiceOperations() },
   { id: 'allOperationsSummary',          call: () => Q.allOperationsSummary() },
