@@ -1,0 +1,68 @@
+# Change-based service alerts and evaluation quality
+
+The [0.19.5 run](2026-12-13-shared-provisioning.md) showed why a background
+rate cannot establish a fault. The 0.19.6 candidate removes the unconditional
+5% trigger. It uses a service's own filtered span counts with minimum sample,
+effect and pooled sampling-noise checks. [Requirements](../../REQUIREMENTS.md#17-alerting)
+give the thresholds and the [roadmap](../../ROADMAP.md) records product
+and engineering priorities. No new grants, external service or schedule.
+
+## Why matched windows
+
+During a read-only trial on the homelab, product-catalog produced these
+counts with the same candidate classification query.
+
+| Window | Spans | Raw errors | Filtered errors | Filtered rate |
+|---|---:|---:|---:|---:|
+| Last 15 minutes | 186,880 | 6,536 | 2,837 | 1.52% |
+| Prior hour ending one hour ago | 732,064 | 26,050 | 3,750 | 0.51% |
+| Prior 15 minutes ending one hour ago | 185,760 | 6,496 | 2,848 | 1.53% |
+
+Raw rates were close to 3.5% throughout. The long reference would have
+made the current rate look like a regression. The cause of the difference
+in filtered counts remains open. Matching duration is the first control.
+A second read-only preview joined the new reference to the evaluator with
+exports removed and retries visible. All 17 services had prior counts.
+None signaled. This is a spot check.
+
+## Behavior and limits
+
+- The reference lookup includes its refresh time. Pre-upgrade, absent or
+  over-20-minute-old references cannot start a new error episode. Existing
+  snapshots can lack the two new fields. A pending, firing or resolving
+  error episode keeps its original counts while the state is available.
+  A gap beyond the 15-minute prior-event read can lose the reference.
+- Traffic and service latency also use matched windows. Their existing
+  volume gates now see fewer prior samples. Monitor sparse-service recall.
+  Per-operation latency still uses its own baseline. A service has one
+  health key, so simultaneous signals can mask each other.
+- UI comparisons and Investigator hints use the same change thresholds.
+  They can read different time ranges and sources. A watch state keeps
+  errors visible. It does not by itself demand attention.
+- Treat the pooled standard error as a heuristic. Spans and windows are
+  correlated. No seasonal model or automated remediation runs in this build.
+- The evaluation harness checks the expected signal after activation and
+  requires new incident evidence. It only grades the latest new conclusion.
+  A regex is weak evidence. The passive frontend case requires six hours
+  of measured increase and a pod start predating that period. An absent
+  precondition is unscored. Prior scores are not directly comparable.
+
+## Validation before staging CI
+
+- Node 24, clean dependency install, verification (571 tests), additional
+  TypeScript checks for eval and browser tests, static security, production
+  build, package and archive inspection passed. Ten local Chromium checks
+  passed, including light and dark Configuration and conclusion isolation.
+- Read-only Cribl replay passed 21 labeled samples and four episode states
+  in each mode. Search rejected scientific notation during development.
+  The final queries use decimal literals. The four payment evidence queries
+  returned no positives without a current fault. The passive trend check
+  found no qualifying trend or insufficient coverage.
+- The provisioning dry run planned 32 unchanged searches and two updates,
+  `criblapm__home_alerts_prev` and `criblapm__home_alerts`. Wait for a
+  fresh reference before interpreting an installed evaluator.
+- The post-merge [0.19.5 check](https://github.com/criblio/apm/actions/runs/49139530226)
+  timed out twice on the evaluator. Bound that test at five minutes and
+  retain the durable checks. This does not fix Search queue delays.
+- No new injected faults, full-matrix rerun, release or tag in this change.
+  The next comparison needs known fault exposure and fresh transitions.

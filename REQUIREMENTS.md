@@ -6,7 +6,7 @@ development learnings that make the app performant and resilient, and
 (3) the non-functional requirements. It condenses the codebase, the
 session logs (`docs/sessions/`), the research docs (`docs/research/`),
 `HEURISTICS.md`, `FAILURE-SCENARIOS.md`, and `docs/cribl-app-skill/skill.md`
-as of 2026-08-19. Where a rule exists because something broke, the
+as of 2026-08-19 with alert and evaluation updates in December. See [the roadmap](ROADMAP.md) for delivery status. Where a rule exists because something broke, the
 failure is named.
 
 Two principles govern every requirement below:
@@ -30,9 +30,8 @@ Two principles govern every requirement below:
 - A Vite + React + TypeScript SPA, packaged as a versioned Cribl App
   pack (`apm-X.Y.Z.tgz`), running in a sandboxed iframe inside a Cribl
   Cloud workspace.
-- Read-only UI over telemetry that already exists in a Cribl Search
-  dataset (default `otel`). The app ingests nothing and stores no
-  telemetry.
+- Analyze existing telemetry in a Cribl Search dataset (default `otel`).
+  Provisioned searches write derived metrics, alerts and incident history.
 - Data contract: OTel spans with `end_time_unix_nano` populated; logs
   with a `body` field; metrics rows with `datatype == "generic_metrics"`.
 - Target: customer-installable on arbitrary Cribl Cloud workspaces. The
@@ -60,7 +59,7 @@ All routes wrap in a resilience boundary. Route table:
 | `/alerts` | Incidents section (drill-in layer), brush-selectable alert timeline, alert episodes (firing→resolved paired on `alert_id`; legacy rows without one fall back to svc + signal_type), currently-active table; 30 s silent refresh. |
 | `/incident/:id` | Warroom: deterministic summary narrative, investigation findings, member services with per-signal detail, interleaved timeline, note composer, status/severity/close/reopen controls. |
 | `/errors` | Grouped error classes (service/operation/message) with inline Spotlight expansion scoped to the failing operation; click-through to pre-filtered trace search. |
-| `/investigate` | Investigator. Client mode: in-browser agent chat. Server mode (flag): recall sidebar, replayable server investigations, follow-up composer. |
+| `/investigate` | Investigator. In-browser agent chat. Server investigations are disabled pending ARE review. |
 | `/configuration` | Settings (must NOT be at `/settings` — host intercepts it). |
 | `*` | Not-found page with recovery link; legacy-route redirects. |
 
@@ -82,8 +81,8 @@ Spotlight, alert badge with 30 s polling, Investigate button.
 - **Graph stability**: recreate the force simulation only when a
   topology key (node ids + link endpoints) changes; data-only updates
   mutate in place.
-- **Health vocabulary**: one shared bucket set — healthy / watch (<1%)
-  / warn (1–5%) / critical (>5%) / idle / silent / traffic_drop /
+- **Health vocabulary**: one shared bucket set — healthy / watch (errors observed)
+  / warn (elevated) / critical (elevated and ≥5%) / idle / silent / traffic_drop /
   latency_anomaly — with fixed precedence, one color each, used
   identically on every surface.
 - **Delta chips**: current window vs previous window for rate, error
@@ -216,13 +215,16 @@ the rows the panel displays."
 - **Zero-configuration auto-alerts** derived per evaluation cycle:
   error rate, traffic drop, silent service, latency regression
   (service-level and per-operation), with an opt-in low-volume arm.
-- **Detection window is -15 m against a -2h..-1h baseline.** A -1 h
-  window dilutes a fresh burst below threshold; this single change
-  moved five eval scenarios at once.
-- Production-tuned error thresholds: ≥5% absolute at ≥20 requests; or
-  ≥2% at 3× baseline with ≥100 baseline requests; or ≥10 errors on a
-  previously clean service. Low-volume arm: ≥2 errors and ≥1% with a
-  clean baseline (the baseline gate makes the low floor safe).
+- **Service detection compares matched 15-minute windows** at `-15m..now`
+  and `-75m..-1h`. Apply identical span duration and error filters. Reject
+  stale, malformed and absent references when starting an error episode.
+- [Error alert policy](src/api/errorBaseline.ts) requires a rise of at
+  least 0.5 percentage points and either a 25% relative increase or a
+  five-point rise. Require ≥100 prior spans, ≥20 current spans, ≥3
+  excess errors and ≥3 pooled standard errors. The optional sensitive
+  arm keeps the change floor and requires ≥20 prior spans, ≥2 errors,
+  a rate ≥1%, at least triple baseline and ≥2 pooled standard errors.
+  These are heuristics. Preserve pre-change counts during the episode.
 - Latency arm: `curr_p95 ≥ 3 × prev_p95 AND curr_p95 ≥ 100 ms`
   service-level (floor chosen from live probe data); 250 ms floor
   per-operation. Known gap: a sustained regression normalizes into the
@@ -316,57 +318,27 @@ the rows the panel displays."
   and a re-invoke instruction if disconfirmed. No auto-remediation.
 - `maxTurns = 12`: an unconverged investigation is circling, and long
   histories push LLM time-to-first-byte past the proxy's 30 s limit.
-- **Server mode (cell)**: a Worker + Durable Objects service (celld)
-  that runs the same investigation autonomously when an alert fires.
-  Requirements:
-  - A singleton coordinator admits triggers, dedupes on `event_id`
-    (SQLite UNIQUE), caps concurrency (1 autonomous) and per-hour
-    volume, and polls the firing-alert query on a durable alarm
-    (webhook delivery is retained but proved unreliable platform-side).
-  - One DO per investigation; the agent loop is alarm-driven — one
-    turn per alarm (celld kills handlers at 300 s; per-turn commits
-    survive SIGKILL and resume on a fresh node).
-  - Seed parity by construction: the cell imports the same seed
-    builder, preflight, and tool executors as the browser.
-  - Rendering parity by construction: the cell maps agent events onto
-    the same `LoopEvent` union with the same `ui` payloads; the UI
-    replays via `?since=seq` polling.
-  - The Alerts page never contacts the cell: lifecycle events
-    (`started`/`investigated`/`investigation_failed`) are committed to
-    the dataset and badges render from dataset reads.
-  - Interactive mode: investigations park at `idle`, resume on user
-    messages, never auto-conclude; user turns are persisted so replays
-    show both sides.
-  - Code tools (server-only, read-only): lazy tarball checkout plus a
-    generated recent-commits file, list/read/grep, with size and file
-    caps, streaming untar, and yields to the request queue. Prompt
-    addendum: consult code only after telemetry names a service; cite
-    file paths and line numbers.
-  - Persisted event caps (series, points, rows, bytes) — unbounded
-    tool payloads eventually wedge the DO's SQLite reads.
-  - Fail closed on missing auth secrets; per-node `DISABLED` kill
-    switch answers 202-and-drop so the sender does not retry.
+- Keep the browser provider hook disconnected from server investigations
+  pending ARE review. Retain compatibility with historical event readers.
 
 ### 1.10 Settings and provisioning
 
 - Settings sections in order: Setup (provisioning panel, dataset
   acceleration, metrics backfill) at the top; Workspace (dataset,
-  cadence, low-volume mode, server-investigations config incl. cell
-  URL/tokens/source repos); Filtering & heuristics; Diagnostics
+  cadence, low-volume mode); Filtering & heuristics; Diagnostics
   (originator classification audit, collapsed).
 - Settings persist to pack-scoped KV (PUT as `text/plain`). Flags are
   module stores exposed via `useSyncExternalStore`. Two flag classes:
   provision-time (baked into search KQL — dataset, cadence, low-volume,
-  metrics emit, server investigations; changing them requires
+  metrics emit; changing them requires
   re-provision, and the UI must say so) and read-time (immediate).
 - The provisioner diffs the declarative plan against the server and
   creates/updates/noops/deletes only prefix-owned searches. UI
   provisioning and CLI provisioning must run identical code — a shared
   module invoked by both (divergence shipped a search with no
   notification binding).
-- The CLI cannot read app-scoped KV. It must infer flag-gated searches
-  from server state when no explicit override is set — a defaulted
-  flag deleted the notify search out from under a flag-on UI.
+- The browser, CLI and read-only backend preview share a settings loader.
+  Check saved settings before planning. Stop on denied or failed reads.
 - Deploy = build + package + upload + reconcile + guard + canary, one
   command.
 
@@ -377,19 +349,15 @@ the rows the panel displays."
   assert surface locators and server-side KQL state, optionally score
   the Investigator, flip off, cool down. Scenarios are ~40-line
   declarations; the engine contains no service or flag names.
-- Score = surface 0.7 + investigator 0.3. Investigator scoring is
-  LLM-output-vs-regex: 1.0 completed + root cause matched, 0.5
-  completed, 0 otherwise. Signal-type-aware checks (a traffic surge
-  scenario must not assert error alerts).
-- Scenario isolation is mandatory: close all open incidents before
-  each scenario; reset alert state between runs; flip flags off in
-  `finally`; enforce cooldowns (a full lookback of quiet). Residual
-  state both inflates scores and masks regressions.
-- Results are events in a dedicated Cribl dataset, trended in a Search
-  notebook; also logged locally as JSONL so a failed ingest never
-  loses a run.
-- The eval's purpose is trend over time (did this change move scenario
-  X), not pass/fail gating. It does not run in CI.
+- With Investigator enabled, weight UI and Search checks at 70% and
+  a new matching conclusion at 30%. A prompt, tool output or unmatched
+  summary earns no credit. A match alone cannot verify the diagnosis.
+- Interleave repeat services and require signal-specific evidence after
+  activation. Restore the owned flag in `finally` and verify restoration.
+  Close only authorized incidents. Keep passive observations read-only.
+  Exclude unverified passive conditions from the score and report them.
+- Report results and failures locally. The full fault matrix runs separately
+  from CI. Live CI runs synthetic detector checks and transition canaries.
 - Keep negative controls: an all-flags-off run (hallucination check)
   and undetectable scenarios (semantic wrongness, client-side-only)
   scored as limitations, not targets.
@@ -408,7 +376,7 @@ for current platform behavior. Keep these APM constraints in mind.
 
 - Route external HTTPS through the host proxy. Compare installed External
   API Access, organization settings and both proxy manifests when a request
-  fails. APM polls GoatTown over fetch.
+  fails. APM ships empty external proxies.
 - The iframe supports downloads and new tabs. Avoid browser storage and
   parent DOM access. Use the injected router basename. Test host deep links
   under `/apps/a/apm/` separately from raw iframe URLs. Keep the root error
