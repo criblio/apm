@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, Menu } from '@capra/core';
 import { ChevronDown } from '@capra/icons';
@@ -18,7 +18,7 @@ import {
 } from '../api/search';
 import { binSecondsFor, previousWindow } from '@criblio/app-utils/time';
 import { useStreamFilterEnabled } from '../hooks/useStreamFilter';
-import { HEALTH_LEGEND, countServicesNeedingAttention } from '../utils/health';
+import { HEALTH_LEGEND, MIN_BASELINE_REQUESTS, countServicesNeedingAttention } from '../utils/health';
 import type {
   DependencyEdge,
   ServiceSummary,
@@ -33,11 +33,19 @@ const LOOKBACKS = [
   { label: 'Last 24 hours', value: '-24h' },
 ];
 
-type ViewMode = 'graph' | 'isometric';
+const SpatialMap = lazy(() => import('../components/spatial/SpatialMap'));
+
+type ViewMode = '3d' | 'graph' | 'isometric';
 const VIEW_MODES: Array<{ value: ViewMode; label: string }> = [
+  { value: '3d', label: '3D' },
   { value: 'graph', label: 'Graph' },
   { value: 'isometric', label: 'Isometric' },
 ];
+
+const SPATIAL_LEGEND = [
+  ['success', 'Healthy'], ['host', 'Watch'], ['warning', 'Change'],
+  ['danger', 'Critical or silent'], ['muted', 'No samples'], ['peer', 'Database peer'],
+] as const;
 
 const LEGACY_RANGE_KEYS = { legacy: ['lookback'] } as const;
 
@@ -51,15 +59,16 @@ export default function SystemArchPage() {
   // `?lookback=` in the same URL update.
   const [lookback, setLookback] = useRangeParam('-1h', LEGACY_RANGE_KEYS);
   const viewParam = searchParams.get('view');
-  const view: ViewMode = viewParam === 'isometric' ? 'isometric' : 'graph';
+  const [gpuFailed, setGpuFailed] = useState(false);
+  const onLoss = useCallback(() => setGpuFailed(true), []);
+  const view: ViewMode = viewParam === 'isometric' || viewParam === 'graph'
+    ? viewParam : gpuFailed ? 'graph' : '3d';
   const [peers, setPeers] = useState<DependencyEdge[]>([]);
   const [serviceEdges, setEdges] = useState<DependencyEdge[]>([]);
   const edges = useMemo(() => [...serviceEdges, ...peers], [serviceEdges, peers]);
   const [summaries, setSummaries] = useState<ServiceSummary[]>([]);
   const [prevSummaries, setPrevSummaries] = useState<ServiceSummary[]>([]);
   const [buckets, setBuckets] = useState<ServiceBucket[]>([]);
-  const [loadingDeps, setLoadingDeps] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [dims, setDims] = useState({ w: 800, h: 600 });
   const streamFilterEnabled = useStreamFilterEnabled();
 
@@ -79,10 +88,8 @@ export default function SystemArchPage() {
   // run's reads), superseded results dropped, aborts never reported, and
   // the previous run's panel failures kept until this run settles instead
   // of blinking off at its start. The load settles when all four reads have.
-  const { failures: partialFailures, retry } = usePageLoad(async ({ isCurrent, fail }) => {
+  const { failures: partialFailures, retry, phase } = usePageLoad(async ({ isCurrent, fail }) => {
     const binSeconds = binSecondsFor(lookback);
-    setLoadingDeps(true);
-    setError(null);
 
     // Fetch both periods in parallel. Commit them together so a quick
     // prior read cannot temporarily turn every service into a silent one.
@@ -105,15 +112,7 @@ export default function SystemArchPage() {
       .then((e) => {
         if (isCurrent()) setEdges(e);
       })
-      .catch((err) => {
-        if (isCurrent()) {
-          setError(err instanceof Error ? err.message : String(err));
-          setEdges([]);
-        }
-      })
-      .finally(() => {
-        if (isCurrent()) setLoadingDeps(false);
-      });
+      .catch((err) => fail('Service dependencies', err));
 
     const pSummaries = Promise.all([listServiceSummaries(lookback, 'now'), prior])
       .then(([current, previous]) => {
@@ -138,7 +137,8 @@ export default function SystemArchPage() {
 
   function setView(value: ViewMode) {
     const next = new URLSearchParams(searchParams);
-    if (value === 'graph') next.delete('view');
+    setGpuFailed(false);
+    if (value === '3d') next.delete('view');
     else next.set('view', value);
     setSearchParams(next, { replace: true });
   }
@@ -176,11 +176,12 @@ export default function SystemArchPage() {
     serviceNames.add(e.child);
   }
   for (const sv of prevSummaries) {
-    if (sv.requests >= 50 && !servicesMap.has(sv.service)) {
+    if (sv.requests >= MIN_BASELINE_REQUESTS && !servicesMap.has(sv.service)) {
       serviceNames.add(sv.service);
     }
   }
 
+  const hasData = serviceNames.size > 0;
   const unhealthyCount = countServicesNeedingAttention(servicesMap, prevServicesMap);
 
   // Lazy loader passed to each NodeTooltip — fetches per-service
@@ -202,6 +203,17 @@ export default function SystemArchPage() {
               key={mode.value}
               type="button"
               role="tab"
+              tabIndex={mode.value === view ? 0 : -1}
+              aria-controls="map-panel"
+              onKeyDown={event => {
+                const index = VIEW_MODES.indexOf(mode);
+                const jump = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: VIEW_MODES.length - 1 };
+                if (!Object.hasOwn(jump, event.key)) return;
+                event.preventDefault();
+                const target = (jump[event.key as keyof typeof jump] + VIEW_MODES.length) % VIEW_MODES.length;
+                setView(VIEW_MODES[target].value);
+                event.currentTarget.parentElement?.querySelectorAll('button')[target]?.focus();
+              }}
               aria-selected={view === mode.value}
               className={`${s.viewBtn} ${view === mode.value ? s.viewBtnActive : ''}`}
               onClick={() => setView(mode.value)}
@@ -222,7 +234,16 @@ export default function SystemArchPage() {
             <Menu.Item key={l.value} label={l.label} onClick={() => setLookback(l.value)} />
           ))}
         </Menu>
-        <div className={s.legend} title="Health is shown by the halo ring around each node">
+        {view === '3d' ? (
+          <div className={s.legend} aria-label="Service and peer colors">
+            {SPATIAL_LEGEND.map(([tone, label]) => (
+              <span key={tone} className={s.legendItem}>
+                <span className={s.legendDot} style={{ backgroundColor: 'var(--map-' + tone + ')' }} />
+                {label}
+              </span>
+            ))}
+          </div>
+        ) : <div className={s.legend} title="Health is shown by the halo ring around each node">
           {HEALTH_LEGEND.map((h) => {
             const isHealthy = h.bucket === 'healthy';
             const isIdle = h.bucket === 'idle';
@@ -244,7 +265,7 @@ export default function SystemArchPage() {
               </span>
             );
           })}
-        </div>
+        </div>}
         <div className={s.spacer} />
         <div className={s.stats}>
           <span>
@@ -264,18 +285,28 @@ export default function SystemArchPage() {
         </div>
       </div>
 
-      {error && <StatusBanner kind="error">{error}</StatusBanner>}
+      {gpuFailed && <StatusBanner kind="info">WebGL 2 is unavailable. Showing Graph. Select 3D to retry.</StatusBanner>}
+      {hasData && Object.keys(partialFailures).length > 0 &&
+        <StatusBanner kind="info">Some results may be stale. Retry the failed reads before comparing services.</StatusBanner>}
       <PartialFailureBanner
         failures={partialFailures}
         onRetry={retry}
       />
 
-      <div className={s.canvasWrap} ref={containerRef}>
-        {loadingDeps && <div className={s.empty}>Loading dependency graph…</div>}
-        {!loadingDeps && edges.length === 0 && !error && (
-          <div className={s.empty}>No service dependencies in this time range.</div>
+      <div className={s.canvasWrap} ref={containerRef} id="map-panel" role="tabpanel" aria-label={view} aria-busy={phase !== 'idle'}>
+        {!hasData && phase !== 'idle' && <div className={s.empty}>Loading dependency graph…</div>}
+        {phase === 'idle' && !hasData && !Object.keys(partialFailures).length && (
+          <div className={s.empty}>No services or peers in this time range.</div>
         )}
-        {!loadingDeps && edges.length > 0 && view === 'graph' && (
+        {hasData && view === '3d' && (
+          <ResilienceBoundary title="3D service map is unavailable" description="Try Graph or Isometric, or retry the 3D view.">
+            <Suspense fallback={<div className={s.empty}>Loading 3D view…</div>}>
+              <SpatialMap key={lookback + String(streamFilterEnabled)} range={lookback} edges={edges}
+                services={servicesMap} previous={prevServicesMap} buckets={bucketsByService} onLoss={onLoss}/>
+            </Suspense>
+          </ResilienceBoundary>
+        )}
+        {hasData && view === 'graph' && (
           <ResilienceBoundary title="Dependency graph is unavailable">
             <DependencyGraph
               edges={edges}
@@ -289,7 +320,7 @@ export default function SystemArchPage() {
             />
           </ResilienceBoundary>
         )}
-        {!loadingDeps && edges.length > 0 && view === 'isometric' && (
+        {hasData && view === 'isometric' && (
           <ResilienceBoundary title="Isometric dependency graph is unavailable">
             <IsometricGraph
               edges={edges}

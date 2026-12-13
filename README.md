@@ -80,6 +80,14 @@ the unit you drill into from the Alerts page.
   RED charts, top operations, instances, and spotlight diffs.
 - **Service Map** shows parent/child calls, messaging edges and database
   peers observed on client spans. Peer latency is measured at the caller.
+  The default 3D view follows calls through the stack. Select **Callers**
+  to trace an upstream path, then **Placement** to inspect observed
+  instances and their hosts. **Inside host** shows instances whose
+  observation windows overlap. Graph and Isometric remain available.
+  Browsers without WebGL 2 open Graph automatically.
+  **Map guide** sends your question, visible service names and aggregate
+  measurements to Cribl Copilot when you choose **Ask Copilot**. It can
+  perform one reversible navigation action.
 - **Traces** supports attribute filters, session grouping, waterfall details
   and structural comparison between traces.
 - **Logs / Metrics** supports service-scoped log search and metric discovery
