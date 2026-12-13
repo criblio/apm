@@ -98,13 +98,10 @@ export default function OverviewPage() {
     // An unparseable ?range= has no defined prior window: compare
     // against nothing rather than a guessed 1h (the old helper's fallback).
     const prev = previousWindow(range);
-    if (!prev) {
-      setPrevSummaries([]);
-    } else {
-      listServiceSummaries(prev.earliest, prev.latest)
-        .then((r) => { if (isCurrent()) setPrevSummaries(r); })
-        .catch((e: unknown) => fail('Previous-window comparison', e));
-    }
+    const prior = prev
+      ? listServiceSummaries(prev.earliest, prev.latest)
+          .catch((err: unknown) => { fail('Previous-window comparison', err); return []; })
+      : Promise.resolve([]);
 
     getDependencies(range, 'now')
       .then((r) => { if (isCurrent()) setEdges(r); })
@@ -133,7 +130,15 @@ export default function OverviewPage() {
     await listServiceCounts(range, 'now')
       .then((r) => {
         if (!isCurrent()) return;
+        // A prior response alone cannot establish that the fleet vanished.
+        // Pair the comparison with this load without blocking first paint.
         setSummaries(r);
+        setPrevSummaries([]);
+        void prior.then(previous => {
+          if (!isCurrent()) return;
+          if (r.length) setPrevSummaries(previous);
+          else if (previous.length) fail('Service health', new Error('No current samples. Service changes cannot be determined.'));
+        });
         void listServiceLatencies(range, 'now')
           .then((lat) => {
             if (!lat || !isCurrent()) return;
@@ -149,7 +154,7 @@ export default function OverviewPage() {
       .catch((e: unknown) => {
         if (!isCurrent()) return;
         setError(e instanceof Error ? e.message : String(e));
-        setSummaries([]);
+        // Keep the last successful pair visible alongside the error.
       });
     if (!isCurrent()) return;
 

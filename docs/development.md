@@ -128,3 +128,14 @@ for the first schedule without opening Settings and inspect the lifecycle key.
 Upgrade, then test a missed hook by restoring an older valid marker in the test
 installation and selecting Check backend. Uninstall only the disposable app
 and verify that shared resources and customer notifications are unchanged.
+
+
+### Check the installed frontend
+
+The deploy tool can skip upload when the installed version already matches.
+Bump the candidate version before validating changed assets in staging.
+The live CI smoke test reads the JavaScript entry filename from the
+packaged archive and checks that the host loads it. Set
+`APM_EXPECT_FRONTEND_ENTRY` to that basename when repeating the check
+locally. This checks the frontend entry only. Verify backend readiness
+and review the saved-search dry run separately.

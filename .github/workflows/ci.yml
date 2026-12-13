@@ -92,6 +92,10 @@ jobs:
           set -euo pipefail
           test -n "$CRIBL_TEST_EMAIL"
           test -n "$CRIBL_TEST_PASSWORD"
+          # Deploy skips uploads for the same version. Verify the host
+          # actually loads the entry from this specific candidate archive.
+          entry=$(tar -tzf build/apm-*.tgz | grep -E '/static/assets/index-[a-zA-Z0-9_-]+[.]js$')
+          export APM_EXPECT_FRONTEND_ENTRY="${entry##*/}"
           npx playwright test \
             tests/apm-smoke.spec.ts \
             tests/resilience-routes.spec.ts \

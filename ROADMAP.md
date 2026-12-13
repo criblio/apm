@@ -31,7 +31,7 @@ evidence, automated evaluations and framework upgrades.
 
 ### Delivery order and acceptance criteria
 
-1. **Detect changes first** (0.19.6 candidate). Compare filtered spans over
+1. **Detect changes first** (0.19.7 candidate). Compare filtered spans over
    15 minutes with the 15 minutes ending an hour ago. On the homelab,
    product-catalog measured 1.52% now and 1.53% in the matched reference.
    The full-hour reference returned 0.51% with similar raw rates. Track
@@ -48,9 +48,12 @@ evidence, automated evaluations and framework upgrades.
    sample counts, effective threshold, reason, current rate, change and
    recovery on the episode. Reconcile the Services metrics path, cached
    alerts, Overview and drill-in at identical timestamps and filters. Payment
-   showed 0.00% in Services while Search had an alert. Compare filtered and
-   raw errors, stream filtering, sample delay and denominator before changing
-   thresholds. Show missing input, stale export and evaluation failure as
+   showed 0.00% in Services while Search had an alert. The [metric
+   emitter](src/api/queries.ts) counts raw errors on SERVER and CONSUMER
+   spans. The evaluator counts filtered errors on all eligible spans.
+   Reproduce the difference at matched timestamps. Distinguish entry
+   failures from originating failures in the UI, including sample counts,
+   before changing thresholds. Show missing input, stale export and evaluation failure as
    unknown. A broken pipeline must neither page every service nor declare
    recovery. Verify aging past the 15-minute state window, skipped cycles,
    lookup refresh failures and dataset changes.
@@ -110,7 +113,7 @@ values to calibrate, not a confidence guarantee.
   scheduler cannot assume those grants or that Search can read app KV.
   Validate the handoff and least privilege first. Keep one Search writer
   for alert transitions, run predictions without paging, track drift and
-  provide a rollback switch. No model-specific grants in 0.19.6.
+  provide a rollback switch. No model-specific grants in 0.19.7.
 
 ### Follow-ups from the 14-case evaluation
 
@@ -209,7 +212,7 @@ regardless of its category below.
 
 | Order | Current position | Remaining work and exit criteria |
 |---|---|---|
-| P0.1 — Release evidence and evals | [CI](.github/workflows/ci.yml) builds and inspects a candidate, runs local browser checks, upgrades shared staging when credentials exist and exercises the host. [Dynatrace release validation](https://docs.dynatrace.com/latest/operate/quality-gates) is a useful model for evidence before promotion. | Make the replay controls and verification of actual fault exposure routine. Retain version, artifact hash, scoped results, query durations and reasons for skipped checks. Test the same artifact on fresh install, upgrade, restricted role, rollback and uninstall. Distinguish skipped live checks from success. An isolated workspace remains unverified. |
+| P0.1 — Release evidence and evals | [CI](.github/workflows/ci.yml) builds and inspects a candidate, runs local browser checks, upgrades shared staging when credentials exist and checks the loaded frontend entry against the archive. [Dynatrace release validation](https://docs.dynatrace.com/latest/operate/quality-gates) is a useful model for evidence before promotion. | Make the replay controls and verification of actual fault exposure routine. Verify backend artifact identity on same-version skips. Retain version, artifact hash, scoped results, query durations and reasons for skipped checks. Test the same artifact on fresh install, upgrade, restricted role, rollback and uninstall. Distinguish skipped live checks from success. An isolated workspace remains unverified. |
 | P0.2 — Shared dependencies | The official app toolkit, Capra and shared Search framework cover packaging, shell, state machine, settings, reconciliation and host test utilities. | Run upgrade diffs and contract tests for framework, Capra, Node and app tooling changes. Expand type checking to scripts, scenarios and Playwright. Retire local wrappers only after behavior, accessibility and both themes pass. Keep APM detection policy here. Recheck dependency alerts and lockfile integrity on every candidate. |
 | P0.3 — Resilience and data integrity | Cancellation, batched reads, partial-result UI and error boundaries exist. | Add fake-clock tests for partial ingestion, stale caches, retries, timeouts, navigation and late responses. Define freshness per panel, keep the last good value labeled with its age, and surface failed jobs, queue time and export lag without exposing customer data. Never label unknown as healthy. |
 | P1.1 — Install safety and permissions | Browser, CLI and backend share settings parsing. Lifecycle hooks and a read-only [ownership preview](src/api/searchOwnership.ts) exist. | Test interrupted handoff, configuration revision conflicts and schema migrations. Review acceleration and changes explicitly. Preserve edited searches and notification bindings. Narrow dataset and saved-search grants when SEARCH-17151 and SEARCH-17152 permit. Verify restricted users on fresh install and upgrade. |

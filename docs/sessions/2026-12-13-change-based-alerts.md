@@ -1,7 +1,7 @@
 # Change-based service alerts and evaluation quality
 
 The [0.19.5 run](2026-12-13-shared-provisioning.md) showed why a background
-rate cannot establish a fault. The 0.19.6 candidate removes the unconditional
+rate cannot establish a fault. The 0.19.7 candidate removes the unconditional
 5% trigger. It uses a service's own filtered span counts with minimum sample,
 effect and pooled sampling-noise checks. [Requirements](../../REQUIREMENTS.md#17-alerting)
 give the thresholds and the [roadmap](../../ROADMAP.md) records product
@@ -51,13 +51,14 @@ None signaled. This is a spot check.
 
 - Node 24, clean dependency install, verification (572 tests), additional
   TypeScript checks for eval and browser tests, static security, production
-  build, package and archive inspection passed. Ten local Chromium checks
+  build, package and archive inspection passed. Twelve local Chromium checks
   passed, including light and dark Configuration and conclusion isolation.
 - Read-only Cribl replay passed 21 labeled samples and four episode states
   in each mode. A ten-cycle read-only Search replay combined the detector
   and framework state machine. Steady 8% errors and an isolated spike
   produced no firing. A sustained rise to 15% fired once, survived a
-  shifted rolling reference and resolved once after recovery. Search rejected scientific notation during development.
+  shifted rolling reference and resolved once after recovery. Search
+  rejected scientific notation during development.
   The final queries use decimal literals. The four payment evidence queries
   returned no positives without a current fault. The passive trend check
   found no qualifying trend or insufficient coverage.
@@ -72,3 +73,21 @@ None signaled. This is a spot check.
   retain the durable checks. This does not fix Search queue delays.
 - No new injected faults, full-matrix rerun, release or tag in this change.
   The next comparison needs known fault exposure and fresh transitions.
+
+## Staging findings
+
+The first 0.19.6 upgrade changed exactly the two approved saved searches.
+The 17 services in each of the first two evaluation buckets all had reference
+counts and emitted no firing. The first product-catalog evaluation measured
+1.47% against 1.52%. The one-hour Services metric showed 5.49% later. The
+metric emitter counts raw errors on entry spans. The alert evaluates
+filtered errors across eligible spans. These measurements cannot establish
+parity until the time bounds, numerator and denominator agree.
+
+A same-version deployment skipped the UI upload. The host loaded the original
+0.19.6 entry filename even though the next build's filename had changed.
+The 0.19.7 candidate adds a live check against the archive's actual frontend
+entry. It also pairs map reads after the host briefly counted all 16 prior
+services as missing before the current window arrived. Regression tests
+cover a delayed read, an empty read and one missing service. Provisioning
+0.19.7 planned 34 unchanged searches. No new search or backend grants.
