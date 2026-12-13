@@ -273,9 +273,10 @@ baselines for detection-quality measurements.
 ### Eval harness (Autoresearch loop)
 
 Run `npx playwright test --project=setup` to refresh the Cribl host session.
-Check `scripts/flagd-set.sh --list` on the homelab first. Run one suite at a
-time with all flags off. Allow several hours for 13 faults and one passive
-observation, including telemetry waits, Investigator and cooldowns.
+Start with `npm run --silent eval -- --inventory` on the homelab.
+Review [version coverage and explicit scenarios](FAILURE-SCENARIOS.md#opentelemetry-demo-versions).
+Run one approved suite at a time with all fault flags off. Allow several
+hours for eligible scenarios, telemetry waits, Investigator and cooldowns.
 
 ```bash
 npm run eval
@@ -291,9 +292,10 @@ and active fault window of this run. Closure appends permanent events.
 Check `scripts/flagd-set.sh --status` after interruption and restore only
 the scenario flag if necessary. Failed detection or cleanup exits nonzero.
 
-Scenarios are declarations in `eval/scenarios/*.ts`. Adding a
-scenario means writing ~40 lines of TypeScript with the flag,
-expected service, surface locators, and Investigator prompt.
+See `eval/scenarios/*.ts` and `eval/demoScenarios.ts`. Keep demo IDs in
+the harness. Review variants, preconditions and fault-specific evidence
+before enabling a new exercise. Use `eval/exposure.ts` to check baseline
+traffic and post-activation effects without collecting raw payloads.
 
 ### Metrics schema (wide-column format)
 

@@ -1,5 +1,5 @@
-import { createMetricsCatalog } from '@criblio/app-utils/metrics-catalog';
-import { getCachedBearerToken } from '@criblio/app-utils/auth';
+import { nativeMetrics } from './nativeMetrics.js';
+import { inventoryOnly } from './demoScenarios.js';
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { runQuery } from '../tests/helpers/apmApp.js';
@@ -18,18 +18,20 @@ export async function configureEvaluation() {
 }
 
 export function planScenario(
-  scenario: Pick<ScenarioDeclaration, 'flag' | 'variant' | 'alternateVariants' | 'expectedService'>,
-  flags: FlagConfig['flags'], services: Record<string, unknown>[],
+  scenario: Pick<ScenarioDeclaration, 'flag' | 'variant' | 'alternateVariants' | 'expectedService' | 'explicitOnly'>,
+  flags: FlagConfig['flags'], services: Record<string, unknown>[], explicitlySelected = false,
 ): { reason?: string; variant?: string } {
   const { flag, variant, expectedService } = scenario;
   if (!flag && !variant) return {};
   if (!flag || !variant) return { reason: 'Incomplete fault contract' };
+  if (inventoryOnly.has(flag)) return { reason: inventoryOnly.get(flag) };
   const reviewed = [variant, ...(scenario.alternateVariants ?? [])];
   const supported = reviewed.find(v => !unavailable(flags, flag, v));
   if (!supported) return { reason: unavailable(flags, flag, variant) };
   if (!services.some(row => row.svc === expectedService && Number(row.requests) > 0)) {
     return { reason: `No inbound traffic observed for ${expectedService} in 15m` };
   }
+  if (scenario.explicitOnly && !explicitlySelected) return { reason: 'Requires explicit --scenario selection' };
   return { variant: supported };
 }
 
@@ -40,21 +42,7 @@ export async function preflight() {
   return { flags, services };
 }
 
-async function nativeMetrics() {
-  const credentials = criblCredentialsFromEnv();
-  const catalog = createMetricsCatalog({
-    transport: async (path, signal) => {
-      const response = await fetch(`${credentials.baseUrl}/api/v1${path}`, {
-        headers: { authorization: `Bearer ${await getCachedBearerToken(credentials)}` },
-        signal, redirect: 'error',
-      });
-      return { ok: response.ok, status: response.status, text: await response.text() };
-    },
-  });
-  return (await catalog.metadata(undefined, AbortSignal.timeout(30000))).map(m => m.name);
-}
-
-// No browser, scenario hooks, incident writes, flag changes or raw values.
+// Read-only baseline probes. No browser, incident writes, flag changes or raw values.
 export async function inventory(scenarios: ScenarioDeclaration[]) {
   const partial: string[] = [];
   const services = await runQuery(Q.serviceInventory(), earliest, 'now', 2000);
@@ -87,6 +75,19 @@ export async function inventory(scenarios: ScenarioDeclaration[]) {
   for (const row of await query('dataset metrics', Q.listMetricNames(), 500)) {
     if (typeof row.name === 'string') names.add(row.name);
   }
+  const plans = [];
+  for (const scenario of scenarios) {
+    const plan = planScenario(scenario, flags, services, true);
+    if (!plan.reason && scenario.exposure) {
+      try {
+        plan.reason = (await scenario.exposure()).reason;
+      } catch {
+        partial.push(scenario.name);
+        plan.reason = 'Could not check exposure baseline';
+      }
+    }
+    plans.push({ name: scenario.name, explicitOnly: scenario.explicitOnly, ...plan });
+  }
   return {
     dataset: getCurrentDataset(), earliest, partial, services,
     edges: [
@@ -99,7 +100,8 @@ export async function inventory(scenarios: ScenarioDeclaration[]) {
     flags: Object.entries(flags).map(([name, f]) => ({
       name, state: f.state, variants: Object.keys(f.variants), current: f.defaultVariant,
       reviewed: scenarios.some(s => s.flag === name),
+      inventoryOnly: inventoryOnly.get(name),
     })),
-    scenarios: scenarios.map(s => ({ name: s.name, ...planScenario(s, flags, services) })),
+    scenarios: plans,
   };
 }

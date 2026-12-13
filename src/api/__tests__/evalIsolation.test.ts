@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { beginFault } from '../../../tests/helpers/flagd';
-import { approvedIncident } from '../../../eval/engine';
+import { approvedIncident, runScenario } from '../../../eval/engine';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -96,4 +96,48 @@ it('discovers variant names with GET only, including unreviewed flags', async ()
   const { config, write } = demo();
   expect(await discoverFlags()).toEqual(config.flags);
   expect(write).not.toHaveBeenCalled();
+});
+
+function exercise() {
+  const { config, write } = demo();
+  const exposure = vi.fn<(activatedAt?: number) => Promise<{ reason?: string }>>();
+  const wait = vi.fn(async (_ms: number) => {
+    expect(config.flags.target.defaultVariant).toBe(_ms === 1 ? 'on' : 'off');
+  });
+  const page = { isClosed: () => false, waitForTimeout: wait } as unknown as Parameters<typeof runScenario>[1];
+  const gotoApm = vi.fn();
+  const isolation = { approved: new Set<string>(), faults: [] };
+  const run = () => runScenario({
+    name: 'target', flag: 'target', variant: 'on', expectedService: 'shop', exposure,
+    telemetryWaitMs: 1, cooldownMs: 2, surfaceChecks: [],
+  }, page, gotoApm, { isolation, skipInvestigator: true });
+  return { exposure, wait, gotoApm, isolation, run, write, config };
+}
+
+it('leaves the demo alone when the baseline is ineligible', async () => {
+  const { exposure, run, write, wait } = exercise();
+  exposure.mockResolvedValueOnce({ reason: 'no orders' });
+  await expect(run()).resolves.toEqual({ unscored: 'no orders' });
+  expect(write).not.toHaveBeenCalled();
+  expect(wait).not.toHaveBeenCalled();
+});
+
+it('restores and cools down without scoring or authorizing incident closure if the effect is absent', async () => {
+  const { exposure, run, write, config, wait, gotoApm, isolation } = exercise();
+  exposure.mockResolvedValueOnce({}).mockResolvedValueOnce({ reason: 'no effect' });
+  await expect(run()).resolves.toEqual({ unscored: 'no effect' });
+  expect(exposure).toHaveBeenNthCalledWith(2, expect.any(Number));
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(config.flags.target.defaultVariant).toBe('off');
+  expect(wait.mock.calls).toEqual([[1], [2]]);
+  expect(gotoApm).not.toHaveBeenCalled();
+  expect(isolation.faults).toEqual([]);
+});
+
+it('still verifies restoration if a post-activation telemetry query fails', async () => {
+  const { exposure, run, write, config } = exercise();
+  exposure.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('query failed'));
+  await expect(run()).rejects.toThrow('query failed');
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(config.flags.target.defaultVariant).toBe('off');
 });

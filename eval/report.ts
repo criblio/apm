@@ -27,7 +27,8 @@ function investigatorSummary(r: ScenarioResult): string {
 }
 
 export function printReport(result: RunResult): void {
-  const line = '═'.repeat(62);
+  const width = Math.max(26, ...result.scenarios.map(s => s.name.length));
+  const line = '═'.repeat(width + 36);
   console.log(`\n${line}`);
   console.log(
     ` Eval run ${result.runId}  Commit: ${result.commitSha.slice(0, 7)}  Pack: ${result.packVersion}`,
@@ -36,15 +37,15 @@ export function printReport(result: RunResult): void {
   console.log(line);
   console.log('');
   console.log(
-    ` ${pad('Scenario', 26)} ${pad('Surfaces', 10)} ${pad('Investigator', 16)} Score`,
+    ` ${pad('Scenario', width)} ${pad('Surfaces', 10)} ${pad('Investigator', 16)} Score`,
   );
   console.log(
-    ` ${pad('─'.repeat(26), 26)} ${pad('─'.repeat(10), 10)} ${pad('─'.repeat(16), 16)} ${'─'.repeat(5)}`,
+    ` ${'─'.repeat(width)} ${'─'.repeat(10)} ${'─'.repeat(16)} ${'─'.repeat(5)}`,
   );
 
   for (const s of result.scenarios) {
     console.log(
-      ` ${pad(s.name, 26)} ${pad(surfacesSummary(s), 10)} ${pad(investigatorSummary(s), 16)} ${s.score.toFixed(2)}`,
+      ` ${pad(s.name, width)} ${pad(surfacesSummary(s), 10)} ${pad(investigatorSummary(s), 16)} ${s.score.toFixed(2)}`,
     );
   }
 

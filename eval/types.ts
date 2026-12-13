@@ -2,7 +2,7 @@ export interface SurfaceCheck {
   surface: string;
   /** `incident` navigates Alerts → the incident row containing the
    * scenario's expectedService → its drill-in page (P4.4). */
-  page: 'home' | 'overview' | 'services' | 'serviceDetail' | 'systemArch' | 'alerts' | 'errors' | 'incident';
+  page: 'home' | 'overview' | 'services' | 'serviceDetail' | 'systemArch' | 'metrics' | 'alerts' | 'errors' | 'incident';
   locator: string;
   assertion: 'visible' | 'countGt0' | 'textMatches';
   pattern?: string;
@@ -21,7 +21,13 @@ export interface KqlCheck {
   pollIntervalMs?: number;
 }
 
+export type Exposure = (activatedAt?: number) => Promise<{ reason?: string; metric?: string }>;
+
 export interface ScenarioDeclaration {
+  /** Requires deliberate selection via --scenario even during a full run. */
+  explicitOnly?: boolean;
+  /** Check baseline eligibility, then require fresh fault-specific evidence. */
+  exposure?: Exposure;
   name: string;
   /** flagd feature-flag this scenario manipulates. Omit for scenarios
    * that observe the natural state of the system (e.g. leak detection)

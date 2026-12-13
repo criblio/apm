@@ -18,6 +18,7 @@ import { execSync } from 'node:child_process';
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { chromium } from 'playwright-core';
 import { inventory, preflight, planScenario, configureEvaluation } from './inventory.js';
+import { additionalScenarios } from './demoScenarios.js';
 import { runScenario } from './engine.js';
 import { interleaveServices } from './order.js';
 import { printReport } from './report.js';
@@ -34,7 +35,7 @@ async function loadScenarios(
 ): Promise<ScenarioDeclaration[]> {
   const dir = resolve(__dirname, 'scenarios');
   const files = readdirSync(dir).filter((f) => f.endsWith('.ts'));
-  const all: ScenarioDeclaration[] = [];
+  const all: ScenarioDeclaration[] = [...additionalScenarios];
   for (const file of files) {
     const mod = (await import(`./scenarios/${file}`)) as {
       default: ScenarioDeclaration;
@@ -134,7 +135,7 @@ async function main(): Promise<void> {
     try {
       if (scenario.flag || scenario.variant) {
         const { flags, services } = await preflight();
-        const plan = planScenario(scenario, flags, services);
+        const plan = planScenario(scenario, flags, services, !!scenarioFilter);
         if (plan.reason) {
           unscored.push(`${scenario.name} — ${plan.reason}`);
           console.log(`  Unscored — ${plan.reason}`);
@@ -153,6 +154,11 @@ async function main(): Promise<void> {
       const result = await runScenario(scenario, page, gotoApm, {
         skipInvestigator, isolation,
       });
+      if ('unscored' in result) {
+        unscored.push(`${scenario.name} — ${result.unscored}`);
+        console.log(`  Unscored — ${result.unscored}`);
+        continue;
+      }
       results.push(result);
       if (result.surfaces.some(check => !check.detected) ||
           (result.investigator && (!result.investigator.completed || !result.investigator.mentionsRootCause))) {

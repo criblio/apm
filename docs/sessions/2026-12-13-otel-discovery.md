@@ -44,7 +44,7 @@ the app.
 - Local Chromium with live key samples over two hours and replayed native
   metric metadata offered a single filter covering all three product ID
   spellings and displayed both cart latency metrics. No browser errors.
-- Node 24, clean npm install, 586 unit and query tests, lint, TypeScript
+- Node 24, clean npm install, 597 unit and query tests, lint, TypeScript
   including the evaluation and scenario entry points, dependency audit,
   static security scan, build, package and inspection passed. All 15
   local browser tests passed, including mixed session coverage, keyboard
@@ -53,7 +53,19 @@ the app.
   acceleration was already configured. No provisioning, install,
   incident closure or outage injection was performed in this review.
   Local archive SHA-256 is
-  `cd69d65e8b6fdfb048ca6f5e403f5e7c411f5329f717a3358c2c4ddb226eda72`.
+  `7c2adf161e4aa713a5574ffbf975baa44d13409064283394a1ca9422403aadc9`.
+
+## Evaluation coverage
+
+The [version matrix](../../FAILURE-SCENARIOS.md#opentelemetry-demo-versions)
+compares both patched demo deployments and links their upstream catalogs.
+The 3.2.0 harness adds two eligible slowdowns and five explicit fault tests.
+Browser-only timing and PII emission remain outside the automated suite.
+All seven pre-activation checks found eligible traffic or active metrics
+in a read-only homelab run. Tests simulate absent or pre-existing signals,
+a query failure, flag restoration and cooldown. No new fault was activated
+or scored against the live deployment. A positive baseline only establishes
+that the exercise could start in that window.
 
 ## Limits and follow-up
 
@@ -63,7 +75,7 @@ names share the existing aggregate views. The inventory covers one
 configured flagd per run. Successful requests at one service do not prove
 end-to-end completion or exposure to a particular fault. Verify these in
 the target environment before using a live eval as release evidence.
-The installed candidate and updated scheduled outputs still need live CI.
+The pull request tracks staging deployment and live verification.
 
 ## Validation after staging approval
 

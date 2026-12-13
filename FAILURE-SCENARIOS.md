@@ -1,5 +1,22 @@
 # Failure scenarios — enabling demo flags and validating them in the UI
 
+## OpenTelemetry Demo versions
+
+These are the two Cribl-patched deployments. The links point to the upstream
+flag catalogs for each application tag. The chart versions identify our
+deployments. A fork can change a flag independently of either version.
+
+| Demo app | Helm chart | Upstream flags | Coverage in this guide |
+|---|---|---|---|
+| [2.2.0](https://github.com/open-telemetry/opentelemetry-demo/blob/2.2.0/src/flagd/demo.flagd.json) | 0.40.9 | 15 | August 2025 base. Shared §1–12 and §15, plus legacy §13–14. |
+| [3.2.0](https://github.com/open-telemetry/opentelemetry-demo/blob/3.2.0/src/flagd/demo.flagd.json) | 0.43.1 | 22 | Shared §1–12 and §15, plus [nine additions](#additions-in-320). Both legacy LLM flags were removed. |
+
+APM can read both generations in one dataset. The harness controls one
+`FLAGD_UI_URL` per run and chooses from its live catalog. When environments
+share service names, use an isolated source to attribute a score to one of
+them. For example, a second producer or consumer can obscure a stopped
+consumer. Version numbers never select queries or turn on flags.
+
 ## Environment inventory
 
 Use `npm run --silent eval -- --inventory` before planning an exercise.
@@ -19,13 +36,50 @@ Traffic on a service is a prerequisite, not proof a particular transaction
 or fault path ran. With shared telemetry, verify the configured flagd
 instance drives the traffic under test.
 
-The examples below document earlier exercises. Flag names, service names
-and supported variants vary by deployment. Automatic runs use only reviewed
-scenario contracts and explicitly supported variants. An absent LLM flag
-does not authorize an AI fault as a substitute. Unreviewed flags, including
-PII emission and browser-only exercises, remain inventory-only. The CLI
-can use a percentage for cart failures or a duration for queue delay when
-the corresponding boolean scenario is unavailable.
+Run `npm run eval` only during an approved fault exercise. It changes
+live flags, can affect other users and can trigger alerts and incidents.
+The default matrix covers up to 13 faults on 2.2.0 or 14 on 3.2.0, plus a
+passive leak observation. The harness never guesses a replacement for a
+missing flag. It rechecks availability before writing, verifies activation
+and restores only its own flag. Unknown flags are listed without a test.
+Check `scenarios[].reason`, `explicitOnly` and `flags[].inventoryOnly` in
+the inventory to understand omissions.
+
+## Additions in 3.2.0
+
+Two slowdowns join the default run. Five potentially disruptive tests
+require explicit selection, for example `npm run eval -- --scenario kafkaConsumerDead`.
+Obtain approval for the named fault and recovery before running one.
+The last two entries have no activation path in the evaluation harness.
+
+| Flag | Reviewed variant and mode | Required evidence and APM check |
+|---|---|---|
+| `aiSlowResponse` | `5sec`, default | Chat traces with an agent server span of at least 4.5 s. Check rising agent p99 in Services. |
+| `intlShippingSlowdown` | `5sec`, default | International orders delay shipping. Require `/ship-order` requests of at least 4.5 s and rising shipping p99. Quote traffic alone cannot qualify. |
+| `aiRunawayAgent` | `on`, explicit | Repeated tool calls can exhaust the agent's recursion budget. Require at least five tool executions and a failed agent request in the same trace, then check the agent error rate. |
+| `productCatalogLockContention` | `on`, explicit | A shared database lock delays product reads. Look for database client spans of at least 1 s and rising product-catalog p99. |
+| `valkeyMemoryPressure` | `on`, explicit | The memory limit can prevent shared cache writes. Require cache calls, a memory-pressure error and a failed cart request in the same trace, then check the cart error rate. Verify cache recovery afterward. |
+| `kafkaConsumerDead` | `on`, explicit | After one minute for in-flight work, require continuing order publication and zero fraud-detection consumption. Check a falling consumer rate in Services. Check backlog recovery after restoring. |
+| `cartMetricCardinalityOverflow` | `on`, explicit | High cardinality can persist beyond cleanup. Discover the cart latency metric by suffix, require a fresh `otel_metric_overflow=true` series, then check that dimension in Metrics. Low traffic or missing overflow labels leave this unscored. |
+| `webInteractionSlowdown` | Inventory only | Needs browser interaction timing and real clicks. Browser traffic is disabled in this homelab. |
+| `emitRawPii` | Excluded | Privacy exercise. Never enable it to test a failure. |
+
+For the six trace checks, the harness samples seven minutes before a
+write and waits seven minutes after activation. Each sample needs at
+least three target observations. At least two matching observations
+must appear after activation, with fewer than two beforehand. The consumer
+test instead requires consumption before the flip and none afterward.
+The cardinality test compares active series in five-minute windows.
+Only aggregate evidence is returned. No prompts, tool arguments or
+per-trace metric labels are needed.
+
+Missing prerequisites or an existing fault signature skip activation.
+If the effect never appears, the result is unscored and the harness
+still restores the flag and waits ten minutes. A query or cleanup error
+stops the run. These checks measure UI visibility after a specific signal.
+They do not assert that an incident should open or authorize closure.
+A broken checkout can leave order-dependent tests unscored. Ordinary
+background failures do not require an error-free baseline.
 
 ## Prerequisites
 
@@ -35,7 +89,7 @@ the corresponding boolean scenario is unavailable.
 - `FLAGD_UI_URL` env var pointing at flagd-ui. The pack ships flagd as a
   `ClusterIP` service so the simplest path is a port-forward:
   ```bash
-  kubectl -n otel-demo port-forward --address 0.0.0.0 svc/flagd 4000:4000 &
+  kubectl -n otel-demo port-forward svc/flagd 4000:4000 &
   export FLAGD_UI_URL=http://localhost:4000
   ```
   Persist `FLAGD_UI_URL` in `.env` so you don't have to re-export it
@@ -52,12 +106,10 @@ scripts/flagd-set.sh --list
 # Show which flags are currently active (non-off)
 scripts/flagd-set.sh --status
 
-# Turn a flag on (variant name must match the flag's variants exactly)
+# During an approved exercise, change one flag and observe the result
 scripts/flagd-set.sh paymentFailure 50%
-scripts/flagd-set.sh kafkaQueueProblems on
-scripts/flagd-set.sh emailMemoryLeak 100x
 
-# Revert one flag
+# Revert that flag before another exercise
 scripts/flagd-set.sh paymentFailure off
 
 ```
@@ -81,7 +133,7 @@ under a second with no pod restart.
   own activation and cleanup. A manual blanket reset can undo another
   operator’s changes.
 
-## Automated catalog validation
+## Additional Playwright catalog checks
 
 `tests/scenarios/flagd-catalog-validation.spec.ts` checks the available
 targets in §6, §7 and §14 sequentially. It looks for new
@@ -105,8 +157,10 @@ can also satisfy a positive count.
 
 ## Scenarios
 
-Each section covers: what the flag does, what telemetry shape it
-produces, which UI surface catches it, and any known limitations.
+The following examples describe the original 2.2.0 deployment. Check the
+live inventory first. Operation names, error propagation, latency and
+the available telemetry can change even on shared flags. Use Services
+for the service catalog and Service Map for the dependency graph.
 
 ### 1. `paymentFailure` — hard error injection
 
@@ -140,33 +194,16 @@ marked errored.
 
 ### 2. `kafkaQueueProblems` — consumer lag
 
-```bash
-scripts/flagd-set.sh kafkaQueueProblems on
-```
+On 2.2.0, `on` overloads the queue and slows consumers. Look for a
+long tail in fraud-detection and accounting. On 3.2.0, `1sec`, `3sec` and
+`5sec` delay fraud-detection per message. The harness selects `on` if
+available, otherwise `1sec`. Both catalogs use `off` for recovery.
 
-Variants: `off`, `on`.
-
-**Signal shape.** Kafka is overloaded and consumer processing is
-delayed. `checkout` produces order messages normally; `accounting` and
-`fraud-detection` consume them but with multi-second lag. Spans from
-these consumers have durations in the tens to hundreds of seconds.
-
-**Where it shows up:**
-- **Home catalog**: `fraud-detection` p99 gets a huge red ▲+N% chip
-  (often thousands of percent). `accounting` similarly.
-- **Home > Slowest trace classes**: `accounting order-consumed` and
-  `load-generator user_checkout_multi` appear near the top with
-  multi-minute durations.
-- **Service Detail (`fraud-detection` or `accounting`)**: Duration RED
-  chart shows dramatic p99 spikes after the flag was flipped; p50
-  stays low (only tail is affected). The Errors chart may also show
-  periodic ~100% bursts if the consumer fully gives up on some batches.
-- **System Architecture**: `checkout → fraud-detection` / `accounting`
-  edges show via the messaging lens (dashed stroke). Without the
-  messaging lens, kafka edges are invisible because OTel propagates
-  producer→consumer via span links, not parent-child.
-- **Logs tab**: ❌ the OTel demo services don't emit structured log
-  records about kafka lag.
+Watch fraud-detection p99 in Services, consumer operations in slow traces
+and the checkout → fraud-detection messaging edge in Service Map.
+Confirm orders are flowing before drawing conclusions. The consumer can
+still make progress during this test. Use `kafkaConsumerDead` to test a
+complete stop.
 
 ---
 
@@ -225,11 +262,9 @@ a matching spike.
 
 ### 5. `cartFailure` — hard error (cart)
 
-```bash
-scripts/flagd-set.sh cartFailure on
-```
-
-Variants: `off`, `on`.
+On 2.2.0 the harness selects `on`. On 3.2.0 the available rates are
+`10%`, `25%`, `50%`, `75%`, `90%` and `100%`. The harness selects `50%`
+if `on` is absent. Both catalogs use `off` for recovery.
 
 **Signal shape.** `cart` gRPC methods throw errors. Checkout depends on
 cart for fetch + clear operations, so checkout inherits the failure.
@@ -475,21 +510,6 @@ the flag state.
 
 ---
 
-## Known UI gaps
-
-Pruned 2026-04-16 — three of the original six were implemented
-(verified against source in the detection coverage audit). The
-remaining gaps are tracked in ROADMAP.md §1d with concrete PRs.
-
-| # | Gap | Impact | Status |
-|---|-----|--------|--------|
-| ~~1~~ | ~~Messaging edges not on arch graph~~ | ~~kafka invisible~~ | **DONE** — `criblapm__sysarch_messaging_deps` + `toMessagingEdges` |
-| ~~2~~ | ~~No p99 tile / p99 delta chip~~ | ~~GC-pause hidden~~ | **DONE** — `ServiceDetailPage.tsx:742` + `HomePage.tsx:743-746` |
-| ~~3~~ | ~~Slow trace classes polluted by flagd streams~~ | ~~noise~~ | **DONE** — `streamFilter.ts` heuristic (duration + child ratio + span count) |
-| 4 | Delta chips misfire on noisy-tail services (accounting) | False alarms | Open — needs investigation |
-| 5 | Time range doesn't persist across pages | Lose context | Open |
-| 6 | ServiceDetail queries slow (10-20s at `-1h`) | Skeleton state during incidents | Open — **tracked as ROADMAP §1d fix 1 (ServiceDetail panel caching)** |
-
 ## Quick reference: which scenarios exercise which feature
 
 | Feature | Best scenario to demo it |
@@ -504,5 +524,9 @@ remaining gaps are tracked in ROADMAP.md §1d with concrete PRs.
 | Root-cause hint | `cartFailure` |
 | Log Explorer | `failedReadinessProbe` (if k8s events are in the dataset) |
 | Error classes grouping | `productCatalogFailure` |
-| Slowest trace classes | `kafkaQueueProblems` (after ROADMAP §1d fix 3) |
+| Slowest trace classes | `kafkaQueueProblems` |
 | Sortable Top Operations by p95 | `adHighCpu` |
+| Agent response latency | `aiSlowResponse` |
+| Order processing delay | `intlShippingSlowdown` |
+| Consumer traffic drop | `kafkaConsumerDead` |
+| Metric overflow dimension | `cartMetricCardinalityOverflow` |
