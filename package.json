@@ -16,6 +16,7 @@
     "inspect:pack": "cribl-app-inspect --require-empty-proxies --only-get-policy /m/default_search/search/saved --include-get-children",
     "deploy": "cribl-app-deploy --require-empty-proxies --only-get-policy /m/default_search/search/saved --include-get-children",
     "provision": "tsx scripts/provision.ts",
+    "provision:ownership": "node --env-file-if-exists=.env --import tsx scripts/reviewOwnership.ts",
     "browser:smoke": "node scripts/browser-smoke.js",
     "test": "vitest run",
     "test:watch": "vitest",

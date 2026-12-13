@@ -34,7 +34,7 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   `getCriblUser()` provides identity only.
 - Inspection and deployment enforce `--only-get-policy` on the saved-search
   collection with `--include-get-children`. These temporary grants can
-  expose unrelated query definitions. Revisit them under PLAT-19320.
+  expose unrelated query definitions. Revisit them under SEARCH-17151.
   Keep Search writes out of the backend. For a deliberate Strict
   migration, inventory the actual methods and paths (including framework
   calls, setup and notifications), review grants with admins, replace sample
