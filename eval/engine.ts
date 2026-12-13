@@ -1,5 +1,5 @@
 import type { Page } from 'playwright-core';
-import { setFlag, allOff } from '../tests/helpers/flagd.js';
+import { beginFault } from '../tests/helpers/flagd.js';
 import { apmFrame, investigationPrompt, runQuery } from '../tests/helpers/apmApp.js';
 import {
   INCIDENT_APP_PRODUCER,
@@ -15,15 +15,21 @@ import type {
   InvestigatorResult,
 } from './types.js';
 
-/**
- * Scenario isolation for the incident layer: close every live incident
- * before a scenario runs, so the previous scenario's incident can't
- * absorb this one's fires (same-bin collapse or adjacency) and this
- * scenario's incident checks observe only its own fault. Mirrors the
- * operator workflow — agent-authored `closed` events through the pinned
- * commit KQL; the grouper ignores closed incidents by construction.
- */
-async function closeOpenIncidents(): Promise<void> {
+interface Isolation {
+  approved: Set<string>;
+  faults: { service: string; start: number; end: number }[];
+}
+
+export function approvedIncident(row: Record<string, unknown>, isolation: Isolation): boolean {
+  const id = String(row.incident_id);
+  if (!/^inc:\d+$/.test(id)) return false;
+  const opened = Number(row.opened_at) * 1000;
+  return isolation.approved.has(id) || (process.env.EVAL_CLOSE_CREATED === 'true' &&
+    isolation.faults.some(fault => row.svc === fault.service &&
+      opened >= fault.start && opened <= fault.end));
+}
+
+async function closeOpenIncidents(isolation: Isolation): Promise<void> {
   const rows = await runQuery(
     `dataset="$vt_results" | where jobName == "criblapm__incidents_state"
      | join kind=inner (
@@ -31,13 +37,15 @@ async function closeOpenIncidents(): Promise<void> {
          | summarize jobId=max(tostring(jobId))
        ) on jobId
      | where tostring(status) != "closed"
-     | summarize n=count() by incident_id`,
+     | project incident_id, svc, opened_at`,
     '-1h', 'now', 50,
-  ).catch(() => [] as Record<string, unknown>[]);
+  );
+  const seen = new Set<string>();
   let closed = 0;
   for (const row of rows) {
     const id = String(row.incident_id ?? '');
-    if (!id || id === '__init__') continue;
+    if (seen.has(id) || !approvedIncident(row, isolation)) continue;
+    seen.add(id);
     const kql = incidentEventCommitQuery(
       {
         event_id: `${id}:closed:eval-${Date.now()}`,
@@ -49,7 +57,7 @@ async function closeOpenIncidents(): Promise<void> {
       },
       process.env.CRIBL_DATASET || 'otel',
     );
-    await runQuery(kql, '-1m', 'now', 5).catch(() => {});
+    await runQuery(kql, '-1m', 'now', 5);
     closed++;
     console.log(`  [isolation] closed lingering incident ${id}`);
   }
@@ -118,7 +126,7 @@ async function navigateToPage(
     }).then(() => true).catch(() => false);
     if (!tableLoaded) return false;
     await page.waitForTimeout(2000);
-    const svcLink = apm.locator(`table tbody a:has-text("${serviceName}")`).first();
+    const svcLink = apm.locator(`table tbody td:first-child a:has(span:text-is("${serviceName}"))`).first();
     const visible = await svcLink
       .waitFor({ state: 'visible', timeout: 30_000 })
       .then(() => true)
@@ -322,22 +330,6 @@ async function runInvestigator(
       .innerText()
       .catch(() => '');
 
-    // Persist whatever ran so we can diagnose timeouts / partials.
-    // Both the rendered transcript and a screenshot go to disk; the
-    // result struct keeps the transcript inline for in-process scoring.
-    try {
-      const { mkdirSync, writeFileSync } = await import('node:fs');
-      const ts = new Date().toISOString().replace(/[:.]/g, '-');
-      const dir = '/tmp/apm-eval-runs';
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(`${dir}/transcript-${ts}.txt`, transcript || '(empty)');
-      await page.screenshot({ path: `${dir}/screen-${ts}.png`, fullPage: true });
-      // Also flag in stdout so the user knows where to look.
-      console.log(`  [investigator] artifacts: ${dir}/{transcript,screen}-${ts}.*`);
-    } catch {
-      /* non-fatal */
-    }
-
     const re = new RegExp(config.expectedRootCausePattern, 'i');
     const mentionsRootCause = re.test(transcript);
 
@@ -360,7 +352,7 @@ export async function runScenario(
   scenario: ScenarioDeclaration,
   page: Page,
   gotoApm: (page: Page, path: string) => Promise<void>,
-  options: { skipInvestigator: boolean },
+  options: { skipInvestigator: boolean; isolation: Isolation },
 ): Promise<ScenarioResult> {
   const start = Date.now();
   const surfaces: SurfaceResult[] = [];
@@ -374,16 +366,16 @@ export async function runScenario(
     ? [...(scenario.kqlChecks ?? []), ...incidentKqlChecks(scenario.expectedService)]
     : scenario.kqlChecks;
 
+  let restore: (() => Promise<void>) | undefined;
+  let activatedAt = 0;
   try {
-    // Isolation: the previous scenario's incident must not absorb this
-    // scenario's fires (same-bin collapse / adjacency). Close every
-    // live incident before flipping the flag.
-    console.log(`  [${scenario.name}] closing lingering incidents...`);
-    await closeOpenIncidents();
-
+    await closeOpenIncidents(options.isolation);
+    if (page.isClosed()) throw new Error('Browser closed before fault activation');
     if (scenario.flag && scenario.variant) {
       console.log(`  [${scenario.name}] flipping ${scenario.flag}=${scenario.variant}`);
-      await setFlag(scenario.flag, scenario.variant);
+      restore = await beginFault(scenario.flag, scenario.variant);
+      activatedAt = Date.now();
+      console.log(`  [${scenario.name}] activation verified`);
     } else {
       console.log(`  [${scenario.name}] no flag flip — observing natural state`);
     }
@@ -408,7 +400,7 @@ export async function runScenario(
         pageName,
         scenario.expectedService,
         gotoApm,
-      );
+      ).catch(() => false);
       if (!landed) {
         for (const check of checks) {
           surfaces.push({
@@ -461,10 +453,12 @@ export async function runScenario(
       );
     }
   } finally {
-    try {
-      await allOff();
-    } catch (err) {
-      console.error(`  [${scenario.name}] allOff failed:`, err);
+    if (restore) {
+      await restore();
+      console.log(`  [${scenario.name}] restoration verified`);
+      options.isolation.faults.push({
+        service: scenario.expectedService, start: activatedAt, end: Date.now(),
+      });
     }
   }
 

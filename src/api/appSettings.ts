@@ -16,7 +16,6 @@
  * `saveSettings(..., { merge: true })`).
  */
 import {
-  loadSettings,
   saveSettings,
   type AppSettings as FrameworkSettings,
 } from '@criblio/app-utils/settings';
@@ -27,7 +26,8 @@ import { setLowVolumeMode } from './lowVolumeMode';
 import { setMetricsRead } from './metricsRead';
 import { setMetricsEmit } from './metricsEmit';
 
-export const SETTINGS_KEY = 'settings/app';
+import { SETTINGS_KEY, loadAppSettings } from './storedSettings.js';
+export { SETTINGS_KEY, loadAppSettings };
 
 export interface AppSettings {
   dataset?: string;
@@ -66,15 +66,6 @@ export interface AppSettings {
 /** Retired settings that were exposed without a runtime consumer.
  *  Every save removes them from the stored object. */
 const RETIRED_KEYS = ['alertNotificationTargets', 'forceUserOriginators', 'forceServiceOriginators', 'serverInvestigations'] as const;
-
-/** The saved settings; `{}` when nothing has been saved. Throws `KvError`
- *  when the read did not reach the store. */
-export async function loadAppSettings(): Promise<AppSettings> {
-  // No defaults: the framework's own `{ dataset: 'otel' }` default would
-  // read as a saved dataset. APM's defaults live in each flag's store.
-  const settings = await loadSettings({} as FrameworkSettings, { key: SETTINGS_KEY });
-  return settings as AppSettings;
-}
 
 /**
  * Persist app settings to the KV store, shallow-merged over whatever is

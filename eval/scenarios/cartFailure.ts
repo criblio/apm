@@ -1,3 +1,4 @@
+import { positiveErrorRate, serviceCell } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -12,10 +13,10 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeCartErrorChip',
       page: 'services',
-      locator: 'table tbody tr:has-text("cart") td:nth-child(3)',
+      locator: serviceCell('cart', 'Errors'),
       assertion: 'textMatches',
       // Match any non-zero error rate including sub-1% like "0.50%"
-      pattern: '[1-9]\\d*\\.\\d+%|0\\.[0-9]*[1-9]+\\d*%',
+      pattern: positiveErrorRate,
       timeoutMs: 60_000,
     },
     {

@@ -181,3 +181,19 @@ describe('loadDatasetAndApplySettings (DatasetProvider loadDataset)', () => {
     expect(getLowVolumeMode()).toBe(false);
   });
 });
+
+describe('server and CLI settings transports', () => {
+  it('uses the same key and forwards cancellation without a browser', async () => {
+    const signal = new AbortController().signal;
+    const reader = vi.fn(async () => json({ dataset: 'custom' }));
+    await expect(loadAppSettings({ reader, signal })).resolves.toEqual({ dataset: 'custom' });
+    expect(reader).toHaveBeenCalledWith('settings/app', expect.objectContaining({ signal }));
+  });
+
+  it('defaults only when the scoped KV key is absent', async () => {
+    await expect(loadAppSettings({ reader: async () => KEY_MISSING() })).resolves.toEqual({});
+    for (const response of [HTML_404(), new Response(null, { status: 403 }), json([]), json(null)]) {
+      await expect(loadAppSettings({ reader: async () => response })).rejects.toBeInstanceOf(KvError);
+    }
+  });
+});

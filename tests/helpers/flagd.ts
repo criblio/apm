@@ -37,9 +37,9 @@ function baseUrl(): string {
 }
 
 async function readConfig(): Promise<FlagConfig> {
-  const resp = await fetch(`${baseUrl()}/api/read`);
+  const resp = await fetch(`${baseUrl()}/api/read`, { signal: AbortSignal.timeout(15_000) });
   if (!resp.ok) {
-    throw new Error(`GET ${baseUrl()}/api/read failed: ${resp.status} ${await resp.text()}`);
+    throw new Error(`GET ${baseUrl()}/api/read failed: ${resp.status}`);
   }
   const payload = (await resp.json()) as FlagConfig | { data: FlagConfig };
   return 'data' in payload && typeof payload.data === 'object'
@@ -50,11 +50,12 @@ async function readConfig(): Promise<FlagConfig> {
 async function writeConfig(inner: FlagConfig): Promise<void> {
   const resp = await fetch(`${baseUrl()}/api/write`, {
     method: 'POST',
+    signal: AbortSignal.timeout(15_000),
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ data: inner }),
   });
   if (!resp.ok) {
-    throw new Error(`POST ${baseUrl()}/api/write failed: ${resp.status} ${await resp.text()}`);
+    throw new Error(`POST ${baseUrl()}/api/write failed: ${resp.status}`);
   }
 }
 
@@ -64,7 +65,10 @@ async function writeConfig(inner: FlagConfig): Promise<void> {
  * running against an unchanged config.
  */
 export async function setFlag(name: string, variant: string): Promise<void> {
-  const config = await readConfig();
+  await changeFlag(await readConfig(), name, variant);
+}
+
+async function changeFlag(config: FlagConfig, name: string, variant: string): Promise<void> {
   const flag = config.flags?.[name];
   if (!flag) {
     throw new Error(`flagd: flag not found: ${name}`);
@@ -76,6 +80,9 @@ export async function setFlag(name: string, variant: string): Promise<void> {
   }
   flag.defaultVariant = variant;
   await writeConfig(config);
+  if ((await readConfig()).flags[name]?.defaultVariant !== variant) {
+    throw new Error(`flagd: failed to verify ${name}=${variant}`);
+  }
 }
 
 /** Turn every flag back to its `off` variant. Safe to call in afterAll. */
@@ -85,4 +92,32 @@ export async function allOff(): Promise<void> {
     flag.defaultVariant = 'off';
   }
   await writeConfig(config);
+}
+
+// A scenario owns only the flag it activated. Re-read before restoring so
+// other operators' edits to the rest of the config survive cleanup.
+export async function beginFault(name: string, variant: string): Promise<() => Promise<void>> {
+  const config = await readConfig();
+  if (Object.values(config.flags).some(f => f.defaultVariant !== 'off')) {
+    throw new Error('flagd: another fault is active');
+  }
+  const flag = config.flags[name];
+  if (flag?.defaultVariant !== 'off' || !Object.hasOwn(flag.variants, 'off')
+      || !Object.hasOwn(flag.variants, variant) || variant === 'off') {
+    throw new Error(`flagd: unsupported or already active fault ${name}=${variant}`);
+  }
+  const restore = async () => {
+    const latest = await readConfig();
+    const current = latest.flags[name]?.defaultVariant;
+    if (current === 'off') return;
+    if (current !== variant) throw new Error(`flagd: concurrent change to ${name}, stopping`);
+    await changeFlag(latest, name, 'off');
+  };
+  try {
+    await changeFlag(config, name, variant);
+    return restore;
+  } catch (error) {
+    await restore();
+    throw error;
+  }
 }

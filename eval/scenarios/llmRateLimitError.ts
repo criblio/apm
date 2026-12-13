@@ -1,3 +1,4 @@
+import { percentOrMore, serviceCell } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -12,9 +13,9 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeProductReviewsErrorChip',
       page: 'services',
-      locator: 'table tbody tr:has-text("product-reviews") td:nth-child(3)',
+      locator: serviceCell('product-reviews', 'Errors'),
       assertion: 'textMatches',
-      pattern: '[1-9]\\d*\\.\\d+%',
+      pattern: percentOrMore,
       timeoutMs: 30_000,
     },
     {

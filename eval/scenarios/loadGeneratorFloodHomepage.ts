@@ -1,3 +1,4 @@
+import { serviceDelta } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -11,7 +12,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeRateChip',
       page: 'services',
-      locator: 'table tbody tr:has-text("frontend") [title*="vs previous window"]',
+      locator: serviceDelta('frontend', 'Rate'),
       assertion: 'visible',
       timeoutMs: 30_000,
     },

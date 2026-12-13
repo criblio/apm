@@ -1,11 +1,8 @@
+import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { createNodeHttpClient } from '@criblio/app-utils/provisioner';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const http = await createNodeHttpClient({
-  baseUrl: process.env.CRIBL_BASE_URL!,
-  clientId: process.env.CRIBL_CLIENT_ID!,
-  clientSecret: process.env.CRIBL_CLIENT_SECRET!,
-});
+const http = await createNodeHttpClient(criblCredentialsFromEnv());
 
 // Upload is asynchronous. The live UI check separately verifies the serving
 // app version because the deployment identifier is opaque.
