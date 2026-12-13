@@ -91,3 +91,20 @@ entry. It also pairs map reads after the host briefly counted all 16 prior
 services as missing before the current window arrived. Regression tests
 cover a delayed read, an empty read and one missing service. Provisioning
 0.19.7 planned 34 unchanged searches. No new search or backend grants.
+
+## Concurrent writer found during validation
+
+The 17:55 UTC bucket contained 34 health snapshots with 17 distinct event
+IDs. None was a firing or a resolution. The scheduled 17:56 job completed
+at 18:01:34, after the following scheduled start. A live smoke retry ran
+the exporting evaluator during that interval. A producer that checks only
+previously committed events cannot exclude a concurrent writer.
+
+CI now stops the real evaluator query at its final projection. The
+installed scheduler remains the production writer. CI checks the latest
+durable health bucket for the new fields and one copy per event ID. It
+still exercises the isolated transition canary and runs all three consumer
+queries. Separate the seven-day noise scan from the other consumers, which
+also exceeded 150 seconds under contention. Leave the duplicate historical
+rows intact. Independent overlapping scheduled executions still need a
+platform-level guarantee or reconciliation.

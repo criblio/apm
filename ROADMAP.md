@@ -57,6 +57,11 @@ evidence, automated evaluations and framework upgrades.
    unknown. A broken pipeline must neither page every service nor declare
    recovery. Verify aging past the 15-minute state window, skipped cycles,
    lookup refresh failures and dataset changes.
+   [Staging evidence](docs/sessions/2026-12-13-change-based-alerts.md#concurrent-writer-found-during-validation)
+   showed two copies of 17 evaluation IDs when a CI retry and scheduler
+   overlapped. Keep the evaluator preview read-only in CI. Test concurrent
+   schedules, detect duplicate IDs and reconcile conflicting snapshots
+   before assuming exactly-once delivery.
 3. **Measure precision and recall together**. Replay steady high noise,
    cold starts, partial ingestion, single spikes, stable minority errors,
    volume changes, gradual degradation, missing services, repeat faults and
