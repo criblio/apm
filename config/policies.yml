@@ -5,6 +5,6 @@ policies:
   # The collection alone returns no rows when the caller lacks child visibility.
   - object: /m/default_search/search/saved/*
     actions: [GET]
-  # Runtime dataset IDs vary by installation. Replace with approved bindings in CRIBL-48369.
+  # Runtime dataset IDs vary by installation. Replace with approved bindings in SEARCH-17152.
   - object: /m/default_search/search/datasets/*
     actions: [GET]

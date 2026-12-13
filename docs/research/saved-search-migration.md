@@ -256,7 +256,7 @@ APM's runtime selection determines which dataset the query requests.
 It cannot restrict the grant to the selected dataset. A narrower option
 is to package an administrator-reviewed list of exact dataset paths and
 permit runtime selection within that list. APM 0.19.4 proposes the broad read
-as an interim grant pending [CRIBL-48369](https://taktak.atlassian.net/browse/CRIBL-48369).
+as an interim grant pending [SEARCH-17152](https://taktak.atlassian.net/browse/SEARCH-17152).
 Keep the literal group prefix to avoid the separate wildcard group issue
 [SEARCH-16508](https://taktak.atlassian.net/browse/SEARCH-16508). Test the
 effective access of a restricted member before adopting any broader policy.

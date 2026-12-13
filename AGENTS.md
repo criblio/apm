@@ -36,7 +36,7 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
 - Inspection and deployment enforce this exact set with `--only-get-paths`.
   Grants can expose unrelated query definitions and data from any dataset.
   The selected dataset does not limit permissions. Track narrower access
-  under SEARCH-17151 and CRIBL-48369. Keep `default_search` literal.
+  under SEARCH-17151 and SEARCH-17152. Keep `default_search` literal.
   Keep Search writes out of the backend. For a deliberate Strict
   migration, inventory the actual methods and paths (including framework
   calls, setup and notifications), review grants with admins, replace sample

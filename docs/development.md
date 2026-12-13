@@ -54,7 +54,7 @@ Both require exactly GET on `/m/default_search/search/saved`,
 The last grant covers all dataset IDs and their children. It can expose data
 outside the configured dataset through APM. Limit app sharing accordingly.
 Track administrator-approved bindings in
-[CRIBL-48369](https://taktak.atlassian.net/browse/CRIBL-48369).
+[SEARCH-17152](https://taktak.atlassian.net/browse/SEARCH-17152).
 Keep the group literal and the action read-only.
 In staging the collection alone returned
 zero visible entries while the CLI matched all 34 planned searches. Missing
