@@ -9,8 +9,18 @@ import { buildNodeSeed } from '../../utils/nodeSeed';
 import Sparkline from '../Sparkline';
 import InvestigateButton from '../InvestigateButton';
 import { mount } from './camera';
-import { guideMap } from './guide';
-import { catalog, layout, placement, progress, type Entity, type Selection, type World } from './model';
+import { RuntimeScope, KubernetesPanel, Gauges } from './RuntimePanel';
+import { guideMap, suggestions, suggestMap, type Suggestion } from './guide';
+import {
+  inside,
+  catalog,
+  layout,
+  placement,
+  progress,
+  type Entity,
+  type Selection,
+  type World,
+} from './model';
 import s from './SpatialMap.module.css';
 
 interface Props {
@@ -22,7 +32,6 @@ interface Props {
   onLoss: () => void;
 }
 
-const formatPct = (v?: number) => (v === undefined ? 'No sample' : v + '%');
 const ms = (v?: number) => (v === undefined ? '—' : formatDurationUs(v * 1000));
 type Navigate = (selection: Selection) => void;
 
@@ -108,88 +117,84 @@ function Inspector({
       )}
       {detail && active && (
         <section>
-          <h3>
-            Instances <span>Entry span p95</span>
-          </h3>
-          {siblings.length < e.instances.length && (
-            <p>
-              Showing {siblings.length} of {e.instances.length}. Select another instance to bring it into
-              view.
-            </p>
-          )}
-          {inventory?.missing.has(e.id) && <p>Some requests have no instance identity.</p>}
-          <div className={s.list}>
-            {e.instances.map((r) => (
-              <button
-                type="button"
-                key={r.key}
-                aria-pressed={active === r}
-                onClick={() => go({ id: e.id, key: r.key, mode: 'placement' })}
-              >
-                <span>{r.label}</span>
-                <b>{ms(r.p95)}</b>
-              </button>
-            ))}
-          </div>
-          {(active.namespace || active.env) && (
-            <p>{[active.env, active.namespace].filter(Boolean).join(' · ')}</p>
-          )}
-          <p>
-            {active.requests.toLocaleString()} requests · {active.errors.toLocaleString()} errors
-          </p>
-          <h3>{active.host || 'Host unknown'}</h3>
-          {!active.hostKey ? (
-            <p>No stable host identity. Shared placement is unavailable.</p>
+          <RuntimeScope entity={e} active={active} go={go} />
+          {active.kube ? (
+            <KubernetesPanel placement={world.placement} view={view} go={go} />
           ) : (
             <>
-              <dl className={s.gauges}>
-                {[
-                  ['Host CPU', active.hostCPU],
-                  ['Host memory', active.memory],
-                  ['Process CPU', active.cpu],
-                ].map(([name, n]) => (
-                  <div key={name}>
-                    <dt>{name}</dt>
-                    <dd>{formatPct(n as number | undefined)}</dd>
-                  </div>
-                ))}
-              </dl>
-              <Button
-                size="sm"
-                variant="secondary"
-                block
-                onClick={() =>
-                  go({ id: e.id, key: active.key, mode: view.mode === 'host' ? 'placement' : 'host' })
-                }
-              >
-                {view.mode === 'host' ? 'Compare instances' : 'Inside host'}
-              </Button>
               <h3>
-                Also on this host <span>{members.length - 1}</span>
+                Instances <span>Entry span p95</span>
               </h3>
-              {members.length > groups[0].visible.length && (
+              {siblings.length < world.placement.scope.length && (
                 <p>
-                  The scene shows {groups[0].visible.length} of {members.length} instances.
+                  Showing {siblings.length} of {world.placement.scope.length}. Select another instance to
+                  bring it into view.
                 </p>
               )}
-              {members.length === 1 && <p>No other instances observed at the same time.</p>}
+              {inventory?.missing.has(e.id) && <p>Some requests have no instance identity.</p>}
               <div className={s.list}>
-                {members
-                  .filter((r) => r !== active)
-                  .map((r) => (
-                    <button
-                      key={r.key}
-                      type="button"
-                      onClick={() => go({ id: r.id, key: r.key, mode: 'host' })}
-                    >
-                      <span>
-                        {r.id}
-                        <small>{r.label}</small>
-                      </span>
-                      <b>{ms(r.p95)}</b>
-                    </button>
-                  ))}
+                {world.placement.scope.map((r) => (
+                  <button
+                    type="button"
+                    key={r.key}
+                    aria-pressed={active === r}
+                    onClick={() => go({ id: e.id, key: r.key, mode: 'placement' })}
+                  >
+                    <span>{r.label}</span>
+                    <b>{ms(r.p95)}</b>
+                  </button>
+                ))}
               </div>
+              {(active.namespace || active.env) && (
+                <p>{[active.env, active.namespace].filter(Boolean).join(' · ')}</p>
+              )}
+              <p>
+                {active.requests.toLocaleString()} requests · {active.errors.toLocaleString()} errors
+              </p>
+              <h3>{active.host || 'Host unknown'}</h3>
+              {!active.hostKey ? (
+                <p>No stable host identity. Shared placement is unavailable.</p>
+              ) : (
+                <>
+                  <Gauges row={active} />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    block
+                    onClick={() =>
+                      go({ id: e.id, key: active.key, mode: view.mode === 'host' ? 'placement' : 'host' })
+                    }
+                  >
+                    {view.mode === 'host' ? 'Compare instances' : 'Inside host'}
+                  </Button>
+                  <h3>
+                    Also on this host <span>{members.length - 1}</span>
+                  </h3>
+                  {members.length > groups[0].visible.length && (
+                    <p>
+                      The scene shows {groups[0].visible.length} of {members.length} instances.
+                    </p>
+                  )}
+                  {members.length === 1 && <p>No other instances observed at the same time.</p>}
+                  <div className={s.list}>
+                    {members
+                      .filter((r) => r !== active)
+                      .map((r) => (
+                        <button
+                          key={r.key}
+                          type="button"
+                          onClick={() => go({ id: r.id, key: r.key, mode: 'host' })}
+                        >
+                          <span>
+                            {r.id}
+                            <small>{r.label}</small>
+                          </span>
+                          <b>{ms(r.p95)}</b>
+                        </button>
+                      ))}
+                  </div>
+                </>
+              )}
             </>
           )}
           {inventory?.metricError && (
@@ -268,6 +273,10 @@ function Viewport({
     engine.current?.play(playing);
   }, [playing]);
   const host = view.mode === 'host';
+  const [labels, setLabels] = useState(false);
+  useEffect(() => {
+    engine.current?.setAllLabels(labels);
+  }, [labels]);
   const active = world.placement.active;
   return (
     <div className={s.viewport}>
@@ -278,6 +287,11 @@ function Viewport({
       />
       <div className={s.pins} ref={pins} />
       <div className={s.controls}>
+        {view.mode === 'services' && world.data.length > 10 && (
+          <Button size="sm" variant="secondary" onClick={() => setLabels(!labels)}>
+            {labels ? 'Focus labels' : 'All labels'}
+          </Button>
+        )}
         <IconButton
           size="sm"
           icon={playing ? Pause : Play}
@@ -299,15 +313,102 @@ function Viewport({
         />
       </div>
       <div className={s.hint}>
-        {host
-          ? active?.host
-          : view.mode === 'placement'
-            ? 'Instance p95 · Host CPU when available'
-            : view.mode === 'callers'
-              ? 'Upstream of ' + view.id
-              : 'Depth follows calls · Dashed links show messaging'}
+        {view.mode === 'pod'
+          ? active?.kube?.pod
+          : host
+            ? active?.host
+            : view.mode === 'placement'
+              ? active?.kube
+                ? active.kube.pod
+                  ? 'Observed placement · Select a pod to inspect it'
+                  : 'Pod identity unavailable · Showing observed instances'
+                : 'Instance p95 · Host CPU when available'
+              : view.mode === 'callers'
+                ? 'Upstream of ' + view.id
+                : 'Drag to orbit · Calls run left to right · Dashed lines show messaging'}
       </div>
     </div>
+  );
+}
+
+function MapSuggestions({
+  world,
+  view,
+  go,
+  undo,
+  paused,
+}: {
+  world: World;
+  view: Selection;
+  go: Navigate;
+  undo?: () => void;
+  paused: boolean;
+}) {
+  const [enabled, setEnabled] = useState(false);
+  const [result, setResult] = useState<{ at: Selection; ideas?: Suggestion[]; failed?: boolean }>();
+  const { id, mode, key, byNode } = view;
+  // A zoom, orbit or slider tick within a stage conveys no new evidence.
+  const at = useMemo(() => ({ id, mode, key, byNode, world }), [id, mode, key, byNode, world]);
+  useEffect(() => {
+    if (!enabled || paused) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void suggestMap(world, at, controller.signal)
+        .then((ideas) => {
+          if (!controller.signal.aborted) setResult({ at, ideas });
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setResult({ at, failed: true });
+        });
+    }, 750);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [world, at, enabled, paused]);
+  const current = enabled && result?.at === at ? result : undefined;
+  const ai = current?.ideas?.length ? current.ideas : null;
+  const ideas = ai ?? suggestions(world, view);
+  return (
+    <>
+      <div className={s.shortcuts}>
+        <strong>
+          <Copilot />
+          Map guide
+        </strong>
+        <div className={s.ideas}>
+          {ideas.map(({ label, target }, i) => (
+            <button type="button" key={i} title={label} onClick={() => go(target)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            setResult(undefined);
+            setEnabled(!enabled);
+          }}
+        >
+          {enabled ? 'Stop AI suggestions' : 'Enable AI suggestions'}
+        </Button>
+        <IconButton size="sm" icon={ArrowLeft} aria-label="Undo navigation" disabled={!undo} onClick={undo} />
+      </div>
+      {enabled && (
+        <p role="status">
+          {ai
+            ? 'Suggested by Copilot'
+            : current?.failed
+              ? 'Copilot unavailable. Showing map data.'
+              : paused
+                ? 'Suggestions paused.'
+                : current
+                  ? 'No new Copilot suggestions. Showing map data.'
+                  : 'Copilot is reviewing this view…'}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -317,7 +418,6 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
   const [error, setError] = useState('');
   const [attempt, retry] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [copilot, setCopilot] = useState(false);
   const [question, setQuestion] = useState('');
   const [notice, setNotice] = useState('');
   const [asking, setAsking] = useState(false);
@@ -330,17 +430,22 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
   );
   const selected = all.find((n) => n.id === requested?.id) ?? all[0];
   const key = requested?.key;
+  const byNode = requested?.byNode;
+  const graph = useMemo(() => (selected ? layout(all, edges, selected) : null), [all, edges, selected]);
   const world = useMemo(
     () =>
-      selected
-        ? { ...layout(all, edges, selected), placement: placement(inventory?.items ?? [], selected, key) }
+      selected && graph
+        ? { ...graph, placement: placement(inventory?.items ?? [], selected, key, byNode) }
         : null,
-    [all, edges, selected, key, inventory],
+    [graph, selected, key, inventory, byNode],
   );
   const active = world?.placement.active;
   const wantsDetail =
     requested?.id === selected?.id &&
-    (requested?.mode === 'placement' || requested?.mode === 'host' || !!requested?.position);
+    (requested?.mode === 'placement' ||
+      requested?.mode === 'host' ||
+      requested?.mode === 'pod' ||
+      requested?.position !== undefined);
   const needLoad = wantsDetail && !selected?.peer && !inventory;
   useEffect(() => {
     if (!needLoad) {
@@ -381,7 +486,7 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
   const view: Selection =
     !requested || requested.id !== selected.id || (wantsDetail && !active)
       ? atOverview
-      : requested.mode === 'host' && !active?.hostKey
+      : (requested.mode === 'host' || requested.mode === 'pod') && inside(active) !== requested.mode
         ? { id: selected.id, mode: 'placement', key }
         : requested;
   const go = (next: Selection) => {
@@ -391,7 +496,10 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
     setRequested(next);
   };
   const position = progress(view);
-  const change = (mode: Selection['mode']) => go({ id: selected.id, mode, key: active?.key });
+  const change = (mode: Selection['mode']) => go({ id: selected.id, mode, key: active?.key, byNode });
+  const deep = inside(active);
+  const kube = active?.kube;
+
   const limited =
     world.data.length < all.length || world.links.length < edges.filter((e) => e.parent !== e.child).length;
   async function ask() {
@@ -436,7 +544,7 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
             aria-label="Explore service"
             selectionMode="single"
             disallowEmptySelection
-            selectedKeys={new Set([view.mode === 'host' ? 'placement' : view.mode])}
+            selectedKeys={new Set([view.mode === 'host' || view.mode === 'pod' ? 'placement' : view.mode])}
             onSelectionChange={(keys) => {
               const mode = [...keys][0];
               if (mode === 'services' || mode === 'callers' || mode === 'placement') change(mode);
@@ -447,60 +555,31 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
               ...(selected.peer ? [] : [{ key: 'placement', text: 'Placement' }]),
             ]}
           />
-          <span className={s.fill} />
-          <IconButton
-            size="sm"
-            icon={ArrowLeft}
-            aria-label="Undo navigation"
-            disabled={!history.current.length}
-            onClick={() => {
-              cancel();
-              setRequested(history.current.pop());
-            }}
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            leadingIcon={Copilot}
-            onClick={() => {
-              cancel();
-              setCopilot(!copilot);
-            }}
-          >
-            Map guide
-          </Button>
+          {kube?.node && kube.pod && view.mode === 'placement' && (
+            <>
+              <span className={s.fill} />
+              <ToggleButtonGroup
+                aria-label="Group pods by"
+                selectionMode="single"
+                disallowEmptySelection
+                selectedKeys={new Set([byNode ? 'nodes' : 'workload'])}
+                onSelectionChange={(keys) =>
+                  go({
+                    id: selected.id,
+                    key: active?.key,
+                    mode: 'placement',
+                    byNode: [...keys][0] === 'nodes',
+                  })
+                }
+                items={[
+                  { key: 'workload', text: 'Workload' },
+                  { key: 'nodes', text: 'Nodes' },
+                ]}
+              />
+            </>
+          )}
         </div>
-        {copilot && (
-          <form
-            className={s.guide}
-            onSubmit={(e) => {
-              e.preventDefault();
-              void ask();
-            }}
-          >
-            <p>
-              Send your question, visible service names and summary metrics to Cribl Copilot to navigate this
-              map. Omit sensitive details.
-            </p>
-            <TextField
-              aria-label="Map question"
-              placeholder="Which service changed most?"
-              value={question}
-              onChange={setQuestion}
-            />
-            {asking ? (
-              <Button type="button" size="sm" variant="secondary" onClick={cancel}>
-                Cancel
-              </Button>
-            ) : (
-              <Button type="submit" size="sm" disabled={!question.trim() || question.length > 500}>
-                Ask Copilot
-              </Button>
-            )}
-            {notice && <p role="status">{notice}</p>}
-          </form>
-        )}
-        {limited && (
+        {limited && !wantsDetail && (
           <p className={s.message}>
             Showing {world.data.length} of {all.length} entities and {world.links.length} links. Pick a
             service to refocus.
@@ -519,6 +598,15 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
               </>
             ) : !active ? (
               'No identifiable instances in this time range.'
+            ) : kube ? (
+              [
+                kube.cluster || (kube.clusterId ? 'Cluster ' + kube.clusterId.slice(0, 8) : ''),
+                kube.namespace,
+                ...kube.owners.map((o) => o.kind + ' ' + o.name),
+                view.mode === 'pod' ? kube.pod : '',
+              ]
+                .filter(Boolean)
+                .join('  ›  ') || 'Kubernetes placement'
             ) : view.mode === 'host' ? (
               world.placement.members.length + ' instances with overlapping observations'
             ) : (
@@ -528,23 +616,26 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
           </div>
         )}
         <Viewport world={world} view={view} go={go} onLoss={onLoss} />
-        {active && (
+        {active && wantsDetail && (
           <div className={s.travel}>
             <button onClick={() => change('services')}>Services</button>
-            <button onClick={() => change('placement')}>Placement</button>
-            {active.hostKey && <button onClick={() => change('host')}>Inside {active.host}</button>}
+            <button onClick={() => change('placement')}>{kube ? 'Kubernetes' : 'Placement'}</button>
+            {deep !== 'placement' && (
+              <button onClick={() => change(deep)}>{kube ? 'Pod details' : 'Inside ' + active.host}</button>
+            )}
             <input
               type="range"
               aria-label="Placement depth"
               min={0}
-              max={active.hostKey ? 100 : 50}
+              max={deep !== 'placement' ? 100 : 50}
               value={position}
               onChange={(event) => {
                 const pos = Number(event.currentTarget.value);
                 go({
                   id: selected.id,
                   key: active.key,
-                  mode: pos < 29 ? 'services' : pos < 73 ? 'placement' : 'host',
+                  mode: pos < 29 ? 'services' : pos < 73 ? 'placement' : deep,
+                  byNode,
                   position: pos,
                 });
               }}
@@ -563,6 +654,55 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
             />
           </div>
         )}
+        <div className={s.guide} role="region" aria-label="Map guide">
+          <MapSuggestions
+            world={world}
+            view={view}
+            go={go}
+            paused={loading || asking || (!!error && wantsDetail)}
+            undo={
+              history.current.length
+                ? () => {
+                    cancel();
+                    setRequested(history.current.pop());
+                  }
+                : undefined
+            }
+          />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void ask();
+            }}
+          >
+            <TextField
+              aria-label="Map question"
+              placeholder={
+                kube && wantsDetail
+                  ? 'Which replica should I inspect?'
+                  : view.mode === 'callers'
+                    ? 'Where did upstream errors increase?'
+                    : 'What changed around this service?'
+              }
+              value={question}
+              onChange={setQuestion}
+            />
+            {asking ? (
+              <Button type="button" size="sm" variant="secondary" onClick={cancel}>
+                Cancel
+              </Button>
+            ) : (
+              <Button type="submit" size="sm" disabled={!question.trim() || question.length > 500}>
+                Ask Copilot
+              </Button>
+            )}
+          </form>
+          <p>
+            AI suggestions send map service names, links and metrics to Copilot as you navigate. Ask Copilot
+            also sends your question.
+          </p>
+          {notice && <p role="status">{notice}</p>}
+        </div>
       </div>
       <Inspector
         entity={selected}

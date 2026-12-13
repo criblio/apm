@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { DependencyEdge, ServiceSummary } from '../../../api/types';
 import { toInventory, residents } from '../../../api/placement';
-import { layout, catalog, stages, MAX_NODES, placement, upstream } from '../model';
+import { layout, catalog, stages, MAX_NODES, inside, placement, upstream } from '../model';
 
 const edge = (parent: string, child: string, kind: DependencyEdge['kind'] = 'rpc'): DependencyEdge => ({
   parent,
@@ -24,8 +24,7 @@ const services = (...ids: string[]) => new Map(ids.map((id) => [id, summary(id)]
 const item = (svc: string, n = 0) => ({
   svc,
   instance_id: svc + '-' + n,
-  cluster_uid: 'cluster',
-  node_name: 'machine',
+  host_id: 'machine',
   first_seen: 4,
   last_seen: 30,
   p95_us: 3000,
@@ -74,9 +73,9 @@ describe('3D service map', () => {
     const rows = [
       item('one'),
       item('two'),
-      { ...item('three'), cluster_uid: 'another' },
+      { ...item('three'), cluster_uid: 'another', node_name: 'machine' },
       { ...item('four'), first_seen: 40, last_seen: 60 },
-      { ...item('five'), cluster_uid: '', host_name: 'machine' },
+      { ...item('five'), host_id: '', host_name: 'machine' },
       { ...item('six'), instance_id: '' },
       { ...item('seven'), scope_env: 'other' },
     ];
@@ -110,6 +109,77 @@ describe('3D service map', () => {
     const p = placement(inventory.items, entity, inventory.items[0].key);
     expect(p.groups[0].visible).toEqual([p.active]);
     expect(entity.instances).toHaveLength(2);
+  });
+  it('uses a wide three-dimensional volume even for a single branching stage', () => {
+    const branches = Array.from({ length: 12 }, (_, i) => 'branch' + i);
+    const edges = branches.map((name) => edge('gateway', name));
+    const all = catalog(services('gateway', ...branches), services(), edges);
+    const { data } = layout(all, edges, all[0]);
+    const layer = data.filter((p) => p.id !== 'gateway');
+    const extent = (d: 'x' | 'y' | 'z') =>
+      Math.max(...layer.map((p) => p[d])) - Math.min(...layer.map((p) => p[d]));
+    expect(extent('x')).toBeGreaterThan(6);
+    expect(extent('y')).toBeGreaterThan(8);
+    expect(extent('z')).toBeGreaterThan(10);
+    expect(data.find((p) => p.id === 'gateway')!.x).toBeLessThan(Math.min(...layer.map((p) => p.x)));
+    expect(layout(all, edges.slice().reverse(), all[1]).data).toEqual(data);
+  });
+
+  it('keeps workload replicas across nodes and rollouts but excludes unrelated pods on the same worker', () => {
+    const base = {
+      ...item('shop'),
+      cluster_uid: 'a',
+      kube_ns: 'sales',
+      scope_ns: 'shop-team',
+      node_name: 'worker1',
+      deployment_name: 'shop',
+      replicaset_name: 'shop-a',
+      pod_uid: 'uid-a',
+      pod_name: 'pod-a',
+    };
+    const inv = toInventory([
+      base,
+      { ...base, container_name: 'sidecar' },
+      { ...base, pod_uid: 'uid-b', pod_name: 'pod-b', replicaset_name: 'shop-b', node_name: 'worker2' },
+      { ...base, svc: 'unrelated' },
+      { ...base, kube_ns: 'dev' },
+      { ...base, cluster_uid: 'b' },
+      { ...base, deployment_name: 'other' },
+      item('shop', 6),
+    ]);
+    const shop = catalog(services('shop'), services(), [], inv).find((e) => e.id === 'shop')!;
+    const active = inv.items.find(
+      (r) =>
+        r.kube?.namespace === 'sales' &&
+        r.kube.clusterId === 'a' &&
+        r.kube.owners[0].name === 'shop' &&
+        r.kube.pod === 'pod-a' &&
+        r.id === 'shop',
+    )!;
+    const p = placement(inv.items, shop, active.key, true);
+    expect(p.byNode).toBe(true);
+    expect(p.scope).toHaveLength(2);
+    expect(p.members).toHaveLength(2);
+    expect(
+      p.members.every(
+        (r) => r.id === shop.id && r.namespace === 'shop-team' && r.kube?.namespace === 'sales',
+      ),
+    ).toBe(true);
+    expect(inside(active)).toBe('pod');
+    expect(p.groups.map((g) => g.main.kube?.node)).toEqual(['worker1', 'worker2']);
+    const native = placement(inv.items, shop, shop.instances.find((r) => !r.kube)!.key);
+    expect(native.members).toHaveLength(1);
+    expect(inside(native.active)).toBe('host');
+  });
+  it('handles a pod without node info and never promotes partial cluster data to a host drill-down', () => {
+    const { items } = toInventory([
+      { svc: 'a', pod_name: 'random-hash', statefulset_name: 'store' },
+      { ...item('b'), node_name: 'node', cluster_uid: 'cluster' },
+    ]);
+    const pod = items.find((r) => r.id === 'a')!;
+    expect(pod.kube?.owners.map((o) => o.kind)).toEqual(['StatefulSet']);
+    expect(inside(pod)).toBe('pod');
+    expect(inside(items.find((r) => r.id === 'b'))).toBe('placement');
   });
   it('bounds dense hosts and preserves a chosen instance in the visible group', () => {
     const inv = toInventory(Array.from({ length: 32 }, (_, i) => item('api', i)));

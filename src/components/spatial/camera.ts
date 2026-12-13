@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Raycaster, Vector2, Vector3, WebGLRenderer } from 'three';
 import { build, palette, type Pin } from './scene.js';
-import { progress, type Selection, type World } from './model';
+import { OVERVIEW_YAW, OVERVIEW_PITCH, progress, type Selection, type World } from './model';
 import s from './SpatialMap.module.css';
 interface Drag {
   start: Vector2;
@@ -14,6 +14,7 @@ interface Drag {
 }
 type Motion = { from: number; to: number; start: number };
 interface Label extends Pin {
+  caption: HTMLElement;
   line?: HTMLElement;
   button: HTMLElement;
   width: number;
@@ -22,6 +23,46 @@ interface Label extends Pin {
 
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+
+// Fit the actual 3D extents, including perspective at the near end of a path.
+// The fit stays fixed during orbit so dragging never changes magnification.
+function framing(points: Vector3[], yaw: number, tilt: number) {
+  const right = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const eye = new Vector3(Math.sin(yaw) * Math.cos(tilt), Math.sin(tilt), Math.cos(yaw) * Math.cos(tilt));
+  const up = eye.clone().cross(right);
+  const center = new Vector3();
+  for (const axis of [right, up, eye]) {
+    const values = points.map((p) => p.dot(axis));
+    center.addScaledVector(axis, (Math.max(...values) + Math.min(...values)) / 2);
+  }
+  const offsets = points.map((p) => p.clone().sub(center));
+  function fit(aspect: number) {
+    const target = center.clone();
+    let span = Math.max(13, 17 / aspect);
+    for (const [axis, scale, padding] of [
+      [right, aspect, 3.4],
+      [up, 1, 3.6],
+    ] as const) {
+      // The nearer end of a wide graph occupies more screen space.
+      // Center between its projected limits without warping world positions.
+      let lo = -Infinity,
+        hi = -Infinity;
+      for (const p of offsets) {
+        const reach = 0.394 * scale * p.dot(eye),
+          position = p.dot(axis);
+        lo = Math.max(lo, reach - position);
+        hi = Math.max(hi, reach + position);
+      }
+      target.addScaledVector(axis, (hi - lo) / 2);
+      span = Math.max(span, (lo + hi + 2 * padding) / scale);
+    }
+    return { center: target, span };
+  }
+  return fit;
+}
+
+const PATH_YAW = 0.49,
+  PATH_PITCH = 0.16;
 
 export function mount(
   canvas: HTMLCanvasElement,
@@ -36,8 +77,11 @@ export function mount(
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const pan = new Vector3();
   const pointers = new Map<number, Vector2>();
+  let showAll = false,
+    hover: string | undefined;
   let current: World | undefined,
     labels: Label[] = [];
+  let sweep = 0;
   let last = 0,
     side = 0,
     turn: Motion | null,
@@ -60,6 +104,7 @@ export function mount(
   }
   // The fixed stages are camera keyframes in one continuous world.
   // Orbit and dolly remain available at intermediate depths.
+  let fleet: ReturnType<typeof framing>, path: ReturnType<typeof framing>;
   function draw() {
     if (!model) return;
     const width = canvas.clientWidth,
@@ -68,23 +113,27 @@ export function mount(
     const t = position;
     const a = clamp(t * 2, 0, 1),
       b = clamp(t * 2 - 1, 0, 1);
-    const center = new Vector3().lerp(model.origin.clone().add(new Vector3(0, 0, 4.9)), a);
-    if (model.destination) center.lerp(model.destination, b);
-    center.lerp(model.mid, side * (1 - a)).add(pan);
     const aspect = width / height;
-    const bounds = model.span;
-    const pathSize = Math.max(
-      11 + bounds.y * 1.15 + bounds.x * 0.22,
-      (bounds.z * 1.13 + bounds.x * 0.5 + 10) / aspect,
-    );
+    const full = fleet(aspect),
+      route = path(aspect);
+    const kube = !!current?.placement.active?.kube;
+    const center = full.center
+      .lerp(route.center, side)
+      .lerp(model.origin.clone().add(kube ? new Vector3(3.1, 0.28, 6.25) : new Vector3(0, 0, 4.9)), a);
+    if (model.destination) center.lerp(model.destination, b);
+    center.add(pan);
     const span = mix(
-      mix(mix(Math.max(22.6, 32 / aspect), pathSize, side), Math.max(13.2, 16 / aspect), a),
+      mix(mix(full.span, route.span, side), Math.max(13.2, (kube ? 22 : 16) / aspect), a),
       Math.max(4.55, 5.3 / aspect),
       b,
     );
     const distance = span / (2 * Math.tan((camera.fov * Math.PI) / 360) * zoomLevel);
-    const yaw = rotation - 1.11 * a * (1 - b) - side * 1.24 * (1 - a);
-    const tilt = clamp(pitch + 0.13 * a * (1 - b) + side * 0.3 * (1 - a), -1.54, 1.54);
+    const yaw = rotation - 1.11 * a * (1 - b) + mix(OVERVIEW_YAW, PATH_YAW, side) * (1 - a);
+    const tilt = clamp(
+      pitch + 0.13 * a * (1 - b) + mix(OVERVIEW_PITCH, PATH_PITCH, side) * (1 - a),
+      -1.54,
+      1.54,
+    );
     camera.aspect = aspect;
     camera.position.set(Math.sin(yaw) * Math.cos(tilt), Math.sin(tilt), Math.cos(yaw) * Math.cos(tilt));
     camera.position.multiplyScalar(distance).add(center);
@@ -95,9 +144,23 @@ export function mount(
     canvas.dataset.depth = String(Math.round(t * 100));
     const boxes: { left: number; right: number; top: number; bottom: number }[] = [];
     const residents: { l: Label; x: number; y: number }[] = [];
+    // A tag must not cover another service or the center of a pod.
+    for (const l of labels) {
+      if (!l.show(t) || l.kind === 'stage' || l.kind === 'resident') continue;
+      const p = l.v.clone().project(camera);
+      if (Math.abs(p.z) > 1) continue;
+      const x = ((p.x + 1) * width) / 2,
+        y = ((1 - p.y) * height) / 2;
+      const r =
+        ((l.r * height * camera.projectionMatrix.elements[5]) /
+          (-2 * l.v.clone().applyMatrix4(camera.matrixWorldInverse).z)) *
+        0.74;
+      boxes.push({ left: x - r, right: x + r, top: y - r, bottom: y + r });
+    }
     for (const l of labels) {
       if (l.line) l.line.hidden = true;
-      if (!l.show(t)) {
+      const background = l.kind === 'service' && l.priority === 2 && current!.data.length > 10 && side < 0.35;
+      if (!l.show(t) || (background && !showAll && hover !== l.name)) {
         l.button.hidden = true;
         continue;
       }
@@ -113,6 +176,7 @@ export function mount(
         residents.push({ l, x, y });
         continue;
       }
+      l.button.style.opacity = background && hover !== l.name ? '0.82' : '1';
       const screenRadius =
         (l.r * height * camera.projectionMatrix.elements[5]) /
         (-2 * l.v.clone().applyMatrix4(camera.matrixWorldInverse).z);
@@ -124,9 +188,10 @@ export function mount(
         right = [x + d + 6, y - h / 2],
         leftOf = [x - d - w - 6, y - h / 2];
       const candidates =
-        l.kind === 'machinePin' && width >= 700
+        (l.kind === 'pod' || l.kind === 'machinePin') && width >= 700
           ? [right, bottom, above, leftOf]
-          : l.kind === 'stage' ||
+          : l.kind === 'controller' ||
+              l.kind === 'stage' ||
               ((l.kind === 'resident' || l.kind === 'machinePin' || l.kind === 'process') &&
                 y < height * 0.36)
             ? [above, bottom, right, leftOf]
@@ -173,8 +238,17 @@ export function mount(
     }
   }
   function measure() {
+    const compact = canvas.clientWidth < 820;
     for (const l of labels) {
       l.button.hidden = false;
+      // Replica and worker names frequently differ only in their suffix.
+      const limit =
+        l.kind === 'pod' ? (compact ? 12 : 16) : l.kind === 'controller' ? (compact ? 19 : 30) : Infinity;
+      const tail = l.kind === 'pod' ? 6 : 10;
+      l.caption.textContent =
+        l.name.length > limit ? l.name.slice(0, limit - tail - 1) + '…' + l.name.slice(-tail) : l.name;
+    }
+    for (const l of labels) {
       l.width = l.button.offsetWidth;
       l.height = l.button.offsetHeight;
     }
@@ -221,7 +295,13 @@ export function mount(
   });
   listen('pointermove', (e) => {
     if (!drag) {
-      canvas.style.cursor = selectAt(e) ? 'pointer' : 'grab';
+      const pick = selectAt(e);
+      canvas.title = pick?.id ?? '';
+      canvas.style.cursor = pick ? 'pointer' : 'grab';
+      if (hover !== pick?.id) {
+        hover = pick?.id;
+        draw();
+      }
       return;
     }
     const p = pointers.get(e.pointerId);
@@ -255,6 +335,12 @@ export function mount(
     }
   }
   listen('pointercancel', release);
+  listen('pointerleave', (e) => {
+    if (hover && !(e.relatedTarget instanceof Node && overlay.contains(e.relatedTarget))) {
+      hover = undefined;
+      draw();
+    }
+  });
   listen('pointerup', release);
   canvas.addEventListener(
     'webglcontextlost',
@@ -278,6 +364,7 @@ export function mount(
   }
   function home() {
     turn = null;
+    sweep = 0;
     side = 0;
     rotation = pitch = 0;
     zoomLevel = 1;
@@ -330,12 +417,18 @@ export function mount(
       if (t === 1) turn = null;
     }
     if (playing) {
-      const elapsed = Math.min(50, time - last);
+      const elapsed = clamp(time - last, 0, 60);
       last = time;
-      if (position === 0) {
-        for (const { curve, spark } of model.traffic)
-          spark.position.copy(curve.getPoint((time % 2400) / 2400));
-      } else rotation += elapsed * 0.00028;
+      for (const { curve, spark } of model.traffic) spark.position.copy(curve.getPoint((time % 2400) / 2400));
+      // Gentle parallax reveals branch depth without reversing the direction
+      // of the calls. Leave the camera still during a gesture or stage change.
+      if (!drag && !turn && !travel) {
+        if (position === 0) {
+          const next = sweep + elapsed * 0.00055;
+          rotation += 0.42 * (Math.sin(next) - Math.sin(sweep));
+          sweep = next;
+        } else rotation += elapsed * 0.00028;
+      }
     }
     draw();
     request();
@@ -357,7 +450,6 @@ export function mount(
     const key = document.createElement('i');
     button.style.setProperty('--tone', l.tone);
     const caption = document.createElement('span');
-    caption.textContent = l.name;
     button.append(key, caption);
     if (l.extra) {
       const metric = document.createElement('b');
@@ -371,7 +463,7 @@ export function mount(
       overlay.append(line);
     }
     overlay.append(button);
-    return { ...l, button, line, width: 0, height: 0 };
+    return { ...l, button, caption, line, width: 0, height: 0 };
   }
   function show(data: World, state: Selection) {
     const target = progress(state) / 100;
@@ -382,6 +474,8 @@ export function mount(
       model?.dispose();
       overlay.replaceChildren();
       model = build(data, state, palette(canvas));
+      fleet = framing(model.fleet, OVERVIEW_YAW, OVERVIEW_PITCH);
+      path = framing(model.path, PATH_YAW, PATH_PITCH);
       labels = model.labels.sort((a, b) => b.priority - a.priority).map(label);
       for (const { spark } of model.traffic) spark.visible = playing;
     }
@@ -426,6 +520,7 @@ export function mount(
   }
   function play(enabled: boolean) {
     playing = enabled;
+    last = performance.now();
     for (const { spark } of model?.traffic || []) spark.visible = playing;
     draw();
     request();
@@ -440,6 +535,10 @@ export function mount(
   return {
     show,
     reset,
+    setAllLabels(value: boolean) {
+      showAll = value;
+      draw();
+    },
     zoom,
     play,
     destroy() {

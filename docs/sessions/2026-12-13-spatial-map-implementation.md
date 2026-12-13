@@ -1,30 +1,35 @@
-# Exploring the service map in three dimensions
+# A service map with an infrastructure drill-down
 
-The default view in APM 0.20.0 follows the [second prototype](https://github.com/criblio/apm/blob/d5d50baa0d78ee7808c374cbe86e24b2eead31f8/docs/sessions/2026-12-13-spatial-service-map.md). These captures use the candidate assets in the staging Cribl iframe with live demo telemetry. The browser supplied the shell's theme messages for the light and dark checks.
+APM 0.20.1 extends the [second prototype](https://github.com/criblio/apm/blob/d5d50baa0d78ee7808c374cbe86e24b2eead31f8/docs/sessions/2026-12-13-spatial-service-map.md). These images show the candidate loaded in the staging iframe with live OpenTelemetry demo data. The browser supplied the shell's theme messages for the light and dark checks.
 
-## Find the affected service
+## Follow a call
 
-Open **Service Map**. Choose a node or use the picker to see request count, error rate, p95, the prior window, and the measured dependencies. The selected service's callers are highlighted. Health uses the same comparison as the rest of APM. Database peers show client observations.
+Open **Service Map** and select a service. X follows the dependency stages. Branches spread around that axis, with cycles grouped into a stage. The opening camera looks across the graph at an angle. Drag to orbit, shift-drag to pan, scroll or pinch to zoom. Focus the canvas to use the arrow keys, plus, minus and Home. **Play** reveals depth with a gentle sweep. Motion starts paused and the camera respects reduced motion.
 
-![Service overview with the upstream route to payment highlighted](screenshots/2026-12-13-spatial-map-implementation/host-map.png)
+![A wide view of callers and dependencies for frontend](screenshots/2026-12-13-spatial-map-implementation/host-map.png)
 
-Choose **Callers** to look along the call path. Depth represents dependency stages. Cycles share a stage. These edges summarize observed calls across a window and cannot prove causation or a single trace's execution order.
+Dense views prioritize labels on the selected path, direct dependencies and services with health changes. Use **All labels** to see more names, or use the picker to reach any entity. **Callers** isolates the upstream path. Edges summarize observations over a window. They cannot establish causation or a single trace's order. Database peer latency is measured at the caller.
 
-![A rotated view of the upstream path in Capra dark mode](screenshots/2026-12-13-spatial-map-implementation/host-callers.png)
+![Upstream call stages in the dark shell theme](screenshots/2026-12-13-spatial-map-implementation/host-callers.png)
 
-Drag to orbit, shift-drag to pan and scroll or pinch to zoom. Focus the canvas to use the arrow keys, plus, minus and Home. Motion starts paused and the camera respects reduced motion. Graph and Isometric still accept their previous URLs. Graph handles WebGL 2 failure.
+## Locate a workload
 
-## Follow an instance
+**Placement** starts two cancellable Search reads for entry spans and utilization. The service summary uses RED metrics and instance p95 uses entry spans. When resource attributes identify Kubernetes, the map follows the service's reported cluster, namespace, controllers, pods and container or process observations. A scope picker appears for multiple deployments or mixed runtimes. Controller identities come from [OpenTelemetry Kubernetes resource attributes](https://opentelemetry.io/docs/specs/semconv/resource/k8s/). Pod names are never parsed to infer ownership.
 
-**Placement** starts two cancellable Search reads for entry spans and optional utilization ratios. The depth slider moves between service, instance and host. The service summary uses RED metrics while instance p95 uses observed entry spans, so the values can differ. A PID appears only when telemetry reports one.
+**Workload** groups pods by their reported controller. **Nodes** regroups the same pods by scheduling node. For frontend in this sample, two workers carried three observed pods. **Inside pod** only shows observations from this service and pod. Missing container metadata stays unknown. A pod name alone cannot join two observations. The map is limited to resources seen in telemetry during the chosen window.
 
-**Inside host** shows other instances with overlapping first-to-last observations on that machine. The map requires a host ID, node UID or cluster UID with node name, scoped by environment. A bare hostname or PID cannot establish shared placement. This shows possible co-residency. Background processes without entry spans may be missing. Missing or ambiguous gauges display **No sample**. The demo did not supply matching utilization in these captures.
+![Three frontend pods across two Kubernetes nodes](screenshots/2026-12-13-spatial-map-implementation/host-residents.png)
 
-![Placement for payment and other instances observed on the same host](screenshots/2026-12-13-spatial-map-implementation/host-residents.png)
+Outside Kubernetes, **Inside host** shows other host instances with overlapping first-to-last observations. A bare hostname or PID cannot establish shared placement. Missing or ambiguous gauges stay unavailable. The demo returned no matching utilization ratios during these checks.
 
-## Bounds and validation
+## Decide where to go next
 
-- The scene shows up to 32 entities and 80 links, prioritizing the selected service and its neighborhood. Use the picker to refocus. Each placement read keeps up to 1,000 groups and signals truncation. The scene compares up to three instances and shows up to twelve inside a host. Use the inspector to select others.
-- **Map guide** uses the Investigator's client transport. Submitting a question sends its text, visible service names and summary measurements to Cribl Copilot. Host IDs, process IDs, pod names and raw spans stay out of the generated context. The only accepted result is a single validated navigation action. Undo, manual navigation and cancellation remain local. Tests used simulated responses and sent no live questions.
-- Three.js loads in a separate chunk when a populated 3D view opens. The renderer creates geometry and textures locally. The lazy JavaScript measured 153.33 kB gzipped. The local archive grew from 1,517,907 bytes for 0.19.9 to 1,666,292 for 0.20.0, about 145 KiB. Vite still warns about chunks over 500 kB before compression.
-- Node 24 verification passed 613 unit tests, lint, type checking, build, audit, static security and package inspection. Browser checks cover both themes, keyboard navigation, placement on demand, denied and empty results, replicas, Copilot navigation and WebGL loss. Staging preview showed 20 entities and hosts with up to 12 visible instances. No new permissions, saved searches, external proxies or backend handlers are needed.
+**Map guide** sits below the viewport. Its suggestions use nearby calls, service health, observed errors and differences among replicas. Raw error counts on an edge are observations, independent of the alert threshold.
+
+**Enable AI suggestions** opts into fresh suggestions as the selection or stage changes. Copilot receives map service names, relationships, health, summary metrics and opaque references for placement. Camera motion alone triggers no request. The client cancels stale responses and validates proposed destinations. Suggestions never move the camera on their own. **Ask Copilot** adds the user's question and can execute one validated navigation action. **Undo** returns to the prior position. The generated context excludes raw spans, host and pod names, PIDs and Kubernetes identifiers.
+
+## Limits and validation
+
+- The picker covers the inventory. The scene focuses on 32 entities and 80 links. Each placement read keeps up to 1,000 groups and signals truncation. The scene compares up to six Kubernetes pods or three native instances, with up to twelve observations at the deepest level. Use the inspector to refocus.
+- Three.js loads separately with the populated 3D view. The lazy JavaScript measured 158 kB gzipped. Geometry and textures are generated locally. Graph and Isometric preserve their links. Graph handles WebGL 2 failure.
+- Node 24 verification passed lint, type checking, 619 unit tests, 20 browser tests, build, static security and archive inspection. The tests cover geometry, overlapping and missing identities, mixed runtimes, opt-in, navigation and cancellation. Copilot responses were simulated. No staging telemetry was sent to an AI model during validation.

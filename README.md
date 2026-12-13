@@ -80,14 +80,21 @@ the unit you drill into from the Alerts page.
   RED charts, top operations, instances, and spotlight diffs.
 - **Service Map** shows parent/child calls, messaging edges and database
   peers observed on client spans. Peer latency is measured at the caller.
-  The default 3D view follows calls through the stack. Select **Callers**
-  to trace an upstream path, then **Placement** to inspect observed
-  instances and their hosts. **Inside host** shows instances whose
-  observation windows overlap. Graph and Isometric remain available.
-  Browsers without WebGL 2 open Graph automatically.
-  **Map guide** sends your question, visible service names and aggregate
-  measurements to Cribl Copilot when you choose **Ask Copilot**. It can
-  perform one reversible navigation action.
+  The default **3D** view spreads call stages horizontally and separates
+  branches in depth. Drag to orbit or use **Play**. **Callers** isolates
+  the upstream path. Graph and Isometric remain available. Browsers
+  without WebGL 2 open Graph automatically.
+  - **Placement** uses observed Kubernetes attributes when available.
+    Choose a workload and switch between **Workload** and **Nodes** to
+    see where that service's pods run. **Inside pod** shows the selected
+    service's container and process observations. Outside Kubernetes,
+    **Inside host** shows instances with overlapping observation windows.
+  - **Map guide** ranks nearby evidence at the bottom of the view.
+    **Enable AI suggestions** shares map service names, call relationships
+    and aggregate metrics with Cribl Copilot as you navigate, until stopped
+    or you leave the map. Choose a suggestion to follow it. **Ask Copilot**
+    sends this context and your question for a single navigation action.
+    Both forms of navigation support Undo.
 - **Traces** supports attribute filters, session grouping, waterfall details
   and structural comparison between traces.
 - **Logs / Metrics** supports service-scoped log search and metric discovery

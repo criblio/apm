@@ -20,7 +20,7 @@ import {
 } from 'three';
 import { needsAttention } from '../../utils/health';
 import { formatDurationUs } from '../../utils/spans';
-import type { Positioned, Selection, World } from './model';
+import { inside, processLabel, type Positioned, type Selection, type World } from './model';
 
 type Visible = (t: number) => boolean;
 export interface Pin {
@@ -310,16 +310,17 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
   }
   for (const [d, members] of stages) {
     const xs = members.map((e) => e.x),
-      ys = members.map((e) => e.y);
+      ys = members.map((e) => e.y),
+      zs = members.map((e) => e.z);
     const x = (Math.min(...xs) + Math.max(...xs)) / 2;
     const y = (Math.min(...ys) + Math.max(...ys)) / 2;
-    const z = point(members[0]).z;
-    const rx = 2.4 + Math.max(...xs) - x,
+    const z = (Math.min(...zs) + Math.max(...zs)) / 2;
+    const rx = 2.4 + Math.max(...zs) - z,
       ry = 2.4 + Math.max(...ys) - y;
     const enabled = members.includes(selected);
     const hue = enabled ? colors.primary : colors.line;
     const center = vec(x, y, z);
-    const normal = vec(0, 0, 1);
+    const normal = vec(1, 0, 0);
     const plane = ring(orbits, center, 0, 1, hue, light ? 0.055 : 0.065, normal);
     plane.renderOrder = -2;
     plane.scale.set(rx, ry, 1);
@@ -337,24 +338,26 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
   const coords = new Map(data.map((e) => [e.id, point(e)]));
   for (const { parent, child, kind } of links) {
     const hot = route.has(parent) && route.has(child);
+    const outbound = parent === selected.id;
 
     const a = coords.get(parent)!,
       b = coords.get(child)!;
-    const curve = new CubicBezierCurve3(a, offset(a, 0, 0.5, 1.8), offset(b, 0, 0.5, -1.8), b);
-    const tone = kind === 'database' ? colors.peer : hot ? colors.primary : colors.line;
+    const reach = Math.min(4, Math.max(1.1, Math.abs(b.x - a.x) * 0.38));
+    const curve = new CubicBezierCurve3(a, offset(a, reach, 0, 0.55), offset(b, -reach, 0, -0.55), b);
+    const tone = kind === 'database' ? colors.peer : hot || outbound ? colors.primary : colors.line;
     strand(
       hot ? overview : context,
       curve,
       tone,
-      hot ? 0.049 : 0.024,
-      hot ? 1 : 0.68,
+      hot ? 0.067 : outbound ? 0.05 : 0.029,
+      hot ? 1 : outbound ? 0.8 : 0.47,
       true,
       kind === 'messaging',
     );
     if (hot) motion(overview, curve, colors.pale);
   }
   const paths: { curve: CubicBezierCurve3; pos: Group }[] = [];
-  const sizeOf = (e: Positioned) => (e.peer ? 0.73 : 1.06);
+  const sizeOf = (e: Positioned) => (e.peer ? 0.85 : e === selected ? 1.43 : 1.16);
   const frame = new Mesh(
     new IcosahedronGeometry(0.65, 1),
     new MeshBasicMaterial({ color: tint(selected), transparent: true, wireframe: true, opacity: 0.42 }),
@@ -366,11 +369,13 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
   ring(strands, origin, 1.37, 0.046, tint(selected), 0.94, iris, 1.36, 3.4);
   // Each core has exactly one position as the camera travels between
   // service membership and runtime placement.
-  const { active, siblings, groups } = world.placement;
+  const { active, siblings, groups, byNode } = world.placement;
   const start = (e: Positioned, i: number, count: number) => {
     const theta = (tau * i) / count;
     return offset(point(e), 0.42 * Math.cos(theta), 0.48 * Math.sin(theta), -0.21 * Math.cos(theta));
   };
+  const neighborhood = new Set(route);
+  for (const e of links) if (e.parent === selected.id) neighborhood.add(e.child);
   for (const e of data) {
     const chosen = e.id === view.id;
     const v = coords.get(e.id)!;
@@ -394,106 +399,205 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
         tone,
         extra: summary && (chosen || needsAttention(e.bucket)) ? formatDurationUs(summary.p95Us) : '',
         active: chosen,
-        priority: chosen ? 12 : needsAttention(e.bucket) ? 9 : route.has(e.id) ? 7 : 2,
+        priority: chosen ? 12 : needsAttention(e.bucket) ? 9 : neighborhood.has(e.id) ? 7 : 2,
         kind: 'service',
       },
     );
   }
 
   let destination: Vector3 | undefined;
-  for (const [index, { main, focused, visible }] of groups.entries()) {
-    const picked = main === active;
-    const slot = index === 0 ? 0 : index === 1 ? 1 : -1;
-    const host =
-      groups.length === 2
-        ? offset(origin, slot ? -0.9 : 1.7, slot ? 2.35 : -2.35, 9.45)
-        : slot === 0
-          ? offset(origin, 2.7, 0, 10.2)
-          : offset(origin, -1.4, slot * 3.15, 9.2);
-    if (picked) destination = host;
-    const shade = main.hostKey ? colors.host : colors.line;
-    const group = layer((t) => smooth(0.16, 0.4, t) * (picked ? 1 : 1 - smooth(0.59, 0.83, t)));
-    if (main.hostKey) {
-      boundary(group, host, 1.34, shade);
-      const normal = vec(-0.48, 0.1, 0.89);
-      ring(group, host, 1.49, 0.054, shade, 0.25, normal);
-      if (main.hostCPU !== undefined && main.hostCPU > 0) {
-        const arc = (tau * main.hostCPU) / 100;
-        ring(group, host, 1.49, 0.054, shade, 0.95, normal, arc, Math.PI / 2 - arc);
-      }
-      target(host, 1.34, { id: main.id, key: main.key, mode: 'host' }, (t) => t >= 0.29 && t < 0.73, {
-        name: main.host,
-        tone: shade,
-        extra: main.hostCPU === undefined ? undefined : main.hostCPU + '% CPU',
-        priority: picked ? 11 : 8,
-        kind: 'machinePin',
-      });
-    } else {
-      // No host identity. Stop at the instance without inventing a machine.
+  if (active?.kube) {
+    // The middle column is either observed controllers OR scheduling nodes.
+    // They describe different relationships and never imply node ownership.
+    const at = (forward: number, height: number, depth: number) =>
+      offset(origin, 0.445 * forward - 0.895 * depth, height + 0.28, 0.895 * forward + 0.445 * depth);
+    const hubs = new Map<string, Vector3>();
+    const owners = groups.map(({ main }) => {
+      const k = main.kube!;
+      const owner = k.owners.at(-1);
+      if (byNode) return k.node ? { key: main.hostKey || main.key, name: 'Node · ' + k.node } : null;
+      return owner
+        ? { key: owner.kind + (owner.uid || owner.name), name: owner.kind + ' · ' + owner.name }
+        : null;
+    });
+    const unique = new Map(owners.flatMap((o) => (o ? [[o.key, o.name] as const] : [])));
+    const offsetRow = (i: number, n: number) => ((n - 1) / 2 - i) * Math.min(3.45, 8 / Math.max(1, n - 1));
+    function connect(a: Vector3, b: Vector3, tone: string, hot: boolean) {
+      const curve = new CubicBezierCurve3(a, offset(a, 0.5, 0, 1.85), offset(b, -0.5, 0, -1.85), b);
+      strand(strands, curve, tone, hot ? 0.052 : 0.034, hot ? 1 : 0.68);
+      if (hot) motion(strands, curve, colors.pale);
+    }
+    for (const [i, [key, name]] of [...unique].entries()) {
+      const hub = at(6.6, offsetRow(i, unique.size), i % 2 ? -0.85 : 0.85);
+      hubs.set(key, hub);
+      const tone = byNode ? colors.host : colors.primary;
+      connect(origin, hub, tone, owners[siblings.indexOf(active)]?.key === key);
+      on(strands, new Mesh(diamond, flat(tone, 0.26)), hub, 0.67, 2);
+      on(
+        strands,
+        new Mesh(
+          diamond,
+          new MeshBasicMaterial({ color: tone, transparent: true, opacity: 0.73, wireframe: true }),
+        ),
+        hub,
+        0.68,
+        3,
+      );
       labels.push({
-        name: 'Host unknown',
-        tone: shade,
-        v: host,
-        r: 0.13,
-        priority: 5,
-        kind: 'unknown',
+        name,
+        kind: 'controller',
+        r: 0.7,
+        v: hub,
+        priority: 9,
+        tone,
         show: (t) => t >= 0.29 && t < 0.73,
       });
     }
-    for (const [i, r] of visible.entries()) {
-      const isSource = focused.includes(r);
-      const theta = 1.03 + (tau * i) / visible.length;
-      const end =
-        visible.length === 1
-          ? host
-          : offset(host, 0.83 * Math.cos(theta), 0.83 * Math.sin(theta), i % 2 ? 0.39 : -0.39);
-      const tone = r === active ? tint(selected) : colors.primary;
-      const pos = core(
-        isSource ? (r === active ? tracked : selectedShell) : group,
-        end,
-        visible.length > 6 ? 0.16 : 0.24,
-        tone,
-        r === active,
+    for (const [i, { main, visible }] of groups.entries()) {
+      const kube = main.kube!;
+      const selectedPod = main === active;
+      const two = groups.length > 3;
+      const pod = at(
+        two ? (i % 2 ? 15.1 : 10.7) : 13.4,
+        offsetRow(two ? Math.floor(i / 2) : i, two ? Math.ceil(groups.length / 2) : groups.length),
+        i % 2 ? -1.9 : 1.1,
       );
-      const action: Selection = { id: r.id, key: r.key, mode: r.hostKey ? 'host' : 'placement' };
-      if (isSource) {
-        const j = siblings.indexOf(r);
-        const a = start(selected, j, siblings.length);
-        const bend =
-          groups.length === 1 && siblings.length > 1 ? (j === 0 ? 0 : j === 1 ? 3 : -3) : slot * 1.5;
-        const curve = new CubicBezierCurve3(
-          a,
-          offset(a, -0.36, bend, 3.65),
-          offset(end, -0.74, bend * 0.55, -3.65),
-          end,
-        );
-        paths.push({ curve, pos });
-        strand(strands, curve, tone, r === active ? 0.054 : 0.027, 1);
-        if (r === active) strand(strands, curve, tone, 0.148, 0.16);
-        target(pos.position, 0.44, action, (t) => t >= 0.29 && t < 0.73, {
-          name: r.label,
+      const owner = owners[i];
+      const tone = selectedPod ? tint(selected) : colors.primary;
+      connect(owner ? hubs.get(owner.key)! : origin, pod, tone, selectedPod);
+      const g = layer((t) => smooth(0.15, 0.4, t) * (selectedPod ? 1 : 1 - smooth(0.54, 0.8, t)));
+      const r = two ? 1.04 : 1.24;
+      boundary(g, pod, r, tone, selectedPod);
+      if (selectedPod && kube.pod) destination = pod;
+      const label = kube.pod || main.label;
+      target(
+        pod,
+        r,
+        { id: main.id, mode: inside(main), key: main.key, byNode },
+        (t) => t >= 0.29 && t < 0.73,
+        {
+          name: label,
+          kind: kube.pod ? 'pod' : 'process',
+          priority: selectedPod ? 14 : 11,
           tone,
-          active: r === active,
-          extra: r.p95 === undefined ? undefined : formatDurationUs(r.p95 * 1000),
-          priority: r === active ? 14 : 9,
-          kind: 'process',
+          active: selectedPod,
+          extra:
+            main.p95 !== undefined && visible.length === 1 ? formatDurationUs(main.p95 * 1000) : undefined,
+        },
+      );
+      for (const [j, item] of visible.entries()) {
+        const angle = (tau * j) / visible.length + 0.5;
+        const p =
+          visible.length === 1
+            ? pod
+            : offset(pod, 0.64 * Math.cos(angle), 0.64 * Math.sin(angle), j % 2 ? 0.26 : -0.26);
+        const color = item === active ? tone : colors.primary;
+        core(g, p, visible.length > 6 ? 0.14 : 0.23, color, item === active);
+        if (selectedPod && kube.pod)
+          target(p, 0.23, { id: item.id, key: item.key, mode: 'pod', byNode }, (t) => t >= 0.73, {
+            name: processLabel(item),
+            kind: 'resident',
+            tone: color,
+            priority: 12,
+            active: item === active,
+            extra: item.p95 === undefined ? undefined : formatDurationUs(item.p95 * 1000),
+          });
+      }
+    }
+  } else
+    for (const [index, { main, focused, visible }] of groups.entries()) {
+      const picked = main === active;
+      const slot = index === 0 ? 0 : index === 1 ? 1 : -1;
+      const host =
+        groups.length === 2
+          ? offset(origin, slot ? -0.9 : 1.7, slot ? 2.35 : -2.35, 9.45)
+          : slot === 0
+            ? offset(origin, 2.7, 0, 10.2)
+            : offset(origin, -1.4, slot * 3.15, 9.2);
+      if (picked) destination = host;
+      const shade = main.hostKey ? colors.host : colors.line;
+      const group = layer((t) => smooth(0.16, 0.4, t) * (picked ? 1 : 1 - smooth(0.59, 0.83, t)));
+      if (main.hostKey) {
+        boundary(group, host, 1.34, shade);
+        const normal = vec(-0.48, 0.1, 0.89);
+        ring(group, host, 1.49, 0.054, shade, 0.25, normal);
+        if (main.hostCPU !== undefined && main.hostCPU > 0) {
+          const arc = (tau * main.hostCPU) / 100;
+          ring(group, host, 1.49, 0.054, shade, 0.95, normal, arc, Math.PI / 2 - arc);
+        }
+        target(host, 1.34, { id: main.id, key: main.key, mode: 'host' }, (t) => t >= 0.29 && t < 0.73, {
+          name: main.host,
+          tone: shade,
+          extra: main.hostCPU === undefined ? undefined : main.hostCPU + '% CPU',
+          priority: picked ? 11 : 8,
+          kind: 'machinePin',
+        });
+      } else {
+        // No host identity. Stop at the instance without inventing a machine.
+        labels.push({
+          name: 'Host unknown',
+          tone: shade,
+          v: host,
+          r: 0.13,
+          priority: 5,
+          kind: 'unknown',
+          show: (t) => t >= 0.29 && t < 0.73,
         });
       }
-      if (picked)
-        target(pos.position, 0.25, action, (t) => t >= 0.73, {
-          name: visible.some((other) => other !== r && other.id === r.id)
-            ? r.label.startsWith(r.id)
-              ? r.label
-              : r.id + ' · ' + r.label
-            : r.id,
+      for (const [i, r] of visible.entries()) {
+        const isSource = focused.includes(r);
+        const theta = 1.03 + (tau * i) / visible.length;
+        const end =
+          visible.length === 1
+            ? host
+            : offset(host, 0.83 * Math.cos(theta), 0.83 * Math.sin(theta), i % 2 ? 0.39 : -0.39);
+        const tone = r === active ? tint(selected) : colors.primary;
+        const pos = core(
+          isSource ? (r === active ? tracked : selectedShell) : group,
+          end,
+          visible.length > 6 ? 0.16 : 0.24,
           tone,
-          active: r === active,
-          extra: r.cpu === undefined ? undefined : r.cpu + '% CPU',
-          priority: r === active ? 14 : 10,
-          kind: 'resident',
-        });
+          r === active,
+        );
+        const action: Selection = { id: r.id, key: r.key, mode: r.hostKey ? 'host' : 'placement' };
+        if (isSource) {
+          const j = siblings.indexOf(r);
+          const a = start(selected, j, siblings.length);
+          const bend =
+            groups.length === 1 && siblings.length > 1 ? (j === 0 ? 0 : j === 1 ? 3 : -3) : slot * 1.5;
+          const curve = new CubicBezierCurve3(
+            a,
+            offset(a, -0.36, bend, 3.65),
+            offset(end, -0.74, bend * 0.55, -3.65),
+            end,
+          );
+          paths.push({ curve, pos });
+          strand(strands, curve, tone, r === active ? 0.054 : 0.027, 1);
+          if (r === active) strand(strands, curve, tone, 0.148, 0.16);
+          target(pos.position, 0.44, action, (t) => t >= 0.29 && t < 0.73, {
+            name: r.label,
+            tone,
+            active: r === active,
+            extra: r.p95 === undefined ? undefined : formatDurationUs(r.p95 * 1000),
+            priority: r === active ? 14 : 9,
+            kind: 'process',
+          });
+        }
+        if (picked)
+          target(pos.position, 0.25, action, (t) => t >= 0.73, {
+            name: visible.some((other) => other !== r && other.id === r.id)
+              ? r.label.startsWith(r.id)
+                ? r.label
+                : r.id + ' · ' + r.label
+              : r.id,
+            tone,
+            active: r === active,
+            extra: r.cpu === undefined ? undefined : r.cpu + '% CPU',
+            priority: r === active ? 14 : 10,
+            kind: 'resident',
+          });
+      }
     }
-  }
   for (const [g] of layers)
     g.traverse((o) => {
       if (o instanceof Mesh || o instanceof Sprite) o.userData.alpha = o.material.opacity;
@@ -532,14 +636,10 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
     scene.traverse(collect);
     for (const resource of resources) resource.dispose();
   }
-  const bounds = [...route].map((id) => coords.get(id)!);
-  const low = bounds.reduce((v, p) => v.min(p), bounds[0].clone());
-  const high = bounds.reduce((v, p) => v.max(p), bounds[0].clone());
-  const span = high.clone().sub(low);
   return {
     scene,
-    mid: low.lerp(high, 0.5),
-    span,
+    fleet: [...coords.values()],
+    path: [...route].map((id) => coords.get(id)!),
     origin,
     destination,
     labels,

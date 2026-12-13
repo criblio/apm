@@ -1,4 +1,3 @@
-import { forceSimulation, forceX, forceY, forceLink, forceCollide, forceManyBody } from 'd3-force';
 import type { DependencyEdge, ServiceSummary } from '../../api/types';
 import { MIN_BASELINE_REQUESTS, serviceHealth, needsAttention, type HealthBucket } from '../../utils/health';
 import { overlap, residents, type Instance, type Inventory } from '../../api/placement';
@@ -6,12 +5,15 @@ import { overlap, residents, type Instance, type Inventory } from '../../api/pla
 export interface Selection {
   id: string;
   key?: string;
-  mode: 'services' | 'callers' | 'placement' | 'host';
+  mode: 'services' | 'callers' | 'placement' | 'host' | 'pod';
+  byNode?: boolean;
   position?: number;
 }
 
 export function progress(view: Selection) {
-  return view.position ?? (view.mode === 'host' ? 100 : view.mode === 'placement' ? 50 : 0);
+  return (
+    view.position ?? (view.mode === 'host' || view.mode === 'pod' ? 100 : view.mode === 'placement' ? 50 : 0)
+  );
 }
 export interface Entity {
   id: string;
@@ -121,7 +123,6 @@ export function layout(all: Entity[], edges: DependencyEdge[], selected: Entity)
   );
   const depth = stages([...visible], candidates);
   const maxDepth = Math.max(...depth.values(), 0);
-  const max = maxDepth || 1;
   const links = candidates
     .sort(
       (a, b) =>
@@ -133,86 +134,162 @@ export function layout(all: Entity[], edges: DependencyEdge[], selected: Entity)
     .slice(0, MAX_LINKS);
   const route = upstream(selected.id, links);
   nodes.sort((a, b) => depth.get(a.id)! - depth.get(b.id)! || a.id.localeCompare(b.id));
-  // Seed in dependency order and relax once. Paint and camera changes
-  // never restart the simulation. Keep the layout independent of edge order.
-  const points = nodes.map((e, i) => ({
-    id: e.id,
-    x: (depth.get(e.id)! / max - 0.5) * 20,
-    y: Math.sin(2.4 * i) * 7,
-  }));
-  const pairs = candidates
-    .map((e) => ({ source: e.parent, target: e.child }))
-    .sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target));
-  forceSimulation(points)
-    .force('x', forceX<(typeof points)[number]>((p) => (depth.get(p.id)! / max - 0.5) * 20).strength(0.22))
-    .force('y', forceY(0).strength(0.1))
-    .force(
-      'calls',
-      forceLink<(typeof points)[number], (typeof pairs)[number]>(pairs)
-        .id((p) => p.id)
-        .distance(5.2)
-        .strength(0.22),
-    )
-    .force('charge', forceManyBody().strength(-2))
-    .force('spacing', forceCollide(2.35).iterations(3))
-    .stop()
-    .tick(110);
-  function fit(axis: 'x' | 'y', limit: number) {
-    const values = points.map((p) => p[axis]);
-    const lo = Math.min(...values),
-      hi = Math.max(...values);
-    return (n: number) => (n - (hi + lo) / 2) * Math.min(1.35, limit / Math.max(1, hi - lo));
-  }
-  const fx = fit('x', 23),
-    fy = fit('y', 14);
-  // Normalizing a tall or wide layout can undo collision spacing. Separate
-  // projected centers again inside the initial camera's safe area for labels.
-  const projected = points.map((p) => ({ x: fx(p.x), y: fy(p.y) }));
-  for (let pass = 0; pass < 24; pass++) {
-    for (const [i, p] of projected.entries()) {
-      for (let j = 0; j < i; j++) {
-        const q = projected[j];
-        const dx = p.x - q.x,
-          dy = p.y - q.y;
-        const distance = Math.hypot(dx, dy);
-        if (distance >= 4.4) continue;
-        const push = (4.4 - distance) / 2;
-        const x = distance ? (push * dx) / distance : push,
-          y = distance ? (push * dy) / distance : 0;
-        p.x += x;
-        p.y += y;
-        q.x -= x;
-        q.y -= y;
-      }
-    }
-    for (const p of projected) {
-      p.x = Math.max(-12, Math.min(12, p.x));
-      p.y = Math.max(-7.6, Math.min(7.6, p.y));
-    }
-  }
-  const data = nodes.map((node, i) => {
-    const level = depth.get(node.id)!;
-    const z = maxDepth ? (level / max - 0.5) * Math.min(10, maxDepth * 3.2) : 0;
-    const perspective = 1 - z / 29;
-    return { ...node, x: projected[i].x * perspective, y: projected[i].y * perspective, z, level };
-  });
+  const data = spreadBranches(nodes, depth, maxDepth, candidates);
   return { data, links, route };
 }
 
+// X follows the dependency order. Branches occupy different azimuths and
+// radii around that axis. Keep the initial camera oblique so depth is visible
+// before the first orbit. Only the bounded, deterministic layout runs here.
+export const OVERVIEW_YAW = -0.42;
+export const OVERVIEW_PITCH = 0.32;
+function spreadBranches(
+  nodes: Entity[],
+  depth: Map<string, number>,
+  levels: number,
+  edges: DependencyEdge[],
+) {
+  const degree = new Map<string, number>();
+  for (const e of edges) for (const id of [e.parent, e.child]) degree.set(id, (degree.get(id) ?? 0) + 1);
+  const stages = new Map<number, Entity[]>();
+  for (const n of nodes) {
+    const level = depth.get(n.id)!;
+    if (!stages.has(level)) stages.set(level, []);
+    stages.get(level)!.push(n);
+  }
+  const width = Math.min(34, levels * 9 + Math.min(11, nodes.length));
+  const points = nodes.map((node, i) => {
+    const level = depth.get(node.id)!;
+    const layer = stages.get(level)!;
+    const index = layer.indexOf(node);
+    const angle = 2.39996 * index + level * 1.77 + 0.6;
+    const alone = !degree.has(node.id);
+    const radius =
+      nodes.length === 1
+        ? 0
+        : alone
+          ? 9
+          : Math.min(9, 2.4 + Math.sqrt(layer.length) * 2.2) *
+            (degree.get(node.id)! > 4 ? 0.33 : layer.length === 1 ? 0.6 : 0.95);
+    // Give wide fan-outs room along X too. Disconnected services belong on
+    // the perimeter, with no implied upstream or downstream position.
+    const x = alone
+      ? nodes.length === 1
+        ? 0
+        : 14 * Math.cos(i * 2.4)
+      : (levels ? width * (level / levels - 0.5) : 0) + Math.sin(index * 1.7) * Math.min(layer.length - 1, 4);
+    const y = radius * Math.sin(angle) * 0.8;
+    const z = radius * Math.cos(angle) * 1.3;
+    return { ...node, x, y, z, level };
+  });
+  const anchors = points.map(({ x, y, z }) => ({ x, y, z }));
+  const byId = new Map(points.map((p) => [p.id, p]));
+  const pairs = edges
+    .map((e) => [byId.get(e.parent)!, byId.get(e.child)!])
+    .sort(([a, b], [c, d]) => a.id.localeCompare(c.id) || b.id.localeCompare(d.id));
+  const sx = Math.sin(OVERVIEW_YAW),
+    cx = Math.cos(OVERVIEW_YAW);
+  const sy = Math.sin(OVERVIEW_PITCH),
+    cy = Math.cos(OVERVIEW_PITCH);
+  for (let pass = 0; pass < 64; pass++) {
+    // Pull connected branches together without flattening their depth.
+    const cooling = 1 - pass / 64;
+    for (const [i, p] of points.entries()) {
+      const a = anchors[i];
+      p.x += (a.x - p.x) * 0.12 * cooling;
+      p.y += (a.y - p.y) * 0.06 * cooling;
+      p.z += (a.z - p.z) * 0.08 * cooling;
+    }
+    for (const [a, b] of pairs) {
+      const dy = (a.y - b.y) * 0.014 * cooling,
+        dz = (a.z - b.z) * 0.012 * cooling;
+      a.y -= dy;
+      b.y += dy;
+      a.z -= dz;
+      b.z += dz;
+    }
+    // Resolve overlaps along the initial camera's right and up axes in
+    // world space. Retain the separation along the viewing direction.
+    for (const [i, p] of points.entries())
+      for (let j = 0; j < i; j++) {
+        const q = points[j];
+        const dx = p.x - q.x,
+          dy = p.y - q.y,
+          dz = p.z - q.z;
+        const u = dx * cx - dz * sx,
+          v = dy * cy - (dx * sx + dz * cx) * sy;
+        const distance = Math.hypot(u, v);
+        if (distance >= 5.2) continue;
+        const push = (5.2 - distance) * 0.42;
+        const right = distance ? (push * u) / distance : push,
+          up = distance ? (push * v) / distance : 0;
+        const x = right * cx - up * sx * sy,
+          y = up * cy,
+          z = -right * sx - up * cx * sy;
+        p.x += x;
+        p.y += y;
+        p.z += z;
+        q.x -= x;
+        q.y -= y;
+        q.z -= z;
+      }
+  }
+  return points;
+}
+
+export function inside(row?: Instance): Selection['mode'] {
+  if (row?.kube) return row.kube.pod ? 'pod' : 'placement';
+  return row?.hostKey ? 'host' : 'placement';
+}
+
+export function processLabel(row: Instance) {
+  const name = row.kube?.container || row.instance;
+  return [name, row.pid ? 'PID ' + row.pid : ''].filter(Boolean).join(' · ') || 'Entry spans';
+}
+
 interface Placement {
+  scope: Instance[];
+  podSizes?: Map<string, number>;
+  byNode?: boolean;
   active?: Instance;
   siblings: Instance[];
   groups: { main: Instance; focused: Instance[]; visible: Instance[] }[];
   members: Instance[];
 }
-export function placement(items: Instance[], e: Entity, key?: string): Placement {
+export function placement(items: Instance[], e: Entity, key?: string, byNode = false): Placement {
   const active =
-    e.instances.find((r) => r.key === key) ?? e.instances.find((r) => r.hostKey) ?? e.instances[0];
-  if (!active) return { active: undefined, siblings: [], groups: [], members: [] };
+    e.instances.find((r) => r.key === key) ??
+    e.instances.find((r) => r.kube?.pod) ??
+    e.instances.find((r) => r.hostKey) ??
+    e.instances[0];
+  if (!active) return { active: undefined, scope: [], siblings: [], groups: [], members: [] };
+  if (active.kube) {
+    // Only this service in the chosen cluster, namespace and workload.
+    // Node placement is a second way to group these same pods.
+    const rows = e.instances.filter((r) => r.kube?.workloadKey === active.kube!.workloadKey);
+    const pods = new Map<string, Instance[]>();
+    for (const row of rows) {
+      const pod = row.kube!.podKey || row.key;
+      if (!pods.has(pod)) pods.set(pod, []);
+      pods.get(pod)!.push(row);
+    }
+    const members = pods.get(active.kube.podKey || active.key)!;
+    const scope = [...pods.values()].map((group) => (group === members ? active : group[0]));
+    const siblings = scope.slice(0, 6);
+    if (!siblings.includes(active)) siblings[5] = active;
+    const groups = siblings.map((main) => {
+      const observations = pods.get(main.kube!.podKey || main.key)!;
+      const visible = [main, ...observations.filter((r) => r !== main)].slice(0, 12);
+      return { main, focused: [main], visible };
+    });
+    const podSizes = new Map([...pods].map(([key, rows]) => [key, rows.length]));
+    return { active, siblings, groups, members, scope, podSizes, byNode: byNode && !!active.kube.node };
+  }
+  const scope = e.instances.filter((r) => !r.kube);
   const unique = (item: Instance) => item.hostKey || item.key;
   // Keep one host boundary per machine, even when replicas share a node.
   const siblings = [active];
-  for (const item of e.instances) {
+  for (const item of scope) {
     if (item === active) continue;
     // A rolling deploy can put different generations on the same host.
     // Don't draw both inside the host unless the observations overlap.
@@ -228,7 +305,7 @@ export function placement(items: Instance[], e: Entity, key?: string): Placement
     const visible = [...focused, ...others].slice(0, 12).sort((a, b) => a.key.localeCompare(b.key));
     return { main, focused, visible };
   });
-  return { active, siblings, groups, members };
+  return { active, siblings, groups, members, scope };
 }
 
 export type Layout = ReturnType<typeof layout>;

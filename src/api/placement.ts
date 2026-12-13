@@ -1,3 +1,4 @@
+import { kubernetes } from './kubernetes';
 import { runQuery } from './cribl';
 import { servicePlacement, placementUtilization } from './queries';
 import { withGenerationSignal } from './queryGeneration';
@@ -32,10 +33,12 @@ function identity(row: Row) {
   const pid = text(row.pid);
   const started = text(row.started);
   const scope = [env, cluster || text(row.cluster_name), text(row.scope_ns), id];
-  const key = JSON.stringify([...scope, instance, pod, pid, started, hostKey, host]);
+  const kube = kubernetes((key) => text(row[key]));
+  const key = JSON.stringify([...scope, instance, pod, pid, started, hostKey, host, kube]);
   const metricKey = instance ? JSON.stringify([...scope, instance]) : undefined;
   return {
     id,
+    kube,
     key,
     host,
     hostKey,
@@ -80,25 +83,24 @@ export function overlap(a: ReturnType<typeof identity>, b: ReturnType<typeof ide
 export function residents(items: Instance[], focus: Instance) {
   return items.filter(
     (item) =>
-      item.key === focus.key || (focus.hostKey && item.hostKey === focus.hostKey && overlap(focus, item)),
+      item.key === focus.key ||
+      (!focus.kube && !item.kube && focus.hostKey && item.hostKey === focus.hostKey && overlap(focus, item)),
   );
 }
 export function toInventory(rows: Row[], metrics: Row[] = []): Inventory {
   const missing = new Set<string>();
   const items: Instance[] = [];
-  const samples = metrics
-    .slice(0, 1000)
-    .map((m) => ({
-      ...identity(m),
-      hostCPU: percent(m.cpu),
-      memory: percent(m.memory),
-      cpu: percent(m.process_cpu),
-    }));
+  const samples = metrics.slice(0, 1000).map((m) => ({
+    ...identity(m),
+    hostCPU: percent(m.cpu),
+    memory: percent(m.memory),
+    cpu: percent(m.process_cpu),
+  }));
   for (const row of rows.slice(0, 1000)) {
     const ident = identity(row);
     const { id, instance, pod, hostKey, pid, started } = ident;
     if (!id) continue;
-    if (!instance && !pod && !(pid && started && hostKey)) {
+    if (!instance && !pod && !ident.kube?.pod && !(pid && started && hostKey)) {
       missing.add(id);
       continue;
     }

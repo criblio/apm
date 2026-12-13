@@ -13,6 +13,7 @@ import { streamFilterKqlClause, streamFilterSpanKqlClause } from './streamFilter
 import { errorBaselineKql } from './errorBaseline';
 import { attributeExpr, semanticExpr } from './telemetry';
 import { getLowVolumeMode } from './lowVolumeMode';
+import { controllers } from './kubernetes';
 import {
   METRIC_REQUESTS_TOTAL,
   METRIC_REQUEST_DURATION_MS,
@@ -1531,8 +1532,17 @@ const placementFields = {
   pod_uid: 'k8s.pod.uid', pod_name: 'k8s.pod.name', pid: 'process.pid', started: 'process.creation.time',
 };
 
-function identityFields(prefix: string) {
-  return Object.entries(placementFields)
+// Controller names come from resource attributes, never from parsing pod names.
+// Keep these dimensions off the utilization query to preserve its series grain.
+const runtimeFields = {
+  ...placementFields,
+  kube_ns: 'k8s.namespace.name', kube_ns_uid: 'k8s.namespace.uid', container_name: 'k8s.container.name',
+  ...Object.fromEntries(controllers.map(name => name.toLowerCase())
+    .flatMap(kind => ['name', 'uid'].map(field => [kind + '_' + field, 'k8s.' + kind + '.' + field]))),
+};
+
+function identityFields(prefix: string, fields = placementFields) {
+  return Object.entries(fields)
     .map(([name, key]) => `${name}=tostring(${prefix}['${key}'])`).join(', ');
 }
 
@@ -1540,7 +1550,7 @@ function instanceRollup(service: string | undefined, opts?: QueryOpts): string {
   const inventory = service === undefined;
   return `${spansBase()}
     | extend svc=${svcExpr(opts)},
-            instance_id=tostring(resource.attributes['service.instance.id']),${inventory ? ' ' + identityFields('resource.attributes') + ',' : ''}
+            instance_id=tostring(resource.attributes['service.instance.id']),${inventory ? ' ' + identityFields('resource.attributes', runtimeFields) + ',' : ''}
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
     | where ${inventory ? 'isnotempty(svc)' : 'svc==' + kqlStringLiteral(service)}
@@ -1551,7 +1561,7 @@ function instanceRollup(service: string | undefined, opts?: QueryOpts): string {
                 p50_us=percentile(dur_us, 50),
                 p95_us=percentile(dur_us, 95),
                 p99_us=percentile(dur_us, 99)${inventory ? ', first_seen=min(_time), last_seen=max(_time)' : ''}
-      by instance_id${inventory ? ', svc, ' + Object.keys(placementFields).join(', ') : ''}
+      by instance_id${inventory ? ', svc, ' + Object.keys(runtimeFields).join(', ') : ''}
     | extend error_rate=toreal(errors)/toreal(requests)
     | sort by requests desc${inventory ? ' | limit 1001' : ''}`;
 }

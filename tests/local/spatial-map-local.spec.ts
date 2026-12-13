@@ -6,7 +6,7 @@ test.use({
   viewport: { width: 1480, height: 950 },
 });
 
-async function mapFixture(page: Page, scenario: 'ok' | 'denied' | 'empty' | 'unplaced' = 'ok') {
+async function mapFixture(page: Page, scenario: 'ok' | 'denied' | 'empty' | 'unplaced' | 'kube' = 'ok') {
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
     window.CRIBL_API_URL = location.origin + '/api/v1';
@@ -24,6 +24,30 @@ async function mapFixture(page: Page, scenario: 'ok' | 'denied' | 'empty' | 'unp
     requests: 100,
   }));
   if (scenario === 'ok') rows.push({ ...rows[0], instance_id: 'frontend-b' });
+  if (scenario === 'kube') {
+    rows.forEach((row, i) =>
+      Object.assign(row, {
+        cluster_uid: 'secret-cluster',
+        kube_ns: 'ns',
+        deployment_name: row.svc,
+        node_name: 'worker-a',
+        pod_uid: 'pod-' + i,
+        pod_name: row.svc + '-0',
+        container_name: 'main',
+        replicaset_name: row.svc + '-abc',
+      }),
+    );
+    rows.push({
+      ...rows[0],
+      ...{
+        pod_uid: 'other',
+        pod_name: 'frontend-1',
+        node_name: 'worker-b',
+        instance_id: 'frontend-b',
+        p95_us: 300000,
+      },
+    });
+  }
   const ndjson = (items: object[]) => ({
     contentType: 'application/x-ndjson',
     body:
@@ -37,6 +61,28 @@ async function mapFixture(page: Page, scenario: 'ok' | 'denied' | 'empty' | 'unp
     if (url.pathname.endsWith('/ai/q/agents/local_search')) {
       counts.guide++;
       const context = JSON.parse(req.postDataJSON().messages[0].content);
+      if (req.postDataJSON().tools[0].id === 'suggest_map') {
+        const action =
+          context.view === 'placement'
+            ? { label: 'Compare both nodes', mode: 'nodes' }
+            : { label: 'Inspect replica', mode: 'pod' };
+        return route.fulfill(
+          ndjson([
+            {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  id: 'ideas',
+                  function: {
+                    name: 'suggest_map',
+                    arguments: JSON.stringify({ moves: [{ ...action, ref: context.selected, instance: 0 }] }),
+                  },
+                },
+              ],
+            },
+          ]),
+        );
+      }
       const ref = context.services.find((s: { service: string }) => s.service === 'shipping').ref;
       return route.fulfill(
         ndjson([
@@ -124,7 +170,7 @@ test('3D follows the shell, requests placement on demand and retains the two oth
   await page.getByLabel('Placement depth').press('Home');
   await expect(canvas).toHaveAttribute('data-depth', '0');
   expect(counts.reads).toBe(2);
-  await page.getByRole('button', { name: 'Map guide' }).click();
+  await expect(page.getByRole('region', { name: 'Map guide' })).toBeVisible();
   expect(counts.guide).toBe(0);
   await page.getByLabel('Map question').fill('Who calls shipping?');
   await page.getByRole('button', { name: 'Ask Copilot' }).click();
@@ -159,3 +205,33 @@ for (const scenario of ['denied', 'empty', 'unplaced'] as const) {
     await expect(page.getByRole('heading', { name: 'shipping' })).toBeVisible();
   });
 }
+
+test('Kubernetes placement keeps pods scoped and refreshes Copilot guidance only after opt-in', async ({
+  page,
+}) => {
+  const counts = await mapFixture(page, 'kube');
+  const canvas = page.locator('#map-panel canvas');
+  const guide = page.getByRole('region', { name: 'Map guide' });
+  await page.getByLabel('Find map entity').selectOption('frontend');
+  await guide.getByRole('button', { name: 'Locate frontend' }).click();
+  await expect(canvas).toHaveAttribute('data-depth', '50');
+  await expect(page.locator('button[data-kind=pod]:visible')).toHaveCount(2);
+  await expect(page.getByText('shipping-0', { exact: true })).toHaveCount(0);
+  await expect(guide.getByText('Group by 2 nodes')).toBeVisible();
+  expect(counts.guide).toBe(0);
+  await guide.getByText('Enable AI suggestions').click();
+  await expect(guide.getByText('Compare both nodes')).toBeVisible();
+  await expect(page.locator('[data-kind=controller]:visible')).toHaveCount(1);
+  await guide.getByText('Compare both nodes').click();
+  await expect(page.locator('[data-kind=controller]:visible')).toHaveCount(2);
+  await expect(guide.getByText('Inspect replica')).toBeVisible();
+  expect(counts.guide).toBe(2);
+  await guide.getByText('Inspect replica').click();
+  await guide.getByText('Stop AI suggestions').click();
+  await expect(canvas).toHaveAttribute('data-ready', 'pod');
+  await expect(page.locator('button[data-kind=resident]:visible')).toHaveCount(1);
+  await expect(page.getByText('Also on this host')).toHaveCount(0);
+  await expect(guide.getByText('Compare 2 pods')).toBeVisible();
+  await expect(page.locator('button[data-kind=resident]:visible')).toContainText('main');
+  expect(counts.reads).toBe(2);
+});
