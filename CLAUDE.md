@@ -284,7 +284,8 @@ npm run eval -- --no-investigator
 ```
 
 By default existing incidents remain open and may influence correlation.
-Only with explicit approval, set `EVAL_CLOSE_IDS` to the approved comma-separated
+Default order separates repeat services when possible. An explicit
+`--scenario` list keeps the requested order. Only with explicit approval, set `EVAL_CLOSE_IDS` to the approved comma-separated
 incident IDs and/or `EVAL_CLOSE_CREATED=true` for incidents matching the service
 and active fault window of this run. Closure appends permanent events.
 Check `scripts/flagd-set.sh --status` after interruption and restore only

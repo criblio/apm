@@ -18,6 +18,7 @@ import { execSync } from 'node:child_process';
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { chromium } from 'playwright-core';
 import { runScenario } from './engine.js';
+import { interleaveServices } from './order.js';
 import { printReport } from './report.js';
 import { gotoApm } from '../tests/helpers/apmApp.js';
 import type { ScenarioDeclaration, RunResult } from './types.js';
@@ -52,7 +53,7 @@ async function loadScenarios(
     found.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
     return found;
   }
-  return all;
+  return interleaveServices(all);
 }
 
 // ── Main ───────────────────────────────────────────────────

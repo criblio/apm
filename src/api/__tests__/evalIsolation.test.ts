@@ -56,3 +56,14 @@ it('requires explicit IDs or an approved matching service and fault interval', (
   expect(approvedIncident({ ...row, svc: 'cart' }, state)).toBe(false);
   expect(approvedIncident({ ...row, opened_at: 4 }, state)).toBe(false);
 });
+
+it('separates faults that would otherwise reuse a firing alert', async () => {
+  const { interleaveServices } = await import('../../../eval/order');
+  const cases = ['ad', 'ad', 'ad', 'cart', 'email', 'payment', 'payment', 'product-catalog']
+    .map(expectedService => ({ expectedService }));
+  const order = interleaveServices(cases);
+  expect(order.map(s => s.expectedService)).toEqual([
+    'ad', 'cart', 'ad', 'email', 'ad', 'payment', 'product-catalog', 'payment',
+  ]);
+  expect(interleaveServices(cases.slice(0, 3))).toEqual(cases.slice(0, 3));
+});

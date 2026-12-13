@@ -126,7 +126,7 @@ async function navigateToPage(
     }).then(() => true).catch(() => false);
     if (!tableLoaded) return false;
     await page.waitForTimeout(2000);
-    const svcLink = apm.locator(`table tbody a:has-text("${serviceName}")`).first();
+    const svcLink = apm.locator(`table tbody td:first-child a:has(span:text-is("${serviceName}"))`).first();
     const visible = await svcLink
       .waitFor({ state: 'visible', timeout: 30_000 })
       .then(() => true)
