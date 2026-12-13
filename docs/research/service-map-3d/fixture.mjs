@@ -1,24 +1,24 @@
 // Invented incident, stable art-directed coordinates. No homelab data.
-// [service, horizontal, depth, p95 ms, previous p95, req/s, errors %, prior errors %]
+// [service, x, y, p95 ms, previous p95, req/s, errors %, prior errors %]
 const blocks = [
-  ['gateway', -12.6, -0.4, 96, 91, 884, 0.17, 0.18],
-  ['frontend', -7, 2.1, 158, 144, 721, 0.31, 0.3],
-  ['checkout', -0.9, -1.1, 486, 161, 184, 2.7, 0.22],
-  ['payment', 5.5, 2.3, 842, 106, 126, 6.4, 0.4],
-  ['shipping', 11.9, -1.1, 121, 119, 65, 0.08, 0.09],
-  ['currency', -10, -7.6, 47, 43, 320, 0, 0],
-  ['accounting', -4.0, -9.7, 73, 80, 78, 0.1, 0.13],
-  ['fraud-check', 2.7, -9.05, 141, 123, 75, 0, 0],
-  ['email', 10.2, -7.8, 91, 79, 64, 0.35, 0.33],
-  ['recommendation', -11.8, 7.6, 67, 66, 97, 0.31, 0.33],
-  ['catalog', -5.6, 9.7, 88, 95, 430, 0.06, 0.06],
-  ['cart', 0.6, 7.8, 130, 131, 286, 0.12, 0.12],
-  ['quote', 11.3, 7.5, 33, 29, 103, 0, 0],
-  ['inventory-db', -2.7, 14.3, 23, 26, 310, 0.04, 0.04],
-  ['cart-cache', 4.5, 13.1, 8, 9, 256, 0.07, 0.07],
+  ['gateway', -12, 1.4, 96, 91, 884, 0.17, 0.18],
+  ['frontend', -7, -0.6, 158, 144, 721, 0.31, 0.3],
+  ['checkout', -0.9, 0.4, 486, 161, 184, 2.7, 0.22],
+  ['payment', 5.3, -0.5, 842, 106, 126, 6.4, 0.4],
+  ['shipping', 9.3, 1.4, 121, 119, 65, 0.08, 0.09],
+  ['currency', -7, 4.5, 47, 43, 320, 0, 0],
+  ['accounting', -2.2, 5.4, 73, 80, 78, 0.1, 0.13],
+  ['fraud-check', 2.6, 5.8, 141, 123, 75, 0, 0],
+  ['email', 6.55, 4.1, 91, 79, 64, 0.35, 0.33],
+  ['recommendation', -11.6, -3.2, 67, 66, 97, 0.31, 0.33],
+  ['catalog', -6.1, -4.8, 88, 95, 430, 0.06, 0.06],
+  ['cart', -1.45, -4.45, 130, 131, 286, 0.12, 0.12],
+  ['quote', 9.4, -4.2, 33, 29, 103, 0, 0],
+  ['inventory-db', -9, -6.3, 23, 26, 310, 0.04, 0.04],
+  ['cart-cache', 2.8, -5.9, 8, 9, 256, 0.07, 0.07],
 ];
 
-export const entities = blocks.map(([id, u, d, p95, prior, rate, error, baseline], i) => {
+export const entities = blocks.map(([id, x, y, p95, prior, rate, error, baseline], i) => {
   const peer = i >= 13;
   const hot = id === 'payment';
   const rise = hot || id === 'checkout';
@@ -63,7 +63,7 @@ export const entities = blocks.map(([id, u, d, p95, prior, rate, error, baseline
     return Math.round(value * (1 + Math.sin(i + n * 1.9) * 0.085));
   });
   trend[29] = p95;
-  return { id, u, d, p95, prior, error, baseline, rate, instances, peer, trend };
+  return { id, x, y, p95, prior, error, baseline, rate, instances, peer, trend };
 });
 
 export const links = [
@@ -102,3 +102,31 @@ export function callers(id) {
   }
   return reach;
 }
+
+// Z separates request stages. This fixture is a DAG. Bound the pass and
+// reject cycles rather than presenting an invented call order.
+export function stages(nodes, edges) {
+  const depth = new Map(nodes.map((n) => [n, 0]));
+  for (let i = 0; i < nodes.length; i++) {
+    let stable = true;
+    for (const { parent, child } of edges) {
+      if (depth.get(parent) >= depth.get(child)) {
+        depth.set(child, depth.get(parent) + 1);
+        stable = false;
+      }
+    }
+    if (stable) return depth;
+  }
+  throw new Error('Collapse cyclic services before ordering request stages');
+}
+export const depth = stages(names, links);
+
+export function residents(host) {
+  return entities.flatMap(({ id, instances }) =>
+    instances.flatMap((item, index) => (item.host === host ? [{ id, index, item }] : [])),
+  );
+}
+
+export const stops = { services: 0, callers: 0, placement: 50, host: 100 };
+export const progress = (view) => view.position ?? stops[view.mode];
+export const nearest = (position) => (position < 25 ? 'services' : position < 75 ? 'placement' : 'host');

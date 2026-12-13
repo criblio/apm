@@ -1,70 +1,127 @@
-import { OrthographicCamera, Raycaster, Vector2, Vector3, WebGLRenderer } from 'three';
+import { PerspectiveCamera, Raycaster, Vector2, Vector3, WebGLRenderer } from 'three';
 import { build } from './scene.js';
+import { progress } from './fixture.mjs';
 
-const initialYaw = Math.atan2(0.6, 0.8);
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+const mix = (a, b, t) => a + (b - a) * t;
 
 export function mount(canvas, overlay, onSelect, onLoss) {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
-  const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 230);
+  const camera = new PerspectiveCamera(43, 1, 0.04, 150);
   const ray = new Raycaster();
-  let rotation = 0,
-    pitch = 0.58,
-    scale = 1,
-    animation = 0,
-    model,
-    moved,
-    pointer,
-    view;
   const controller = new AbortController();
-  function listen(type, handler) {
-    canvas.addEventListener(type, handler, { signal: controller.signal });
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const pan = new Vector3();
+  const pointers = new Map();
+  let last = 0,
+    side = 0,
+    turn,
+    rotation = 0,
+    pitch = 0,
+    zoomLevel = 1,
+    model,
+    view,
+    frame,
+    position = 0,
+    travel,
+    playing = false,
+    drag;
+  function listen(type, handler, options = {}) {
+    canvas.addEventListener(type, handler, { ...options, signal: controller.signal });
   }
-  const center = new Vector3();
+  // The fixed stages are camera keyframes in one continuous world.
+  // Orbit and dolly remain available at intermediate depths.
   function draw() {
     if (!model) return;
     const width = canvas.clientWidth,
       height = canvas.clientHeight;
     if (!width || !height) return;
-    const cut = view.mode === 'cutaway';
-    const span = Math.max(cut ? 26 : 33.4, ((cut ? 21 : 20.7) * width) / height) / scale;
-    const a = initialYaw + rotation;
-    const focused = scale > 1 && !cut ? model.labels.find((l) => l.active)?.v : undefined;
-    center.set(0, cut ? 0.4 : 0, 0);
-    if (focused)
-      center.lerp(focused.clone().multiply(new Vector3(1, 0.42, 1)), Math.min(1, (scale - 1) * 1.12));
-    camera.position.set(Math.sin(a) * Math.cos(pitch), Math.sin(pitch), Math.cos(a) * Math.cos(pitch));
-    camera.position.multiplyScalar(76).add(center);
+    const t = position;
+    const a = clamp(t * 2, 0, 1),
+      b = clamp(t * 2 - 1, 0, 1);
+    const center = new Vector3().lerp(model.origin.clone().add(new Vector3(0, 0, 4.9)), a);
+    if (model.destination) center.lerp(model.destination, b);
+    center.lerp(model.mid, side * (1 - a)).add(pan);
+    const aspect = width / height;
+    const bounds = model.span;
+    const pathSize = Math.max(
+      11 + bounds.y * 1.15 + bounds.x * 0.22,
+      (bounds.z * 1.13 + bounds.x * 0.5 + 10) / aspect,
+    );
+    const span = mix(
+      mix(mix(Math.max(22.6, 32 / aspect), pathSize, side), Math.max(13.2, 16 / aspect), a),
+      Math.max(4.55, 5.3 / aspect),
+      b,
+    );
+    const distance = span / (2 * Math.tan((camera.fov * Math.PI) / 360) * zoomLevel);
+    const yaw = rotation - 1.11 * a * (1 - b) - side * 1.24 * (1 - a);
+    const tilt = clamp(pitch + 0.13 * a * (1 - b) + side * 0.3 * (1 - a), -1.54, 1.54);
+    camera.aspect = aspect;
+    camera.position.set(Math.sin(yaw) * Math.cos(tilt), Math.sin(tilt), Math.cos(yaw) * Math.cos(tilt));
+    camera.position.multiplyScalar(distance).add(center);
     camera.lookAt(center);
-    camera.left = -span / 2;
-    camera.right = span / 2;
-    camera.top = ((span / 2) * height) / width;
-    camera.bottom = -camera.top;
     camera.updateProjectionMatrix();
+    model.update(t, side);
     renderer.render(model.scene, camera);
+    canvas.dataset.depth = String(Math.round(t * 100));
+    canvas.dataset.draws = String(renderer.info.render.calls);
+    canvas.dataset.triangles = String(renderer.info.render.triangles);
     const boxes = [];
     for (const l of model.labels) {
+      if (!l.show(t)) {
+        l.button.hidden = true;
+        continue;
+      }
       const q = l.v.clone().project(camera);
       const x = ((q.x + 1) * width) / 2,
         y = ((1 - q.y) * height) / 2;
-      const w = l.width / 2,
+      if (Math.abs(q.z) > 1 || x < 0 || x > width || y < 0 || y > height) {
+        l.button.hidden = true;
+        continue;
+      }
+
+      const screenRadius =
+        (l.r * height * camera.projectionMatrix.elements[5]) /
+        (-2 * l.v.clone().applyMatrix4(camera.matrixWorldInverse).z);
+      const w = l.width,
         h = l.height;
-      const hidden =
-        x < 0 ||
-        y < 0 ||
-        x > width ||
-        y > height + h ||
-        boxes.some((b) => Math.abs(b.x - x) < w + b.w + 5 && y - h - 3 < b.y && b.y - b.h - 3 < y);
-      l.button.style.visibility = hidden ? 'hidden' : 'visible';
-      if (hidden) continue;
-      const left = clamp(x - w, 4, width - 2 * w - 4);
-      const top = clamp(y - h, 5, height - h - 5);
-      l.button.style.transform = 'translate(' + Math.round(left) + 'px,' + Math.round(top) + 'px)';
-      boxes.push({ x: left + w, y: top + h, w, h });
+      const d = screenRadius + 6;
+      const bottom = [x - w / 2, y + d],
+        above = [x - w / 2, y - h - d],
+        right = [x + d + 6, y - h / 2],
+        leftOf = [x - d - w - 6, y - h / 2];
+      const candidates =
+        l.kind === 'machinePin' && width >= 700
+          ? [right, bottom, above, leftOf]
+          : l.kind === 'stage' ||
+              ((l.kind === 'resident' || l.kind === 'machinePin' || l.kind === 'process') &&
+                y < height * 0.36)
+            ? [above, bottom, right, leftOf]
+            : [bottom, above, right, leftOf];
+      const [left, top] =
+        candidates
+          .map(([x, y]) => [width < 700 ? clamp(x, 5, width - w - 5) : x, y])
+          .find(
+            ([left, top]) =>
+              left > 3 &&
+              left + w < width - 3 &&
+              top > (width < 480 ? 56 : 40) &&
+              top + h < height - 26 &&
+              !boxes.some(
+                (o) =>
+                  left < o.right + 3 && left + w > o.left - 3 && top < o.bottom + 3 && top + h > o.top - 3,
+              ),
+          ) ?? [];
+      l.button.hidden = top === undefined;
+      if (top !== undefined) {
+        l.button.style.transform = 'translate(' + Math.round(left) + 'px,' + Math.round(top) + 'px)';
+        boxes.push({ left, right: left + w, top, bottom: top + h });
+      }
     }
   }
   function measure() {
     for (const l of model?.labels || []) {
+      l.button.hidden = false;
       l.width = l.button.offsetWidth;
       l.height = l.button.offsetHeight;
     }
@@ -80,131 +137,228 @@ export function mount(canvas, overlay, onSelect, onLoss) {
   document.fonts.ready.then(() => {
     if (!controller.signal.aborted) measure();
   });
-  function selectAt(event) {
+  function selectAt(e) {
     const b = canvas.getBoundingClientRect();
     ray.setFromCamera(
-      new Vector2(((event.clientX - b.left) / b.width) * 2 - 1, 1 - ((event.clientY - b.top) / b.height) * 2),
+      new Vector2(((e.clientX - b.left) * 2) / b.width - 1, 1 - ((e.clientY - b.top) * 2) / b.height),
       camera,
     );
-    return model && ray.intersectObjects(model.hits, false)[0]?.object.userData;
+    return model && ray.intersectObjects(model.visibleHits, false)[0]?.object.userData;
+  }
+  function spacing() {
+    const [p, q] = pointers.values();
+    return p.distanceTo(q);
   }
   listen('pointerdown', (e) => {
-    if (!e.isPrimary) return;
+    if (e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
-    pointer = { x: e.clientX, y: e.clientY, rotation, pitch };
-    moved = false;
+    const start = new Vector2(e.clientX, e.clientY);
+    pointers.set(e.pointerId, start.clone());
+    drag = {
+      start,
+      rotation,
+      pitch,
+      pan: pan.clone(),
+      panning: e.shiftKey,
+      zoomLevel,
+      spacing: pointers.size > 1 ? spacing() : 0,
+    };
   });
   listen('pointermove', (e) => {
-    if (!e.isPrimary) return;
-    if (!pointer) {
+    if (!drag) {
       canvas.style.cursor = selectAt(e) ? 'pointer' : 'grab';
       return;
     }
-    const dx = e.clientX - pointer.x,
-      dy = e.clientY - pointer.y;
-    if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
-    if (!moved) return;
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    p.set(e.clientX, e.clientY);
+    if (drag.spacing) {
+      if (pointers.size > 1) zoom((drag.zoomLevel * spacing()) / drag.spacing / zoomLevel);
+      return;
+    }
+    const { x, y } = p.clone().sub(drag.start);
+    if (Math.abs(x) + Math.abs(y) > 4) drag.moved = true;
+    if (!drag.moved) return;
     canvas.style.cursor = 'grabbing';
-    rotation = pointer.rotation - dx * 0.006;
-    pitch = clamp(pointer.pitch + dy * 0.004, 0.29, 1.29);
+    if (drag.panning) {
+      const change = new Vector3(-x, y, 0).applyQuaternion(camera.quaternion);
+      pan.copy(drag.pan).addScaledVector(change, (20 - 16 * position) / (canvas.clientHeight * zoomLevel));
+    } else {
+      rotation = drag.rotation - x * 0.008;
+      pitch = clamp(drag.pitch + y * 0.007, -1.54, 1.54);
+    }
     draw();
   });
-  listen('pointercancel', () => {
-    pointer = null;
-  });
-  listen('pointerup', (e) => {
-    if (!pointer || !e.isPrimary) return;
-    pointer = null;
-    if (!moved) {
-      const selected = selectAt(e);
-      if (selected) onSelect(selected);
+  function release(e) {
+    if (!pointers.delete(e.pointerId) || pointers.size) return;
+    const click = drag && !drag.moved && !drag.spacing && e.type === 'pointerup';
+    drag = null;
+    canvas.style.cursor = 'grab';
+    if (click) {
+      const picked = selectAt(e);
+      if (picked) onSelect(picked);
     }
-  });
+  }
+  listen('pointercancel', release);
+  listen('pointerup', release);
   listen('webglcontextlost', (e) => {
     e.preventDefault();
+    stop();
     onLoss();
   });
+  function revealSide(value) {
+    rotation = pitch = 0;
+    zoomLevel = 1;
+    pan.set(0, 0, 0);
+    if (reduced.matches) {
+      side = Number(value);
+    } else {
+      turn = { from: side, to: Number(value), start: performance.now() };
+      request();
+    }
+  }
+  function home() {
+    turn = null;
+    side = 0;
+    rotation = pitch = 0;
+    zoomLevel = 1;
+    pan.set(0, 0, 0);
+  }
   function reset() {
-    rotation = 0;
-    pitch = 0.58;
-    scale = 1;
+    home();
+    side = Number(view.mode === 'callers');
     draw();
   }
   function zoom(factor) {
-    scale = clamp(scale * factor, 0.7, 2.8);
+    zoomLevel = clamp(zoomLevel * factor, 0.58, 4.2);
     draw();
   }
+  listen(
+    'wheel',
+    (e) => {
+      if (e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      zoom(Math.exp(-clamp(e.deltaY * (e.deltaMode === 1 ? 14 : 1), -180, 180) * 0.0017));
+    },
+    { passive: false },
+  );
   listen('keydown', (e) => {
     if (e.key === 'ArrowLeft') rotation += 0.2;
     else if (e.key === 'ArrowRight') rotation -= 0.2;
-    else if (e.key === 'ArrowUp') pitch = clamp(pitch + 0.1, 0.29, 1.29);
-    else if (e.key === 'ArrowDown') pitch = clamp(pitch - 0.1, 0.29, 1.29);
-    else if (e.key === '+' || e.key === '=') return zoom(1.2);
-    else if (e.key === '-') return zoom(1 / 1.2);
-    else if (e.key === 'Home') return reset();
+    else if (e.key === 'ArrowUp') pitch = clamp(pitch + 0.14, -1.54, 1.54);
+    else if (e.key === 'ArrowDown') pitch = clamp(pitch - 0.14, -1.54, 1.54);
+    else if (e.key === '+' || e.key === '=') zoom(1.2);
+    else if (e.key === '-') zoom(1 / 1.2);
+    else if (e.key === 'Home') reset();
     else return;
     e.preventDefault();
     draw();
   });
-  function dispose() {
-    if (!model) return;
-    model.dot.dispose();
-    function release(m) {
-      m.geometry?.dispose();
-      m.material?.dispose();
-      if (m.isInstancedMesh) m.dispose();
+  function stop() {
+    cancelAnimationFrame(frame);
+    frame = undefined;
+  }
+  function animate(time) {
+    frame = undefined;
+    if (travel) {
+      const u = clamp((time - travel.start) / travel.duration, 0, 1);
+      position = mix(travel.from, travel.to, u * u * (3 - 2 * u));
+      if (u === 1) travel = null;
     }
-    model.hits.forEach(release);
-    model.scene.traverse(release);
-    overlay.replaceChildren();
-    model = null;
+    if (turn) {
+      const t = clamp((time - turn.start) / 960, 0, 1);
+      side = mix(turn.from, turn.to, t * t * (3 - 2 * t));
+      if (t === 1) turn = null;
+    }
+    if (playing) {
+      const elapsed = Math.min(50, time - last);
+      last = time;
+      if (position === 0) {
+        for (const { curve, spark } of model.traffic)
+          spark.position.copy(curve.getPoint((time % 2400) / 2400));
+      } else rotation += elapsed * 0.00028;
+    }
+    draw();
+    request();
+  }
+  function request() {
+    if (frame == null && (travel || playing || turn) && !document.hidden)
+      frame = requestAnimationFrame(animate);
+  }
+  document.addEventListener('visibilitychange', () => (document.hidden ? stop() : request()), {
+    signal: controller.signal,
+  });
+  function label(l) {
+    const button = document.createElement(l.action ? 'button' : 'span');
+    button.type = 'button';
+    button.className = 'pin ' + l.kind + (l.active ? ' active' : '');
+    const key = document.createElement('i');
+    button.style.setProperty('--tone', l.tone);
+    button.append(key, document.createTextNode(l.name));
+    if (l.extra) {
+      const metric = document.createElement('b');
+      metric.textContent = l.extra;
+      button.append(metric);
+    }
+    if (l.action) button.onclick = () => onSelect(l.action);
+    overlay.append(button);
+    l.button = button;
   }
   function show(data, state, light) {
-    dispose();
-    model = build(data, state, light);
-    model.labels.sort((a, b) => Number(b.active) - Number(a.active) || b.priority - a.priority);
-    for (const l of model.labels) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'pin' + (l.active ? ' active' : '');
-      const key = document.createElement('i');
-      key.style.background = l.tone;
-      button.append(key, document.createTextNode(l.name));
-      if (l.extra) {
-        const speed = document.createElement('b');
-        speed.style.color = l.tone;
-        speed.textContent = l.extra;
-        button.append(speed);
-      }
-      button.onclick = () => onSelect({ id: l.id, index: l.index });
-      overlay.append(button);
-      l.button = button;
+    const target = progress(state) / 100;
+    const first = !view;
+    const change = !view || view.id !== state.id || view.index !== state.index;
+    if (change) {
+      model?.dispose();
+      overlay.replaceChildren();
+      model = build(data, state, light);
+      model.labels.sort((a, b) => b.priority - a.priority).forEach(label);
+      for (const { spark } of model.traffic) spark.visible = playing;
     }
-    if (view?.mode !== state.mode) {
-      pitch = 0.58;
-      scale = 1;
-      rotation = 0;
+    travel = null;
+    const priorSide = side;
+    if (state.position === undefined && (first || view.mode !== state.mode || change)) home();
+    const goalSide = Number(state.mode === 'callers');
+    if (state.position !== undefined) {
+      turn = null;
+      side = goalSide;
+    } else if (priorSide === goalSide) {
+      side = goalSide;
+      turn = null;
+    } else {
+      side = priorSide;
+      revealSide(goalSide);
+    }
+    if (first && target === 0.5 && !reduced.matches) {
+      travel = { from: 0, to: 0.5, start: performance.now() + 240, duration: 2050 };
+    } else if (
+      first ||
+      state.position !== undefined ||
+      reduced.matches ||
+      !model.destination ||
+      Math.abs(position - target) < 0.015
+    ) {
+      position = target;
+    } else {
+      travel = {
+        from: position,
+        to: target,
+        start: performance.now(),
+        duration: 600 + 520 * Math.abs(position - target),
+      };
     }
     view = state;
-    resize();
-    canvas.dataset.draws = String(renderer.info.render.calls);
-    canvas.dataset.triangles = String(renderer.info.render.triangles);
+
+    if (change) resize();
+    else draw();
+    request();
     canvas.dataset.ready = state.mode;
   }
-  function play(value) {
-    cancelAnimationFrame(animation);
-    if (!value) return;
-    let last = 0;
-    function step(time) {
-      if (model && !document.hidden && time - last > 33) {
-        for (const { point, curve } of model.traffic)
-          point.position.copy(curve.getPoint((time % 2400) / 2400));
-        renderer.render(model.scene, camera);
-        last = time;
-      }
-      animation = requestAnimationFrame(step);
-    }
-    animation = requestAnimationFrame(step);
+  function play(enabled) {
+    playing = enabled;
+    for (const { spark } of model?.traffic || []) spark.visible = playing;
+    draw();
+    request();
   }
   return {
     show,
@@ -212,10 +366,11 @@ export function mount(canvas, overlay, onSelect, onLoss) {
     zoom,
     play,
     destroy() {
-      play(false);
+      stop();
       controller.abort();
       observer.disconnect();
-      dispose();
+      model?.dispose();
+      overlay.replaceChildren();
       renderer.dispose();
     },
   };

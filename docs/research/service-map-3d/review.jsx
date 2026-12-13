@@ -16,7 +16,7 @@ import '@capra/theme/base.css';
 import '@capra/core/styles.css';
 import './study.css';
 import { needsAttention, serviceHealth } from '../../../src/utils/health';
-import { entities, byId, callers, defaultInstance, links } from './fixture.mjs';
+import { entities, byId, callers, defaultInstance, links, progress, nearest, residents } from './fixture.mjs';
 import { sampleAgent, navigateWithAgent } from './navigation.mjs';
 import { mount } from './camera.js';
 
@@ -31,16 +31,16 @@ const attention = data.filter((e) => e.status);
 const byName = (id) => data.find((e) => e.id === id);
 const label = (e) =>
   e.status === 'critical' ? 'High errors' : e.status ? 'Elevated errors' : e.peer ? 'Client spans' : 'Steady';
-const focus = (id) => ({ id, mode: 'city', index: defaultInstance(id) });
+const focus = (id) => ({ id, mode: 'services', index: defaultInstance(id) });
 const query = new URLSearchParams(location.search);
 const light =
   query.get('theme') === 'light' ||
   (!query.has('theme') && matchMedia('(prefers-color-scheme:light)').matches);
 document.documentElement.classList.toggle('dark', !light);
 const modes = [
-  { key: 'city', text: 'Landscape' },
-  { key: 'callers', text: 'Callers' },
-  { key: 'cutaway', text: 'Cutaway' },
+  { key: 'services', text: 'Services' },
+  { key: 'placement', text: 'Placement' },
+  { key: 'host', text: 'Inside host' },
 ];
 
 function Cube() {
@@ -99,16 +99,11 @@ function Inspector({ view, go }) {
   const e = byName(view.id);
   const r = e.instances[view.index];
   const parents = links.filter((l) => l.child === e.id);
-  const neighbours = r
-    ? entities.flatMap((other) =>
-        other.instances.flatMap((item, j) =>
-          other.id !== e.id && item.host === r.host ? [{ id: other.id, index: j, name: item.id }] : [],
-        ),
-      )
-    : [];
+  const neighbours = r ? residents(r.host).filter(({ item }) => item !== r) : [];
   const before = e.prior;
   const change = e.p95 - before;
-  const sliced = view.mode === 'cutaway';
+  const sliced = progress(view) >= 25;
+  const inside = view.mode === 'host';
   return (
     <aside className={e.status || ''} aria-label="Selected entity">
       <div className="spread">
@@ -163,7 +158,7 @@ function Inspector({ view, go }) {
                 key={item.id}
                 aria-pressed={view.index === j}
                 className={'row ' + (item.cpu >= 90 ? 'hot' : '')}
-                onClick={() => go({ ...view, index: j, mode: 'cutaway' })}
+                onClick={() => go({ id: e.id, index: j, mode: inside ? 'host' : 'placement' })}
               >
                 <span>{item.id}</span>
                 <span className="track">
@@ -202,9 +197,15 @@ function Inspector({ view, go }) {
             block
             variant="secondary"
             trailingIcon={ArrowRight}
-            onClick={() => go({ ...view, mode: sliced ? 'city' : 'cutaway' })}
+            onClick={() =>
+              go({
+                id: view.id,
+                index: view.index,
+                mode: inside ? 'placement' : sliced ? 'host' : 'placement',
+              })
+            }
           >
-            {sliced ? 'Return to landscape' : 'Inspect infrastructure'}
+            {inside ? 'Compare instances' : sliced ? 'Enter ' + r.host : 'Follow processes'}
           </Button>
         </section>
       )}
@@ -220,11 +221,11 @@ function Inspector({ view, go }) {
           {neighbours.length ? (
             neighbours.map((other) => (
               <button
-                key={other.name}
+                key={other.item.id}
                 className="spread caller"
-                onClick={() => go({ ...view, id: other.id, index: other.index })}
+                onClick={() => go({ mode: 'host', id: other.id, index: other.index })}
               >
-                <span>{other.name}</span>
+                <span>{other.item.id}</span>
                 <ArrowRight />
               </button>
             ))
@@ -256,34 +257,49 @@ function Inspector({ view, go }) {
 function Study() {
   const [view, setView] = useState(() => {
     const v = focus(byId.has(query.get('id')) ? query.get('id') : 'payment');
-    const mode = query.get('mode');
-    if (modes.some((m) => m.key === mode) && !(byId.get(v.id).peer && mode === 'cutaway')) v.mode = mode;
+    const mode = query.get('mode') || 'placement';
+    if (mode === 'callers' || (modes.some((m) => m.key === mode) && !byId.get(v.id).peer)) v.mode = mode;
     return v;
   });
   const history = useRef([]);
   const guide = useRef(null);
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
+  const side = view.mode === 'callers';
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);
   const canvas = useRef(null),
     overlay = useRef(null),
     engine = useRef(null);
   const current = byName(view.id);
-  const slice = view.mode === 'cutaway';
+  const slice = view.mode === 'placement';
+  const host = view.mode === 'host' ? current.instances[view.index].host : null;
+  const beforeDrag = useRef(null);
+  function scrub(value) {
+    if (current.peer) return;
+    guide.current?.abort();
+    if (!beforeDrag.current) {
+      beforeDrag.current = view;
+      history.current = [...history.current.slice(-19), view];
+    }
+    setAnswer('');
+    setView({ id: view.id, index: view.index, mode: nearest(value), position: value });
+  }
+  function stopDrag() {
+    beforeDrag.current = null;
+  }
   const action = useRef(null);
   function go(next, text = '') {
+    stopDrag();
     guide.current?.abort();
     history.current = [...history.current.slice(-19), view];
     setView(next);
     setAnswer(text);
   }
-  function choose(id, index) {
-    go(index === undefined ? focus(id) : { id, index, mode: 'cutaway' });
-  }
-  action.current = ({ id, index }) => choose(id, index);
+  action.current = go;
   function undo() {
     guide.current?.abort();
+    stopDrag();
     const previous = history.current.pop();
     if (previous) {
       setView(previous);
@@ -296,7 +312,7 @@ function Study() {
     guide.current = controller;
     let v;
     try {
-      v = await navigateWithAgent(sampleAgent, prompt, view.id, controller.signal);
+      v = await navigateWithAgent(sampleAgent, prompt, view.id, controller.signal, view.index);
     } catch {
       if (!controller.signal.aborted) setAnswer('Map guide unavailable. Use Find entity to continue.');
       return;
@@ -315,32 +331,41 @@ function Study() {
       .map((l) => byName(l.child))
       .find((item) => item.status);
     const result =
-      v.mode === 'callers'
-        ? count +
-          ' upstream ' +
-          (count === 1 ? 'service reaches ' : 'services reach ') +
-          e.id +
-          '. Arrows follow request direction.'
-        : v.mode === 'cutaway'
-          ? r.id +
-            (v.index === defaultInstance(e.id) ? ' has the highest p95 at ' : ' has a p95 of ') +
-            ms(r.p95) +
-            '. ' +
-            r.host +
-            ' is at ' +
-            r.hostCPU +
-            '% CPU. Compare other processes on that host.'
-          : e.id +
-            ' p95 moved from ' +
-            ms(e.prior) +
-            ' to ' +
-            ms(e.p95) +
-            '. Errors moved from ' +
-            e.baseline +
-            '% to ' +
-            e.error +
-            '%.' +
-            (changedChild ? ' Check ' + changedChild.id + ' next (' + ms(changedChild.p95) + ' p95).' : '');
+      v.mode === 'host'
+        ? r.id +
+          ' runs on ' +
+          r.host +
+          ' with ' +
+          (residents(r.host).length - 1) +
+          ' other observed processes. Host CPU is ' +
+          r.hostCPU +
+          '%.'
+        : v.mode === 'callers'
+          ? count +
+            ' upstream ' +
+            (count === 1 ? 'service reaches ' : 'services reach ') +
+            e.id +
+            '. Arrows follow request direction.'
+          : v.mode === 'placement'
+            ? r.id +
+              (v.index === defaultInstance(e.id) ? ' has the highest p95 at ' : ' has a p95 of ') +
+              ms(r.p95) +
+              '. ' +
+              r.host +
+              ' is at ' +
+              r.hostCPU +
+              '% CPU. Compare other processes on that host.'
+            : e.id +
+              ' p95 moved from ' +
+              ms(e.prior) +
+              ' to ' +
+              ms(e.p95) +
+              '. Errors moved from ' +
+              e.baseline +
+              '% to ' +
+              e.error +
+              '%.' +
+              (changedChild ? ' Check ' + changedChild.id + ' next (' + ms(changedChild.p95) + ' p95).' : '');
     go(v, result);
   }
   useEffect(() => {
@@ -378,14 +403,14 @@ function Study() {
           aria-label="Map view"
           selectionMode="single"
           disallowEmptySelection
-          selectedKeys={new Set([view.mode])}
+          selectedKeys={new Set([view.mode === 'callers' ? 'services' : view.mode])}
           onSelectionChange={(keys) => {
             const mode = [...keys][0];
-            if (mode === 'cutaway' && current.peer) {
-              setAnswer('This peer has no observed server process. Select a service to open its cutaway.');
+            if (mode && mode !== 'services' && current.peer) {
+              setAnswer('This peer has no observed server process. Choose a service to see placement.');
               return;
             }
-            if (mode) go({ ...view, mode });
+            if (mode) go({ id: view.id, index: view.index, mode });
           }}
           items={modes}
         />
@@ -400,7 +425,7 @@ function Study() {
           }
         >
           {data.map((e) => (
-            <Menu.Item key={e.id} label={e.id} onClick={() => choose(e.id)} />
+            <Menu.Item key={e.id} label={e.id} onClick={() => go(focus(e.id))} />
           ))}
         </Menu>
       </header>
@@ -410,19 +435,27 @@ function Study() {
             <canvas
               ref={canvas}
               tabIndex={0}
-              aria-label="Service Map in 3D. Use arrow keys to orbit, plus and minus to zoom and Home to reset. Use Find entity to select a service."
+              aria-label="Service Map in 3D. Arrow keys orbit. Plus and minus zoom. Shift drag pans. Home resets the camera. Use Find entity to select a service."
             />
             <div className="pins" ref={overlay} />
             {!failed ? (
               <div className="mapTop">
                 <div className="counts">
-                  {slice ? (
+                  {host ? (
+                    <>
+                      <b>{host}</b>
+                      <span>{residents(host).length} processes</span>
+                      <span className={current.instances[view.index].hostCPU >= 90 ? 'warnCount' : ''}>
+                        {current.instances[view.index].hostCPU}% CPU
+                      </span>
+                    </>
+                  ) : slice ? (
                     <>
                       <b>{current.id}</b>
                       <span>{current.instances.length} processes</span>
                       <span>{new Set(current.instances.map((r) => r.host)).size} hosts</span>
                     </>
-                  ) : view.mode === 'callers' ? (
+                  ) : side ? (
                     <>
                       <b>Upstream of {current.id}</b>
                       <span>{callers(current.id).size - 1} callers</span>
@@ -436,10 +469,24 @@ function Study() {
                   )}
                 </div>
                 <div className="actions">
+                  {progress(view) === 0 && (
+                    <button
+                      type="button"
+                      className="sideControl"
+                      aria-pressed={side}
+                      onClick={() =>
+                        go({ id: view.id, index: view.index, mode: side ? 'services' : 'callers' })
+                      }
+                    >
+                      {side ? 'Show all' : 'Turn sideways'}
+                    </button>
+                  )}
                   <IconButton
                     size="sm"
                     icon={playing ? Pause : Play}
-                    aria-label={playing ? 'Pause flow' : 'Animate flow'}
+                    aria-label={
+                      playing ? 'Pause motion' : slice || host ? 'Orbit automatically' : 'Animate requests'
+                    }
                     onClick={() => setPlaying(!playing)}
                   />
                   <IconButton
@@ -458,7 +505,9 @@ function Study() {
                     size="sm"
                     icon={HomeOutlined}
                     aria-label="Reset camera"
-                    onClick={() => engine.current.reset()}
+                    onClick={() => {
+                      engine.current.reset();
+                    }}
                   />
                 </div>
               </div>
@@ -467,36 +516,71 @@ function Study() {
                 <h2>3D is unavailable</h2>
                 <p>Use the list to explore the same sample metrics.</p>
                 {data.map((e) => (
-                  <button key={e.id} className="caller spread" onClick={() => choose(e.id)}>
+                  <button key={e.id} className="caller spread" onClick={() => go(focus(e.id))}>
                     {e.id}
                     <b>{ms(e.p95)}</b>
                   </button>
                 ))}
               </div>
             )}
-            {slice && !failed && (
-              <div className="layers">
-                {['Service', 'Processes', 'Hosts'].map((s) => (
-                  <span key={s}>{s}</span>
-                ))}
-              </div>
-            )}
             {!failed && (
               <div className="key">
-                <span>
-                  {slice ? (
-                    'Lines show placement'
-                  ) : (
-                    <>
-                      <i /> Taller = slower p95 <em /> RPC <em className="dashed" /> Messaging{' '}
-                      <em className="db" /> Database
-                    </>
-                  )}
-                </span>
-                <span>Drag to orbit</span>
+                {host ? (
+                  <span>
+                    <i />
+                    Process CPU <em />
+                    Outer arc shows host CPU
+                  </span>
+                ) : slice ? (
+                  <span>
+                    <i />
+                    Process p95 <em />
+                    Host CPU
+                  </span>
+                ) : (
+                  <span>
+                    <i />
+                    Process <em />
+                    Service <em className="db" />
+                    Peer{' '}
+                    <span className="deep">
+                      {side ? 'Stages follow call direction' : 'Depth follows calls'}
+                    </span>
+                  </span>
+                )}
+                <span>Drag to orbit · Scroll to zoom</span>
               </div>
             )}
           </div>
+          {!failed && !current.peer && (
+            <div className="travel">
+              <div className="travelSteps">
+                <button onClick={() => go({ id: view.id, index: view.index, mode: 'services' })}>
+                  Services
+                </button>
+                <button onClick={() => go({ id: view.id, index: view.index, mode: 'placement' })}>
+                  Follow processes
+                </button>
+                <button onClick={() => go({ id: view.id, index: view.index, mode: 'host' })}>
+                  Inside {current.instances[view.index].host}
+                </button>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={progress(view)}
+                aria-label="Move from services through processes to the selected host"
+                aria-valuetext={progress(view) + '% toward ' + current.instances[view.index].host}
+                onChange={(e) => scrub(+e.target.value)}
+                onPointerUp={stopDrag}
+                onBlur={stopDrag}
+                onKeyUp={stopDrag}
+                onPointerCancel={stopDrag}
+              />
+            </div>
+          )}
           <div className="guide">
             <div className="guideTop">
               <span className="guideName">

@@ -6,13 +6,13 @@ import { byId, defaultInstance, names, entities } from './fixture.mjs';
 export const navigationTool = {
   id: 'navigate_map',
   description:
-    'Choose one existing map target. Use callers for upstream impact or cutaway for processes and hosts.',
+    'Choose one existing map target. Use callers for upstream impact or placement for processes and host for co-resident processes.',
   schema: {
     type: 'object',
     additionalProperties: false,
     required: ['view', 'target'],
     properties: {
-      view: { type: 'string', enum: ['city', 'callers', 'cutaway'] },
+      view: { type: 'string', enum: ['services', 'callers', 'placement', 'host'] },
       target: { type: 'string', enum: names },
       instance: { type: 'integer', minimum: 0 },
     },
@@ -38,12 +38,11 @@ export function validate(command) {
   )
     return;
   if (!navigationTool.schema.properties.view.enum.includes(args.view)) return;
-  if (args.view === 'cutaway' && byId.get(args.target).peer) return;
+  const detail = ['placement', 'host'].includes(args.view);
+  if (detail && byId.get(args.target).peer) return;
   if (
     'instance' in args &&
-    (args.view !== 'cutaway' ||
-      !Number.isInteger(args.instance) ||
-      !byId.get(args.target).instances[args.instance])
+    (!detail || !Number.isInteger(args.instance) || !byId.get(args.target).instances[args.instance])
   )
     return;
   return { id: args.target, mode: args.view, index: args.instance ?? defaultInstance(args.target) };
@@ -51,7 +50,7 @@ export function validate(command) {
 
 // The offline fixture uses a small phrase matcher to exercise the exact
 // tool contract. It never contacts Copilot or the demo.
-function sampleIntent(text, current) {
+function sampleIntent(text, current, selectedInstance) {
   const q = text.toLowerCase();
   const words = q.split(/[^a-z0-9-]+/);
   const matches = names.filter((n) => words.includes(n));
@@ -68,11 +67,15 @@ function sampleIntent(text, current) {
     if (!choice) return;
     return {
       name: navigationTool.id,
-      arguments: JSON.stringify({ target: choice.target, view: 'cutaway', instance: choice.instance }),
+      arguments: JSON.stringify({
+        target: choice.target,
+        view: at[0] === choice.r.host ? 'host' : 'placement',
+        instance: choice.instance,
+      }),
     };
   }
   let target = matches[0] || current;
-  const host = /\b(hosts?|workers?|replicas?|instances?|cpu|process(es)?|cutaway)\b/.test(q);
+  const host = /\b(hosts?|workers?|replicas?|instances?|cpu|process(es)?|placement)\b/.test(q);
   const upstream = /\b(callers?|impact|upstream|path|calls|affected)\b/.test(q);
   const change = /\b(slow(est)?|latency|changed|errors?|hot(test)?|busy)\b/.test(q);
   if (!matches.length && !upstream && !change && !host) return;
@@ -83,21 +86,29 @@ function sampleIntent(text, current) {
         .sort((a, b) => b.r.hostCPU - a.r.hostCPU || b.r.cpu - a.r.cpu)[0];
       return {
         name: navigationTool.id,
-        arguments: JSON.stringify({ target: busiest.target, view: 'cutaway', instance: busiest.instance }),
+        arguments: JSON.stringify({ target: busiest.target, view: 'host', instance: busiest.instance }),
       };
     }
     const score = (e) => (/error/.test(q) ? e.error - e.baseline : e.p95 - e.prior);
     target = entities.reduce((a, b) => (score(a) > score(b) ? a : b)).id;
   }
-  const view = host ? 'cutaway' : upstream ? 'callers' : 'city';
-  return { name: navigationTool.id, arguments: JSON.stringify({ target, view }) };
+  const view = /\b(shares?|residents?|co-located|neighbors?)\b/.test(q)
+    ? 'host'
+    : host
+      ? 'placement'
+      : upstream
+        ? 'callers'
+        : 'services';
+  const instance =
+    target === current && (view === 'host' || view === 'placement') ? selectedInstance : undefined;
+  return { name: navigationTool.id, arguments: JSON.stringify({ target, view, instance }) };
 }
 
 // Simulate a single assistant tool frame and reuse Investigator's actual
 // NDJSON parser. The browser build has no live transport, keys or host access.
 export async function* sampleAgent(request) {
-  const { question, selected } = JSON.parse(request.messages[0].content);
-  const fn = sampleIntent(question, selected);
+  const { question, selected, selectedInstance } = JSON.parse(request.messages[0].content);
+  const fn = sampleIntent(question, selected, selectedInstance);
   if (fn)
     yield parseAgentFrame(
       JSON.stringify({
@@ -110,10 +121,13 @@ export async function* sampleAgent(request) {
 
 // Injectable transport matches src/api/agent.ts streamAgent. Exercise this
 // with recorded-shape synthetic frames, never send fixture data to an API.
-export async function navigateWithAgent(streamAgent, text, current, signal) {
+export async function navigateWithAgent(streamAgent, text, current, signal, selectedInstance) {
   if (signal.aborted || !byId.has(current) || !text.trim() || text.length > 500) return;
   const req = {
-    sessionId: crypto.randomUUID(),
+    // The offline demo can run at a private HTTP origin without randomUUID.
+    sessionId:
+      crypto.randomUUID?.() ??
+      Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''),
     stream: true,
     context: {},
     tools: [navigationTool],
@@ -123,6 +137,7 @@ export async function navigateWithAgent(streamAgent, text, current, signal) {
         content: JSON.stringify({
           question: text,
           selected: current,
+          selectedInstance,
           metrics: entities.map((e) => ({
             id: e.id,
             p95ms: e.p95,

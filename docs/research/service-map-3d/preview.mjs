@@ -50,32 +50,54 @@ try {
           c.dataset.triangles,
           document.body.scrollWidth,
           document.body.scrollHeight,
-          [...document.querySelectorAll('.pin')].filter((n) => n.style.visibility !== 'hidden').length,
+          [...document.querySelectorAll('.pin')].filter((n) => !n.hidden).length,
         ];
       }),
     );
     await page.screenshot({ path: resolve(dest, id + '.png'), fullPage: true });
   }
   await goto('theme=dark');
-  await snap('landscape');
+  await snap('placement');
+  assert.equal(await page.locator('.pin:visible').count(), 7);
   await page.getByText('Show hot host', { exact: true }).click();
-  await page.locator('canvas[data-ready=cutaway]').waitFor();
-  await snap('cutaway');
+  await page.locator('canvas[data-ready=host]').waitFor();
+  await snap('host');
+  assert.equal(await page.locator('.pin.resident:visible').count(), 4);
   if (!process.argv.includes('--quick')) {
-    await goto('theme=light');
+    await goto('theme=light&mode=services');
+    await snap('services');
     await page.getByText('Trace callers', { exact: true }).click();
     await page.locator('canvas[data-ready=callers]').waitFor();
     await snap('callers');
+    assert.deepEqual(await page.locator('.pin.stage:visible').allTextContents(), [
+      'Entry',
+      'Stage 1',
+      'Stage 2',
+      'Stage 3',
+    ]);
     await page.setViewportSize({ width: 390, height: 844 });
-    await goto('theme=dark&mode=cutaway');
+    await goto('theme=dark&mode=placement');
     await snap('mobile');
     assert.equal(await page.locator('.pin:visible').count(), 7);
     await page.setViewportSize({ width: 1500, height: 946 });
     await page.goto(new URL('./dist/review.html?theme=dark', import.meta.url).href);
     const ready = (mode) => page.locator('canvas[data-ready=' + mode + ']').waitFor();
-    await ready('city');
+    await ready('placement');
+    const slider = page.getByRole('slider');
+    await slider.press('Home');
+    await ready('services');
     assert.equal(await page.locator('.pin:visible').count(), 15);
-    await page.locator('.pin').filter({ hasText: 'checkout' }).click();
+    await page.getByText('Turn sideways', { exact: true }).click();
+    await ready('callers');
+    assert.equal(await page.locator('.pin.service:visible').count(), 4);
+    await page.getByText('Show all', { exact: true }).click();
+    await ready('services');
+    await slider.press('End');
+    await ready('host');
+    await slider.press('ArrowLeft');
+    assert.equal(await page.locator('canvas').getAttribute('data-depth'), '99');
+    await slider.press('Home');
+    await page.locator('.pin:visible').filter({ hasText: 'checkout' }).click();
     await page.locator('h1').filter({ hasText: 'checkout' }).waitFor();
     await page.getByLabel('Undo navigation').click();
     await page.locator('h1').filter({ hasText: 'payment' }).waitFor();
@@ -84,24 +106,24 @@ try {
     await input.press('Enter');
     await page.getByText(/Check payment next/).waitFor();
     await page.getByText('Show hot host', { exact: true }).click();
-    await ready('cutaway');
-    await page.getByText('frontend-02', { exact: true }).click();
+    await ready('host');
+    await page.locator('.pin.resident:visible').filter({ hasText: 'frontend-02' }).click();
     await page.locator('h1').filter({ hasText: 'frontend' }).waitFor();
     await page.getByText('Also on worker-07').waitFor();
     await page.getByLabel('Zoom in').click();
     await page.getByLabel('Zoom out').click();
-    await page.getByLabel('Animate flow').click();
-    await page.getByLabel('Pause flow').click();
+    await page.getByLabel('Orbit automatically').click();
+    await page.getByLabel('Pause motion').click();
     const canvas = page.locator('canvas');
-    const before = await page.locator('.pin.active').first().getAttribute('style');
+    const before = await page.locator('.pin.active:visible').first().getAttribute('style');
     await canvas.press('ArrowLeft');
-    assert.notEqual(await page.locator('.pin.active').first().getAttribute('style'), before);
+    assert.notEqual(await page.locator('.pin.active:visible').first().getAttribute('style'), before);
     await page.getByLabel('Reset camera').click();
     await input.fill('Show cart-cache');
     await page.getByText('Show me', { exact: true }).click();
-    await ready('city');
+    await ready('services');
     await page.getByText('Database peer', { exact: true }).waitFor();
-    await page.getByText('Cutaway', { exact: true }).click();
+    await page.getByText('Placement', { exact: true }).click();
     await page.getByText(/This peer has no observed/).waitFor();
     await canvas.evaluate((c) => c.dispatchEvent(new Event('webglcontextlost', { cancelable: true })));
     await page.getByText('3D is unavailable').waitFor();
