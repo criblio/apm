@@ -1,3 +1,4 @@
+import { attributeExpr } from '../api/telemetry';
 /**
  * Typed filter-builder model + KQL serialization.
  *
@@ -12,7 +13,7 @@
  * be reused by the URL hydration in SearchPage (PR F).
  */
 import {
-  kqlBracketField,
+
   kqlFiniteNumber,
   kqlStringLiteral,
 } from '../api/kqlSafety';
@@ -62,14 +63,6 @@ export interface FilterRow {
   value: string;
 }
 
-/** Pick the KQL access path for an attribute name. Mirrors queries.ts. */
-function attrExpr(attr: string): string {
-  if (attr.startsWith('k8s.') || attr.startsWith('service.')) {
-    return `tostring(resource.attributes${kqlBracketField(attr)})`;
-  }
-  return `tostring(attributes${kqlBracketField(attr)})`;
-}
-
 function rowIsValid(r: FilterRow): boolean {
   return r.attr.trim().length > 0 && r.value.trim().length > 0;
 }
@@ -81,7 +74,15 @@ function rowIsValid(r: FilterRow): boolean {
  * how the existing Search "tags" parser behaved).
  */
 export function rowToKql(r: FilterRow): string {
-  const lhs = attrExpr(r.attr);
+  // A discovered group is a bounded list of exact field names. The URL
+  // retains those keys when a later sample no longer contains one of them.
+  const fields = r.attr.split(',');
+  if (fields.length > 8) throw new Error('Choose at most eight attribute names');
+  if (fields.length > 1) {
+    const join = r.op === '!=' || r.op === '!~' ? ' and ' : ' or ';
+    return '(' + fields.map(attr => rowToKql({ ...r, attr })).join(join) + ')';
+  }
+  const lhs = attributeExpr(r.attr);
   const v = r.value.trim();
   switch (r.op) {
     case '=':

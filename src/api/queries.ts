@@ -11,6 +11,7 @@ import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { alertStateKql, type AlertDebounce } from '@criblio/app-utils/alert-state';
 import { streamFilterKqlClause, streamFilterSpanKqlClause } from './streamFilter';
 import { errorBaselineKql } from './errorBaseline';
+import { attributeExpr, semanticExpr } from './telemetry';
 import { getLowVolumeMode } from './lowVolumeMode';
 import {
   METRIC_REQUESTS_TOTAL,
@@ -53,6 +54,13 @@ function datasetClause(): string {
   return `dataset="${quoteDataset()}"`;
 }
 
+// OTLP/JSON permits enum labels as well as numeric codes.
+const KIND = 'tolower(tostring(kind))';
+const CONSUMER = `${KIND} in ("5", "consumer", "span_kind_consumer")`;
+const PRODUCER = `${KIND} in ("4", "producer", "span_kind_producer")`;
+const MESSAGE_OPERATION = `case(${CONSUMER}, "process", ${PRODUCER}, "send", tostring(${semanticExpr('messaging.operation')}))`;
+const HTTP_STATUS = "coalesce(toint(attributes['http.response.status_code']), toint(attributes['http.status_code']))";
+
 /**
  * KQL predicate that keeps only the spans a service handles as a request
  * ENTRY POINT: inbound SERVER spans (kind 2 — HTTP/gRPC) and CONSUMER
@@ -69,7 +77,7 @@ function datasetClause(): string {
  * fraud-detection) have only kind 5, so CONSUMER must be included.
  */
 function entrySpanKindClause(): string {
-  return `| where tostring(kind) in ("2", "5")`;
+  return `| where ${KIND} in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")`;
 }
 
 const HEX_DIGITS = '0123456789abcdef';
@@ -430,7 +438,7 @@ function filteredErrorsBranch(spanFilter: string, opts?: QueryOpts): string {
     | where ${errorPredicate(opts)}
     | extend svc=${svcExpr(opts)},
              span_kind=tostring(kind),
-             http_status=toint(attributes['http.response.status_code']),
+             http_status=${HTTP_STATUS},
              grpc_status=toint(attributes['rpc.grpc.status_code']),
              sid=tostring(span_id)
     ${spanFilter}
@@ -1458,8 +1466,7 @@ export function serviceStatusCodeMix(binSeconds: number, service: string, opts?:
   return `${spansBase()}
     | extend svc=${svcExpr(opts)},
              dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
-             http_status=coalesce(toint(attributes['http.response.status_code']),
-                                  toint(attributes['http.status_code'])),
+             http_status=${HTTP_STATUS},
              grpc_status=toint(attributes['rpc.grpc.status_code'])
     | where svc==${s}
     ${streamFilterSpanKqlClause()}
@@ -1583,8 +1590,7 @@ export function allOperationsSummary(limit: number = 1000): string {
  * Traces sorted by trace duration descending — "slow traces" panel on
  * the Home page. Optionally scoped to a service. Applies the same
  * long-poll / idle-wait filter as rawSlowestTraces() — see
- * api/streamFilter.ts. Includes `root_op` in the summarize so the
- * stream filter's kafka consumer exemption can reference it.
+ * api/streamFilter.ts. Root consumer counts keep real queue lag visible.
  */
 export function slowestTraces(service?: string, opts?: QueryOpts): string {
   const svcFilter = service ? `| where svc==${kqlStringLiteral(service)}` : '';
@@ -1599,6 +1605,7 @@ export function slowestTraces(service?: string, opts?: QueryOpts): string {
                 trace_start_ns=min(start_time_unix_nano),
                 trace_end_ns=max(end_time_unix_nano),
                 max_non_root_dur_us=maxif(dur_us, is_root == false),
+                root_consumers=countif(is_root and (${CONSUMER})),
                 root_op=minif(name, is_root)
       by trace_id
     | extend trace_dur_us=(toreal(trace_end_ns)-toreal(trace_start_ns))/1000.0
@@ -1640,6 +1647,7 @@ export function rawSlowestTraces(limit: number = 500): string {
                 trace_end_ns=max(end_time_unix_nano),
                 max_non_root_dur_us=maxif(dur_us, is_root == false),
                 root_svc=minif(svc, is_root),
+                root_consumers=countif(is_root and (${CONSUMER})),
                 root_op=minif(name, is_root)
       by trace_id
     | extend trace_dur_us=(toreal(trace_end_ns)-toreal(trace_start_ns))/1000.0
@@ -1679,7 +1687,7 @@ export function rawRecentErrorSpans(limit: number = 300, opts?: QueryOpts): stri
     | extend svc=${svcExpr(opts)},
              span_kind=tostring(kind),
              msg=tostring(status.message),
-             http_status=toint(attributes['http.response.status_code']),
+             http_status=${HTTP_STATUS},
              grpc_status=toint(attributes['rpc.grpc.status_code']),
              sid=tostring(span_id)
     | sort by _time desc
@@ -1690,27 +1698,6 @@ export function rawRecentErrorSpans(limit: number = 300, opts?: QueryOpts): stri
               msg, trace_id, root_svc, trace_origin, has_error_child`;
 }
 
-/**
- * Trace-originator classification. For each captured trace's root
- * span (parent_span_id == ""), record the originator's service and
- * classify it as `user` (real or synthetic user) or `service` (cron,
- * queue consumer, scheduled task) or `unknown`. Classification reads
- * the user-agent value, messaging.system, and span-name patterns —
- * none of which are tied to a specific app or OTel demo. See
- * docs/research/error-filter-design.md for the signal priority and
- * Phase 0 v2 validation findings.
- *
- * Output columns: root_svc, type, total, n_browser, n_loadtest,
- * n_probe, n_msg, n_name_user, n_name_service. The signal counts
- * surface in Settings so users can see *why* a service was
- * classified the way it was, and override if the classification
- * doesn't fit their deployment.
- *
- * This function returns the underlying classification logic, not
- * the `| export to lookup` tail. The provisionedSearches wrapper
- * adds export. Calling this directly is useful for ad-hoc
- * inspection and unit testing.
- */
 /**
  * Per-pod start time + uptime for a service. The k8s.pod.start_time
  * resource attribute is stamped on every span, so this is cheap —
@@ -1831,58 +1818,81 @@ export function errorRateHistory(): string {
  * $vt_results, and a companion search reads $vt_results and
  * writes the lookup. See provisionedSearches.ts §attr-catalog.
  */
-export function attrCatalog(sampleSpans: number = 5000): string {
-  return `${spansBase()}
-    | limit ${sampleSpans}
+export function attrCatalog(sampleSpans: number = 5000, live?: { service?: string }): string {
+  const scope = live?.service ? ` | where ${svcExpr()} == ${kqlStringLiteral(live.service)}` : '';
+  return `${spansBase()}${scope}
+    | limit ${kqlInteger(sampleSpans, { min: 1, max: 10000 })}
     | extend svc=tostring(resource.attributes['service.name']),
              ks=bag_keys(attributes)
     | mv-expand attr_name=ks
     | extend attr_name=tostring(attr_name)
     | where isnotempty(attr_name)
     | summarize n_spans_with_key=count() by svc, attr_name
-    | where n_spans_with_key >= 5
+    | where n_spans_with_key >= ${live ? 1 : 5}
     | project svc, attr_name, n_spans_with_key`;
 }
 
+/** Database clients may have no instrumented server span. A peer address
+ * describes a dependency, never an inferred server-side error or service. */
+export function databaseDependencies(): string {
+  return `${spansBase()}
+    | where ${KIND} in ("3", "client", "span_kind_client")
+    | where isnotempty(tostring(${semanticExpr('db.system')}))
+    | extend parent=${svcExpr()}, child=tostring(${semanticExpr('peer')}),
+             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0
+    | where isnotempty(parent) and isnotempty(child) and parent != child
+    | summarize callCount=count(), errorCount=countif(tostring(status.code)=="2"),
+                p95DurUs=percentile(dur_us, 95) by parent, child
+    | sort by callCount desc
+    | limit 500`;
+}
+
+/** One row per service including services with no request traffic. */
+export function serviceInventory(): string {
+  return `${spansBase()}
+    | extend svc=${svcExpr()},
+             inbound=(${KIND} in ("2", "server", "span_kind_server") or (${CONSUMER}))
+    | where isnotempty(svc)
+    | summarize spans=count(), requests=countif(inbound),
+                with_session=countif(isnotempty(tostring(attributes['session.id'])))
+      by svc
+    | sort by spans desc`;
+}
+
+/** A root gets one vote, even for a synthetic request with a browser UA.
+ * No span names, libraries or service names participate in classification. */
 export function traceOriginators(): string {
   return `${spansBase()}
-    | where tostring(parent_span_id) == ""
-    | extend root_svc=tostring(resource.attributes['service.name']),
-             ua=tostring(attributes['http.user_agent']),
-             msg_sys=tostring(attributes['messaging.system']),
-             span_name=tostring(name)
-    // Character-class alternation instead of (?i): the inline flag
-    // upstream of export-to-lookup makes the func:store write stage
-    // emit a CSV that reports totalEventsOut correctly but is not
-    // joinable — lookup-on-root_svc returns no matches. Same bug
-    // family as the mv-expand/export incompatibility in
-    // attrCatalogComputeQuery. Found 2026-06-09 when the lookup
-    // never repopulated after the dataset-empty wipe.
-    | extend ua_browser=(ua matches regex "[Mm]ozilla|[Cc]hrome|[Ss]afari|[Ff]irefox|[Ee]dge|[Oo]pera"),
-             ua_loadtest=(ua matches regex "k6|[Ll]ocust|[Jj]meter|[Gg]atling|wrk|ab/|[Ll]oadgen"),
-             ua_probe=(ua matches regex "kube-probe|[Gg]o-http-client|[Hh]ealthcheck|[Ll]iveness|[Rr]eadiness"),
-             has_msg=isnotempty(msg_sys),
-             name_user=(span_name matches regex "(^|_)([Uu]ser|[Bb]rowse|[Vv]iew|[Cc]heckout|[Cc]art|[Ss]earch)(_|$)"),
-             name_service=(span_name matches regex "(^|_)([Tt]ick|[Cc]ron|[Cc]onsume|[Pp]rocess|[Pp]oll|[Ww]orker|[Jj]ob|[Tt]ask)(_|$)")
+    | where isempty(tostring(parent_span_id))
+    | extend root_svc=${svcExpr()},
+             ua=tostring(${semanticExpr('user.agent')}),
+             synthetic=tolower(tostring(coalesce(attributes['synthetic_request'], attributes['baggage.synthetic_request'], attributes.baggage.synthetic_request))),
+             has_session=isnotempty(tostring(attributes['session.id'])),
+             has_http=isnotempty(tostring(${semanticExpr('http.method')}))
+    | extend origin=case(
+        (${CONSUMER}) or (${PRODUCER}) or isnotempty(tostring(attributes['messaging.system'])), "messaging",
+        ua matches regex "kube-probe|[Hh]ealthcheck|[Ll]iveness|[Rr]eadiness", "probe",
+        synthetic == "true" or ua matches regex "k6|[Ll]ocust|[Jj]meter|[Gg]atling|wrk|ab/|[Ll]oadgen", "synthetic",
+        ua matches regex "[Mm]ozilla|[Cc]hrome|[Ss]afari|[Ff]irefox|[Ee]dge|[Oo]pera", "browser",
+        has_session and (has_http or ${KIND} in ("1", "internal", "span_kind_internal")), "session",
+        isnotempty(tostring(${semanticExpr('db.system')})) or isnotempty(tostring(${semanticExpr('rpc.system')})), "backend",
+        "unknown")
     | summarize total=count(),
-                n_browser=countif(ua_browser),
-                n_loadtest=countif(ua_loadtest),
-                n_probe=countif(ua_probe),
-                n_msg=countif(has_msg),
-                n_name_user=countif(name_user),
-                n_name_service=countif(name_service)
+                n_browser=countif(origin=="browser"),
+                n_loadtest=countif(origin=="synthetic"),
+                n_probe=countif(origin=="probe"),
+                n_msg=countif(origin=="messaging"),
+                n_session=countif(origin=="session"),
+                n_backend=countif(origin=="backend")
         by root_svc
     | extend type=case(
-        todouble(n_browser+n_loadtest)/todouble(total) >= 0.5, "user",
-        todouble(n_probe)/todouble(total) >= 0.5, "service",
-        todouble(n_msg)/todouble(total) >= 0.5, "service",
-        todouble(n_name_user)/todouble(total) >= 0.5, "user",
-        todouble(n_name_service)/todouble(total) >= 0.5, "service",
+        todouble(n_browser+n_loadtest+n_session)/todouble(total) > 0.5, "user",
+        todouble(n_probe+n_msg+n_backend)/todouble(total) > 0.5, "service",
         "unknown")
     | where total >= 10
     | project root_svc, type, total,
               n_browser, n_loadtest, n_probe, n_msg,
-              n_name_user, n_name_service`;
+              n_session, n_backend`;
 }
 
 /**
@@ -2016,8 +2026,8 @@ export function messagingDependencies(opts?: QueryOpts): string {
     | extend svc=${svcExpr(opts)},
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2"),
-            msg_op=tostring(attributes['messaging.operation']),
-            msg_dest=tostring(attributes['messaging.destination.name']),
+            msg_op=${MESSAGE_OPERATION},
+            msg_dest=tostring(${semanticExpr('messaging.destination')}),
             msg_system=tostring(attributes['messaging.system'])
     | where isnotempty(msg_dest) and isnotempty(msg_op)
     ${streamFilterSpanKqlClause()}
@@ -2069,93 +2079,11 @@ export function dependencies(opts?: QueryOpts): string {
 // baseline-diff queries that the UI components compose.
 // ─────────────────────────────────────────────────────────────────
 
-/**
- * Attribute names Spotlight + the facet panel will probe by
- * default. Hand-picked for signal density on the OTel demo and
- * other typical OTel-instrumented workloads — the kind of
- * attributes operators actually compose filters around. The
- * trade-off: any attribute not in this list isn't visible to the
- * Search-page automatic facet panel until it gets added here.
- *
- * Order doesn't matter for correctness — the UI ranks them by
- * signal strength. It does matter for parallel-query fan-out: the
- * Spotlight engine fires one query per attribute, so keeping the
- * list to ~20 keeps cluster-queue pressure reasonable.
- *
- * Future work (ROADMAP item #10 follow-up): replace the static
- * list with a provisioner-generated one that reads
- * criblapm_attr_catalog at build time. Until then, manually keep
- * this list in sync with the attribute set the UI cares about.
- */
+/** Conventional query inputs for empty samples and unavailable discovery. */
 export const SPOTLIGHT_ATTRIBUTES: readonly string[] = [
-  // Top-level span columns. `name` is the operation — typically the
-  // strongest single differentiator on Service Detail's scope ("which
-  // operation is failing?"). attrValueExpr() handles the bare-column
-  // resolution.
-  'name',
-  // HTTP method / route / URL — describe the REQUEST shape, so they
-  // partition errors by what was asked for, not what was returned.
-  // (Response-status codes are deliberately excluded — they reflect
-  // the selection rather than cause it, which makes them tautological
-  // when the selection IS "errors".)
-  'http.request.method',
-  'http.method',
-  'http.route',
-  'http.target',
-  'http.url',
-  // RPC: who was being called.
-  'rpc.system',
-  'rpc.service',
-  'rpc.method',
-  // Messaging
-  'messaging.system',
-  'messaging.destination.name',
-  'messaging.operation',
-  // DB
-  'db.system',
-  'db.statement',
-  // K8s (resource attrs — different access shape but same idea)
-  'k8s.pod.name',
-  'k8s.deployment.name',
-  // User / session — the high-cardinality leak-fingerprint
-  // attributes; not super useful for filtering but very useful
-  // for Spotlight's "what's over-represented" lens
-  'session.id',
-  'user.id',
-  // "Where did this span come from?" attributes — caller identity,
-  // upstream peer. These often dominate the Spotlight ranking when
-  // the user is investigating why a service is failing.
-  'peer.service',
-  'net.peer.name',
-  'net.peer.port',
-  // OTel-demo-specific INPUT-side attributes — the product ID, etc.
-  // These are the ones that reveal which input value triggers the
-  // failure (e.g. productCatalogFailure on a specific product).
-  'app.product.id',
-] as const;
-
-/**
- * Curated Spotlight subset for embedded surfaces (Service Detail) that
- * fetch this ALONGSIDE the rest of a heavy page. Each attribute is one
- * live KQL span-scan; the full ~27-attr set fired on every Service Detail
- * load and dominated the worker pool (45 jobs / 12s to settle). This
- * ~9-attr set keeps the strongest "why is this service erroring?"
- * differentiators — operation, request shape, downstream peer, pod /
- * deployment, and the demo's input-side product id — and drops the
- * high-cardinality user/session and rarely-populated net.* attrs. Pair
- * with lazy (scroll-into-view) loading in SpotlightSection.
- */
-export const SPOTLIGHT_ATTRIBUTES_SERVICE_DETAIL: readonly string[] = [
-  'name',
-  'http.route',
-  'http.target',
-  'rpc.method',
-  'peer.service',
-  'k8s.pod.name',
-  'k8s.deployment.name',
-  'db.system',
-  'app.product.id',
-] as const;
+  'name', 'http.route', 'http.request.method', 'http.method', 'rpc.method',
+  'peer.service', 'k8s.pod.name', 'db.system.name', 'db.system',
+];
 
 /**
  * Per-(attribute, value) row count over a filtered span set.
@@ -2175,25 +2103,6 @@ export const SPOTLIGHT_ATTRIBUTES_SERVICE_DETAIL: readonly string[] = [
  * countif query; the top-N total is enough for the panel's
  * "78% of these traces have svc=cart" rendering.)
  */
-/**
- * KQL expression that yields the value of one attribute as a string.
- *
- * Resolves three flavors:
- *   - top-level columns (`name`, `kind`) → bare column
- *   - resource attributes (`k8s.*`, `service.*`) → resource.attributes['k']
- *   - everything else → attributes['k']
- */
-function attrValueExpr(attrName: string): string {
-  const a = kqlFieldKey(attrName);
-  if (a === 'name' || a === 'kind') {
-    return `tostring(${a})`;
-  }
-  const isResourceAttr = a.startsWith('k8s.') || a.startsWith('service.');
-  return isResourceAttr
-    ? `tostring(resource.attributes${kqlBracketField(a)})`
-    : `tostring(attributes${kqlBracketField(a)})`;
-}
-
 export function attrValueDistribution(
   attrName: string,
   predicateKql: string,
@@ -2202,7 +2111,7 @@ export function attrValueDistribution(
   const a = kqlFieldKey(attrName);
   const pre = predicateKql ? `| where ${assertKqlPredicate(predicateKql)}` : '';
   const safeLimit = kqlInteger(limit, { min: 1, max: 1_000 });
-  const valueExpr = attrValueExpr(attrName);
+  const valueExpr = attributeExpr(attrName);
   return `${spansBase()}
     ${pre}
     | extend attr_value=${valueExpr}
@@ -2256,7 +2165,7 @@ export function spotlightAttrDiff(
   scopeKql?: string,
 ): string {
   const a = kqlFieldKey(attrName);
-  const valueExpr = attrValueExpr(attrName);
+  const valueExpr = attributeExpr(attrName);
   const scope = scopeKql && scopeKql.trim() ? assertKqlPredicate(scopeKql) : '';
   const selection = selectionKql ? assertKqlPredicate(selectionKql) : 'true';
   const safeTop = kqlInteger(top, { min: 1, max: 1_000 });
@@ -2384,8 +2293,7 @@ export function metricStatusClassExport(): string {
   return `${spansBase()}
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
-            http_status=coalesce(toint(attributes['http.response.status_code']),
-                                 toint(attributes['http.status_code'])),
+            http_status=${HTTP_STATUS},
             grpc_status=toint(attributes['rpc.grpc.status_code'])
     | where isnotempty(svc)
     ${entrySpanKindClause()}
@@ -2549,8 +2457,8 @@ export function metricMessagingExport(): string {
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             outcome=iff(tostring(status.code)=="2", "error", "ok"),
-            op=tostring(attributes['messaging.operation']),
-            dest=tostring(attributes['messaging.destination.name']),
+            op=${MESSAGE_OPERATION},
+            dest=tostring(${semanticExpr('messaging.destination')}),
             system=tostring(attributes['messaging.system'])
     | where isnotempty(dest) and isnotempty(op)
     ${streamFilterSpanKqlClause()}
@@ -2567,8 +2475,8 @@ export function metricMessagingDurationExport(): string {
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
             _time=bin(_time, 1m),
-            op=tostring(attributes['messaging.operation']),
-            dest=tostring(attributes['messaging.destination.name']),
+            op=${MESSAGE_OPERATION},
+            dest=tostring(${semanticExpr('messaging.destination')}),
             system=tostring(attributes['messaging.system'])
     | where isnotempty(dest) and isnotempty(op) and dur_ms >= 0
     ${streamFilterSpanKqlClause()}
@@ -2585,8 +2493,8 @@ export function metricMessagingLatencyP95Export(): string {
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
             _time=bin(_time, 1m),
-            op=tostring(attributes['messaging.operation']),
-            dest=tostring(attributes['messaging.destination.name']),
+            op=${MESSAGE_OPERATION},
+            dest=tostring(${semanticExpr('messaging.destination')}),
             system=tostring(attributes['messaging.system'])
     | where isnotempty(dest) and isnotempty(op) and dur_ms >= 0
     ${streamFilterSpanKqlClause()}

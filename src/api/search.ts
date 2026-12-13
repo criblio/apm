@@ -1,3 +1,4 @@
+import { sessionGroups } from './telemetry';
 /**
  * High-level search operations: combine queries.ts + cribl.ts + transform.ts
  * into the verbs the UI calls.
@@ -112,9 +113,10 @@ export async function findTraces(
 
   // Preserve the root-span order (by recency)
   const summaries: TraceSummary[] = [];
+  const sessions = sessionGroups(traces);
   for (const id of traceIds) {
     const tr = traceMap.get(id);
-    if (tr) summaries.push(summarizeTrace(tr));
+    if (tr) summaries.push({ ...summarizeTrace(tr), sessionGroup: sessions.get(id) });
   }
 
   return { summaries, traces: traceMap };
@@ -290,6 +292,11 @@ export async function getSpotlightDiff(
     onAttr?.(attr, buckets);
   });
   return out;
+}
+
+export async function databasePeers(earliest: string): Promise<DependencyEdge[]> {
+  const rows = await runQuery(Q.databaseDependencies(), earliest, 'now', 500);
+  return toDependencyEdges(rows).map(edge => ({ ...edge, kind: 'database' }));
 }
 
 export async function getDependencies(
@@ -739,8 +746,8 @@ export interface TraceOriginatorRow {
     loadtest: number;
     probe: number;
     messaging: number;
-    nameUser: number;
-    nameService: number;
+    session: number;
+    backend: number;
   };
 }
 
@@ -841,8 +848,8 @@ export async function listTraceOriginators(
         loadtest: num(r.n_loadtest),
         probe: num(r.n_probe),
         messaging: num(r.n_msg),
-        nameUser: num(r.n_name_user),
-        nameService: num(r.n_name_service),
+        session: num(r.n_session),
+        backend: num(r.n_backend),
       },
     };
   });
@@ -1134,7 +1141,6 @@ function parseMetricType(raw: string): MetricType {
   return 'unknown';
 }
 
-let metricNamesCache: MetricSummary[] | null = null;
 
 const PROM_METRIC_RE = /^[a-zA-Z_:][a-zA-Z0-9_:]*$/;
 const PROM_LABEL_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
@@ -1168,69 +1174,35 @@ function promAggQuery(params: Q.MetricSeriesParams, type: MetricType = 'unknown'
   }
 }
 
-/**
- * List all metric names. Tries the cached scheduled search first
- * (criblapm__metric_catalog in $vt_results, ~1s); falls back to a
- * live query if the cache isn't populated. Result is cached in
- * memory for the session since metric names are static.
- */
+/** Retain both sources during migrations. No session-wide cache survives a
+ * dataset or range change. Equal names prefer native metadata. */
 export async function listMetrics(
   earliest = '-1h',
   latest = 'now',
 ): Promise<MetricSummary[]> {
-  if (metricNamesCache) return metricNamesCache;
-  // Native OTLP metrics now land in Cribl Metrics rather than as
-  // generic_metrics Lakehouse rows. Prefer its first-class catalog, while
-  // retaining the cached/live KQL path for older inputs.
-  try {
-    const metadata = await listCriblMetricMetadata();
-    const result = metadata.map((metric) => ({
-      name: metric.name,
-      samples: 0,
-      services: 0,
-      type: parseMetricType(metric.type),
-    })).filter((metric) => metric.name);
-    if (result.length > 0) {
-      metricNamesCache = result;
-      return result;
+  const [native, lake] = await Promise.allSettled([
+    listCriblMetricMetadata(),
+    listCachedMetricCatalog().catch(() => null).then(rows =>
+      rows?.length ? rows : runQuery(Q.listMetricNames(), earliest, latest, 500)),
+  ]);
+  const metrics = new Map<string, MetricSummary>();
+  if (lake.status === 'fulfilled') {
+    for (const row of lake.value) {
+      if (typeof row.name !== 'string' || !row.name) continue;
+      metrics.set(row.name, { name: row.name, samples: toNum(row.samples), services: toNum(row.services),
+        type: parseMetricType(String(row.metric_type ?? '')) });
     }
-  } catch { /* older workspace — use Lakehouse compatibility path */ }
-  // Try the pre-computed catalog from the scheduled search cache
-  try {
-    const cached = await listCachedMetricCatalog();
-    if (cached && cached.length > 0) {
-      const result = cached.map((r) => ({
-        name: String(r.name ?? ''),
-        samples: toNum(r.samples),
-        services: toNum(r.services),
-        type: parseMetricType(String(r.metric_type ?? '')),
-      })).filter((m) => m.name);
-      if (result.length > 0) {
-        metricNamesCache = result;
-        return result;
-      }
-    }
-  } catch { /* cache miss — fall through */ }
-  // Live fallback
-  const rows = await runQuery(Q.listMetricNames(), earliest, latest, 500);
-  const result = rows.map((r) => ({
-    name: String(r.name ?? ''),
-    samples: toNum(r.samples),
-    services: toNum(r.services),
-    type: parseMetricType(String(r.metric_type ?? '')),
-  })).filter((m) => m.name);
-  if (result.length === 0) {
-    try {
-      const samples = await runQuery(Q.metricSampleRecords(), earliest, latest, 500);
-      const discovered = discoverMetricNames(samples);
-      if (discovered.length > 0) {
-        metricNamesCache = discovered;
-        return discovered;
-      }
-    } catch { /* no compatible Lakehouse metric records */ }
   }
-  if (result.length > 0) metricNamesCache = result;
-  return result;
+  if (native.status === 'fulfilled') {
+    for (const { name, type } of native.value) {
+      if (name) metrics.set(name, { name, samples: 0, services: 0, type: parseMetricType(type) });
+    }
+  }
+  if (metrics.size) return [...metrics.values()];
+  if (lake.status === 'rejected') throw lake.reason;
+  const samples = await runQuery(Q.metricSampleRecords(), earliest, latest, 500);
+  if (!samples.length && native.status === 'rejected') throw native.reason;
+  return discoverMetricNames(samples);
 }
 
 /** Services that emit a given metric in the current window. */
@@ -1253,38 +1225,6 @@ export async function listMetricServices(
   }
   const rows = await runQuery(Q.metricServices(metric), earliest, latest, 500);
   return rows.map((r) => String(r.svc)).filter(Boolean);
-}
-
-const svcMetricCache = new Map<string, string[]>();
-
-export async function listServiceMetricNames(
-  service: string,
-  earliest = '-1h',
-  latest = 'now',
-): Promise<string[]> {
-  if (!service) return [];
-  const cached = svcMetricCache.get(service);
-  if (cached) return cached;
-  try {
-    // The catalog cannot enumerate all series by a label-only selector, and
-    // this metrics engine rejects `{service_name="..."}` without a metric
-    // name. Return the installation catalog here; the subsequent batched
-    // PromQL reads remove candidates that have no samples for this service.
-    const names = (await listCriblMetricMetadata()).map((metric) => metric.name).sort();
-    if (names.length > 0) {
-      svcMetricCache.set(service, names);
-      return names;
-    }
-  } catch { /* older workspace — use Lakehouse compatibility path */ }
-  const rows = await runQuery(
-    Q.serviceMetricSampleRecords(service, 200),
-    earliest,
-    latest,
-    200,
-  );
-  const names = discoverMetricNames(rows).map((m) => m.name);
-  if (names.length > 0) svcMetricCache.set(service, names);
-  return names;
 }
 
 /**
@@ -1364,7 +1304,7 @@ export async function getServiceMetricDelta(
 }
 
 /**
- * Single-query batch fetch of per-service sparklines for many
+ * Bounded fetch of per-service sparklines for many
  * metrics at once. Returns a Map keyed by metric name with sorted
  * (t, v) series. In the wide-column schema the query returns raw
  * rows where each metric is a separate numeric field; this function
@@ -1379,39 +1319,25 @@ export async function getServiceMetricsBatch(
 ): Promise<Map<string, Array<{ t: number; v: number }>>> {
   const out = new Map<string, Array<{ t: number; v: number }>>();
   if (!service || metrics.length === 0) return out;
-  const promMetrics = metrics.filter((metric) => PROM_METRIC_RE.test(metric));
-  if (promMetrics.length > 0) {
-    try {
-      const metadata = await listCriblMetricMetadata();
-      const types = new Map(metadata.map((item) => [item.name, parseMetricType(item.type)]));
-      const results = await Promise.all(promMetrics.map(async (metric) => ({
-        metric,
-        series: await queryCriblMetricsRange(promAggQuery({
-          metric,
-          service,
-          binSeconds,
-          agg: types.get(metric) === 'histogram' ? 'p95' : 'avg',
-        }, types.get(metric)) ?? `avg(${promSelector(metric, service)})`, {
-          earliest,
-          latest,
-          step: binSeconds,
-        }),
-      })));
-      for (const { metric, series } of results) {
-        const points = series.flatMap((item) =>
-          item.points.map((point) => ({ t: point.t * 1000, v: point.v })));
-        if (points.length > 0) out.set(metric, points.sort((a, b) => a.t - b.t));
-      }
-      if (out.size > 0) return out;
-    } catch { /* older workspace — use Lakehouse compatibility path */ }
-  }
-  const rows = await runQuery(
-    Q.serviceMetricsBatch(service, metrics, binSeconds),
-    earliest,
-    latest,
-    10000,
-  );
-  const metricSet = new Set(metrics);
+  const metadata = await listCriblMetricMetadata().catch(() => []);
+  const types = new Map(metadata.map(item => [item.name, parseMetricType(item.type)]));
+  const native = metrics.filter(name => PROM_METRIC_RE.test(name) && types.has(name));
+  const legacy = metrics.filter(name => !native.includes(name));
+  const [prom, lake] = await Promise.allSettled([
+    runWithLimit(native, SEARCH_FANOUT_LIMIT, async metric => {
+      const query = promAggQuery({
+        metric, service, binSeconds, agg: types.get(metric) === 'histogram' ? 'p95' : 'avg',
+      }, types.get(metric));
+      if (!query) return;
+      const series = await queryCriblMetricsRange(query, { earliest, latest, step: binSeconds });
+      const points = series.flatMap(item => item.points.map(point => ({ t: point.t * 1000, v: point.v })));
+      if (points.length) out.set(metric, points);
+    }),
+    legacy.length ? runQuery(Q.serviceMetricsBatch(service, legacy, binSeconds), earliest, latest, 10000) : [],
+  ]);
+  if (lake.status === 'rejected' && !out.size) throw lake.reason;
+  const rows = lake.status === 'fulfilled' ? lake.value : [];
+  const metricSet = new Set(legacy);
   for (const row of rows) {
     const bucket = toNum(row.bucket) * 1000;
     const normalized = String(row._metric ?? row.metric_name ?? '');
@@ -1428,6 +1354,7 @@ export async function getServiceMetricsBatch(
       arr.push({ t: bucket, v: val });
     }
   }
+  if (prom.status === 'rejected' && !out.size) throw prom.reason;
   for (const arr of out.values()) arr.sort((a, b) => a.t - b.t);
   return out;
 }

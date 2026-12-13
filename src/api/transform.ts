@@ -1,3 +1,4 @@
+import { kindName, protocol } from './telemetry';
 /**
  * Transform raw otel span rows (from Cribl Search) into Jaeger-compatible
  * trace objects.
@@ -39,7 +40,7 @@ interface OtelSpanRow {
   span_id: string;
   parent_span_id?: string;
   name: string;
-  kind?: number;
+  kind?: number | string;
   start_time_unix_nano: number;
   end_time_unix_nano: number;
   attributes?: Record<string, unknown>;
@@ -101,6 +102,8 @@ export function toJaegerTraces(rows: Record<string, unknown>[]): JaegerTrace[] {
       }
 
       const tags: JaegerTag[] = toTags(s.attributes);
+      const family = protocol(s.attributes ?? {});
+      if (family) tags.push({ key: 'span.protocol', type: 'string', value: family });
       if (s.kind != null) {
         tags.push({ key: 'span.kind', type: 'string', value: kindName(s.kind) });
       }
@@ -138,13 +141,6 @@ export function toJaegerTraces(rows: Record<string, unknown>[]): JaegerTrace[] {
   }
 
   return traces;
-}
-
-function kindName(kind: number): string {
-  const names: Record<number, string> = {
-    0: 'unspecified', 1: 'internal', 2: 'server', 3: 'client', 4: 'producer', 5: 'consumer',
-  };
-  return names[kind] ?? 'unknown';
 }
 
 /** Summarize a JaegerTrace into a table row for the search results view. */
@@ -191,6 +187,12 @@ export function toDependencyEdges(rows: Record<string, unknown>[]): DependencyEd
 const PRODUCER_OPS = new Set(['publish', 'send', 'create']);
 const CONSUMER_OPS = new Set(['receive', 'process', 'deliver', 'settle']);
 
+export function messageSide(operation?: string) {
+  const op = operation?.toLowerCase().trim() ?? '';
+  if (PRODUCER_OPS.has(op)) return 'producers';
+  if (CONSUMER_OPS.has(op)) return 'consumers';
+}
+
 /**
  * Reconstruct messaging producer→consumer edges from the per-
  * (service, topic, operation) rollup returned by
@@ -224,7 +226,7 @@ export function toMessagingEdges(
   // up into ONE edge per (producer, consumer, topic), not two.
   const byTopic = new Map<
     string,
-    { producers: Map<string, Leg>; consumers: Map<string, Leg> }
+    { topic: string; producers: Map<string, Leg>; consumers: Map<string, Leg> }
   >();
 
   function mergeInto(map: Map<string, Leg>, svc: string, leg: Leg) {
@@ -251,18 +253,19 @@ export function toMessagingEdges(
       errors: Number(r.errors ?? 0),
       p95_us: Number(r.p95_us ?? 0),
     };
-    let bucket = byTopic.get(dest);
+    const key = JSON.stringify([r.msg_system ?? '', dest]);
+    let bucket = byTopic.get(key);
     if (!bucket) {
-      bucket = { producers: new Map(), consumers: new Map() };
-      byTopic.set(dest, bucket);
+      bucket = { topic: dest, producers: new Map(), consumers: new Map() };
+      byTopic.set(key, bucket);
     }
-    if (PRODUCER_OPS.has(op)) mergeInto(bucket.producers, svc, leg);
-    else if (CONSUMER_OPS.has(op)) mergeInto(bucket.consumers, svc, leg);
+    const side = messageSide(op);
+    if (side) mergeInto(bucket[side], svc, leg);
     // Unknown ops are dropped — they'd produce misleading edges.
   }
 
   const out: DependencyEdge[] = [];
-  for (const [topic, { producers, consumers }] of byTopic) {
+  for (const { topic, producers, consumers } of byTopic.values()) {
     for (const [producerSvc] of producers) {
       for (const [consumerSvc, cleg] of consumers) {
         if (producerSvc === consumerSvc) continue; // skip self-loops

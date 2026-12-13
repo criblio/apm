@@ -114,7 +114,7 @@ export default function FilterBuilder({
       {attrSuggestions && (
         <datalist id="apm-attr-suggestions">
           {attrSuggestions.map((a) => (
-            <option key={a} value={a} />
+            <option key={a} value={a} label={a.includes(',') ? 'Match any of these keys' : undefined} />
           ))}
         </datalist>
       )}

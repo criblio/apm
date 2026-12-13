@@ -1,3 +1,4 @@
+import type { EdgeKind } from '../api/types';
 /**
  * Force-directed dependency graph rendered as SVG.
  *
@@ -92,7 +93,7 @@ export default function DependencyGraph({
     key: string;
     parent: string;
     child: string;
-    kind: 'rpc' | 'messaging';
+    kind: EdgeKind;
     topic?: string;
     callCount: number;
     errorCount: number;
@@ -405,7 +406,7 @@ export default function DependencyGraph({
                       key: edgeKey,
                       parent: sourceId,
                       child: targetId,
-                      kind: (l.kind ?? 'rpc') as 'rpc' | 'messaging',
+                      kind: (l.kind ?? 'rpc'),
                       topic: l.topic,
                       callCount: l.value,
                       errorCount: l.errorCount,

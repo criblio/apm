@@ -1,3 +1,4 @@
+import type { EdgeKind } from '../api/types';
 /**
  * Floating card rendered on edge hover in the System Architecture
  * graphs. Replaces the native SVG <title> tooltip which had a ~1s
@@ -16,7 +17,7 @@ import s from './EdgeTooltip.module.css';
 interface Props {
   parent: string;
   child: string;
-  kind: 'rpc' | 'messaging';
+  kind: EdgeKind;
   topic?: string;
   callCount: number;
   errorCount: number;
@@ -64,13 +65,12 @@ export default function EdgeTooltip({
 
   const parentColor = entityColor(parent);
   const childColor = entityColor(child);
-  const kindLabel = kind === 'messaging' ? 'messaging' : 'rpc';
 
   return (
     <div className={s.card} style={{ left: x, top: y }}>
       <div className={s.header}>
         <span className={s.kindBadge} data-kind={kind}>
-          {kindLabel}
+          {kind}
         </span>
         <span className={s.healthDot} style={{ background: health.color }} />
         <span className={s.healthText}>{health.label}</span>

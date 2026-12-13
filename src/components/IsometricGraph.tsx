@@ -1,3 +1,4 @@
+import type { EdgeKind } from '../api/types';
 /**
  * Isometric rendering of the service dependency graph.
  *
@@ -106,7 +107,7 @@ export default function IsometricGraph({
     (info: {
       parent: string;
       child: string;
-      kind: 'rpc' | 'messaging';
+      kind: EdgeKind;
       topic?: string;
       callCount: number;
       errorCount: number;
@@ -159,7 +160,7 @@ export default function IsometricGraph({
     key: string;
     parent: string;
     child: string;
-    kind: 'rpc' | 'messaging';
+    kind: EdgeKind;
     topic?: string;
     callCount: number;
     errorCount: number;
@@ -531,7 +532,7 @@ export default function IsometricGraph({
                       key: edgeKey,
                       parent: srcId,
                       child: tgtId,
-                      kind: (l.kind ?? 'rpc') as 'rpc' | 'messaging',
+                      kind: (l.kind ?? 'rpc'),
                       topic: l.topic,
                       callCount: l.value,
                       errorCount: l.errorCount,
@@ -563,7 +564,7 @@ export default function IsometricGraph({
                     investigateEdge({
                       parent: srcId,
                       child: tgtId,
-                      kind: (l.kind ?? 'rpc') as 'rpc' | 'messaging',
+                      kind: (l.kind ?? 'rpc'),
                       topic: l.topic,
                       callCount: l.value,
                       errorCount: l.errorCount,

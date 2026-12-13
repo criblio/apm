@@ -452,10 +452,9 @@ export default function SettingsPage() {
       <div id="noise-filters" className={s.card}>
         <h2 className={s.sectionTitle}>Noise filters</h2>
         <p className={s.sectionHelp}>
-          Heuristics that keep streaming / idle-wait traces from distorting
-          aggregate statistics — persistent gRPC streams (e.g.
-          flagd.evaluation <code>/EventStream</code>), SSE / websocket
-          long-polls, and kafka-consumer idle-wait loops. Default on.
+          Hide long streams and idle waits from aggregate statistics.
+          Slow trace lists keep consumer roots so queue delays remain visible.
+          Enabled by default.
         </p>
 
         <label className={s.toggleRow}>
@@ -566,11 +565,11 @@ export default function SettingsPage() {
               {originators.map((o) => {
                 const sig =
                   o.signals.browser > 0 ? `${o.signals.browser} browser UA`
-                  : o.signals.loadtest > 0 ? `${o.signals.loadtest} load-test UA`
+                  : o.signals.loadtest > 0 ? `${o.signals.loadtest} synthetic requests`
                   : o.signals.probe > 0 ? `${o.signals.probe} k8s-probe UA`
-                  : o.signals.messaging > 0 ? `${o.signals.messaging} messaging.system`
-                  : o.signals.nameUser > 0 ? `${o.signals.nameUser} user_* span names`
-                  : o.signals.nameService > 0 ? `${o.signals.nameService} cron/worker names`
+                  : o.signals.messaging > 0 ? `${o.signals.messaging} messaging roots`
+                  : o.signals.session > 0 ? `${o.signals.session} session roots`
+                  : o.signals.backend > 0 ? `${o.signals.backend} DB or RPC roots`
                   : '—';
                 return (
                   <tr key={o.rootService}>

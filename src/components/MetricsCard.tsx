@@ -37,7 +37,7 @@ export interface MetricsCardRow {
   /** Aggregation for the sparkline time series. */
   agg?: 'avg' | 'max' | 'p95';
   /** Format the scalar for display. Receives the raw metric value. */
-  format?: (v: number) => string;
+  format?: (v: number, metric: string) => string;
   /** Show this row as a warning (red) when the value is above/below a threshold. */
   warn?: (v: number) => boolean;
   /** Hide the sparkline on this row — used for stats that don't vary meaningfully. */
@@ -280,7 +280,7 @@ export default function MetricsCard({
           const hasSeries = r.series.length > 0;
           if (!r.loading && !hasValue && !hasSeries) return null;
           const fmt = r.row.format ?? defaultFormat;
-          const valText = hasValue ? fmt(r.value as number) : '—';
+          const valText = hasValue ? fmt(r.value as number, r.resolvedMetric) : '—';
           const isWarn =
             hasValue && r.row.warn ? r.row.warn(r.value as number) : false;
           return (

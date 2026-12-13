@@ -120,7 +120,7 @@ export const SEED_LOOKUPS: SeedLookup[] = [
   },
   {
     name: TRACE_ORIGINATORS_LOOKUP,
-    seedQuery: `print root_svc="__init__", type="unknown", total=tolong(0), n_browser=tolong(0), n_loadtest=tolong(0), n_probe=tolong(0), n_msg=tolong(0), n_name_user=tolong(0), n_name_service=tolong(0) | export mode=overwrite description="Cribl APM - trace originators init" to lookup ${TRACE_ORIGINATORS_LOOKUP}`,
+    seedQuery: `print root_svc="__init__", type="unknown", total=tolong(0), n_browser=tolong(0), n_loadtest=tolong(0), n_probe=tolong(0), n_msg=tolong(0), n_session=tolong(0), n_backend=tolong(0) | export mode=overwrite description="Cribl APM - trace originators init" to lookup ${TRACE_ORIGINATORS_LOOKUP}`,
   },
   {
     name: ATTR_CATALOG_LOOKUP,
@@ -187,7 +187,7 @@ function traceOriginatorsExportQuery(): string {
   // Sentinel-first union — see prevWindowSummary() for the Cribl
   // planner quirk. root_svc="__sentinel__" never collides with a
   // real service so lookup on root_svc is unaffected.
-  return `print root_svc="__sentinel__", type="unknown", total=tolong(0), n_browser=tolong(0), n_loadtest=tolong(0), n_probe=tolong(0), n_msg=tolong(0), n_name_user=tolong(0), n_name_service=tolong(0)
+  return `print root_svc="__sentinel__", type="unknown", total=tolong(0), n_browser=tolong(0), n_loadtest=tolong(0), n_probe=tolong(0), n_msg=tolong(0), n_session=tolong(0), n_backend=tolong(0)
     | union (
         ${Q.traceOriginators()}
       )
@@ -574,7 +574,7 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
       id: 'criblapm__trace_originators',
       name: 'Cribl APM - trace originator classification',
       description:
-        'Cribl APM: classifies each captured trace-root service as user-origin (real or synthetic user) or service-origin (cron, queue consumer) by user-agent value, messaging.system, and span-name patterns. Output goes to the criblapm_trace_originators lookup, joined by the error filter at query time. See docs/research/error-filter-design.md. Hourly — originator type for a service changes ~never.',
+        'Cribl APM: classifies each captured trace-root service as user-origin (real or synthetic user) or service-origin (cron, queue consumer) by kind, user-agent, synthetic request hints, sessions and protocol attributes. Output goes to the criblapm_trace_originators lookup, joined by the error filter at query time. See docs/research/error-filter-design.md. Runs hourly.',
       query: traceOriginatorsExportQuery(),
       earliest: '-15m',
       latest: 'now',

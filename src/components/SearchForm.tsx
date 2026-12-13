@@ -7,19 +7,14 @@ import s from './SearchForm.module.css';
 interface Props {
   state: SearchFormState;
   onSubmit: (next: SearchFormState) => void;
+  onChange: (next: SearchFormState) => void;
   loading: boolean;
 }
 
-export default function SearchForm({ state, onSubmit, loading }: Props) {
-  const [draft, setDraft] = useState<SearchFormState>(state);
+export default function SearchForm({ state: draft, onChange, onSubmit, loading }: Props) {
   const [services, setServices] = useState<string[]>([]);
   const [operations, setOperations] = useState<string[]>([]);
   const [servicesError, setServicesError] = useState<string | null>(null);
-
-  // Sync draft with parent-driven state (e.g. URL hydration)
-  useEffect(() => {
-    setDraft(state);
-  }, [state]);
 
   // Fetch services on mount and whenever lookback changes
   useEffect(() => {
@@ -57,7 +52,7 @@ export default function SearchForm({ state, onSubmit, loading }: Props) {
   }, [draft.service, draft.lookback]);
 
   function update<K extends keyof SearchFormState>(key: K, value: SearchFormState[K]) {
-    setDraft((d) => ({ ...d, [key]: value }));
+    onChange({ ...draft, [key]: value, ...(key === 'service' && { operation: '' }) });
   }
 
   function handleSubmit(e: FormEvent) {
@@ -172,7 +167,8 @@ export default function SearchForm({ state, onSubmit, loading }: Props) {
         type="submit"
         variant="primary"
         pending={loading}
-        disabled={!draft.service}
+        disabled={!draft.service && !draft.kqlPredicate.trim() &&
+          !draft.filters.some(row => row.attr.trim() && row.value.trim())}
       >
         {loading ? 'Searching…' : 'Find Traces'}
       </Button>

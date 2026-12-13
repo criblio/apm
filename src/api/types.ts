@@ -44,6 +44,7 @@ export interface JaegerTrace {
 
 /** Summary for the search results table (one row per trace). */
 export interface TraceSummary {
+  sessionGroup?: number;
   traceID: string;
   rootService: string;
   rootOperation: string;
@@ -70,9 +71,12 @@ export interface TraceSummary {
  * Metrics are attributed differently per kind:
  *  - `rpc`: p95 is the child span's latency (how long the callee took
  *    to respond).
+ *  - `database`: p95 is observed on the client, without assuming a server span.
  *  - `messaging`: p95 is the **consumer's** span duration (how long
  *    the receiver took to process), which is where kafka lag shows up.
  */
+export type EdgeKind = 'rpc' | 'messaging' | 'database';
+
 export interface DependencyEdge {
   parent: string;
   child: string;
@@ -81,7 +85,7 @@ export interface DependencyEdge {
   /** p95 latency of the relevant span on this edge, microseconds. */
   p95DurUs: number;
   /** How this edge was discovered. Defaults to 'rpc' if missing. */
-  kind?: 'rpc' | 'messaging';
+  kind?: EdgeKind;
   /** Topic / queue name for messaging edges only. */
   topic?: string;
 }

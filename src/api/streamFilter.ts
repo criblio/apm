@@ -33,7 +33,7 @@
  * persistent-connection noise we want to filter. To catch that,
  * we also keep the earlier span-count rule.
  *
- * Combined heuristic: a trace is filtered when
+ * A trace is filtered when it has no CONSUMER root and
  *   - trace_duration > STREAM_DURATION_US (default 30s), AND
  *   - (
  *       span_count < STREAM_MIN_SPAN_COUNT (default 3)
@@ -42,7 +42,7 @@
  *     )
  *
  * This correctly filters 1-span flagd streams, 2-span flagd
- * client+server streams, and 4-span accounting idle-wait loops.
+ * client+server streams and idle loops without a consumer root.
  * It does NOT filter nested slow traces whose slowness is
  * attributed to a real descendant span, and it does not filter
  * legitimate fast traces regardless of shape.
@@ -89,29 +89,12 @@ export const setStreamFilterEnabled = streamFilterStore.set;
 export const subscribeStreamFilter = streamFilterStore.subscribe;
 
 /**
- * Regex that matches kafka consumer operation names. When the root
- * operation of a long trace matches this pattern the stream filter
- * exempts it — even though kafka consumer traces look structurally
- * identical to idle-wait traces (large root, tiny children), a
- * genuine consumer-lag anomaly (scenario 2 / kafkaQueueProblems) is
- * valuable diagnostic signal.
- *
- * The pattern is intentionally generic — no service names, just
- * operation-name conventions used by OTel kafka instrumentation:
- *   - `…-consumed` (e.g. `accounting order-consumed`)
- *   - `…Consume…`  (e.g. `ConsumeMessages`, `kafka.consume`)
- */
-// Case-insensitive (?i) flag crashes Cribl KQL in complex pipelines
-// (summarize + extend + nested not). Use explicit case alternation.
-export const KAFKA_CONSUMER_OP_RE = '[Cc]onsume[d]?|CONSUME[D]?';
-
-/**
  * **Trace-level** KQL fragment for slow-trace listings. Appended to a
  * pipeline that has already summarized by trace_id and computed:
  *   - trace_dur_us (number)
  *   - span_count (number, total spans in the trace)
  *   - max_non_root_dur_us (number, may be null if no non-root spans)
- *   - root_op (string, the root span's operation name)
+ *   - root_consumers (number of CONSUMER roots)
  *
  * Used by the Home "Slowest trace classes" panel and equivalent
  * Service Detail panels.
@@ -120,12 +103,7 @@ export const KAFKA_CONSUMER_OP_RE = '[Cc]onsume[d]?|CONSUME[D]?';
  * unconditionally splice it into query templates. When enabled it
  * emits an `| extend ... | where not (...)` pair.
  *
- * Kafka consumer exemption: traces whose root_op matches
- * KAFKA_CONSUMER_OP_RE bypass the idle-wait heuristic. Without this,
- * kafkaQueueProblems (scenario 2) traces are invisible because
- * consumer-lag traces have the same structural shape as idle-wait
- * traces — large root span, tiny children — but they represent real
- * degradation, not background noise.
+ * Consumer roots bypass idle-wait filtering to keep real queue lag visible.
  *
  * IMPORTANT: this is read at query-build time. Pages that want the
  * filter to take effect immediately on toggle should subscribe via
@@ -135,7 +113,7 @@ export const KAFKA_CONSUMER_OP_RE = '[Cc]onsume[d]?|CONSUME[D]?';
 export function streamFilterKqlClause(): string {
   if (!streamFilterStore.get()) return '';
   return `| extend max_child_us=iff(isnull(max_non_root_dur_us), 0.0, toreal(max_non_root_dur_us))
-    | where not (trace_dur_us > ${STREAM_DURATION_US} and (span_count < ${STREAM_MIN_SPAN_COUNT} or (max_child_us / trace_dur_us) < ${STREAM_CHILD_RATIO}) and not (root_op matches regex "${KAFKA_CONSUMER_OP_RE}"))`;
+    | where not (trace_dur_us > ${STREAM_DURATION_US} and (span_count < ${STREAM_MIN_SPAN_COUNT} or (max_child_us / trace_dur_us) < ${STREAM_CHILD_RATIO}) and root_consumers == 0)`;
 }
 
 /**

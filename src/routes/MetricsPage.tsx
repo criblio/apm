@@ -1,3 +1,4 @@
+import { metricMatches } from '../api/telemetry';
 /**
  * Metrics explorer. Modeled after Datadog's metrics browser.
  *
@@ -302,6 +303,10 @@ export default function MetricsPage() {
       const subIdx = name.indexOf(q);
       if (subIdx >= 0) {
         results.push({ ...m, score: 1000 - subIdx });
+        continue;
+      }
+      if (metricMatches(name, q)) {
+        results.push({ ...m, score: 500 });
         continue;
       }
       // Subsequence match: all query chars appear in order
