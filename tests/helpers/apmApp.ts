@@ -62,13 +62,14 @@ export function apmFrame(page: Page): FrameLocator {
 
 /**
  * Run a KQL query against the default search group and return its rows
- * (150 s job budget — see `runSearch`).
+ * (150 s default job budget — see `runSearch`).
  */
 export async function runQuery(
   kql: string,
   earliest = '-1h',
   latest = 'now',
   limit = 200,
+  timeoutMs = 150_000,
 ): Promise<Record<string, unknown>[]> {
-  return runSearch(criblCredentialsFromEnv(), kql, { earliest, latest, limit });
+  return runSearch(criblCredentialsFromEnv(), kql, { earliest, latest, limit, timeoutMs });
 }

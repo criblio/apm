@@ -95,3 +95,12 @@ alert thresholds were changed.
 3. Score the Investigator conclusion separately from prompt and tool text.
    Replace the passive scenario's fixed historical assertion with measured
    drift and verify that ordinary invalid requests do not count as a leak.
+
+### Live CI timing
+
+Two seven-day noise-budget jobs completed successfully in Search after
+152.7 and 165.4 seconds. The helper had already timed out at 150 seconds.
+Allow five minutes for that scan and budget the enclosing test for all
+three sequential phases. Keep the same windows, assertions and default
+timeout for other queries. This test-only change does not speed up the
+product query.

@@ -6,7 +6,10 @@ import * as Q from '../src/api/queries';
 const OFFLINE_DATAGEN_WAIVER_EXPIRES = Date.parse('2026-08-31T23:59:59Z');
 
 test('live Cribl accepts the generated-event evaluator and all consumer queries', async () => {
-  test.setTimeout(3 * 60_000);
+  // The evaluator, parallel consumers and durable check run in sequence.
+  // Staging completed the seven-day scan in 153–165s, beyond the usual 150s.
+  const weekScanMs = 5 * 60_000;
+  test.setTimeout(150_000 + weekScanMs + 150_000 + 30_000);
   setCurrentDataset('otel');
 
   // Executing the real evaluator query is safe and idempotent within its
@@ -15,7 +18,7 @@ test('live Cribl accepts the generated-event evaluator and all consumer queries'
 
   const [history, noise, deploys] = await Promise.all([
     runQuery(Q.alertHistory(25), '-24h', 'now', 25),
-    runQuery(Q.noiseBudgetByService(), '-7d', 'now', 200),
+    runQuery(Q.noiseBudgetByService(), '-7d', 'now', 200, weekScanMs),
     runQuery(Q.recentDeployEvents(25), '-24h', 'now', 25),
   ]);
   expect(Array.isArray(history)).toBe(true);
