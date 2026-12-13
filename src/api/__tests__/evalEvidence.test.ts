@@ -1,14 +1,17 @@
+import { setCurrentDataset } from '@criblio/app-utils/backend-state';
 import { expect, it } from 'vitest';
 import { risingTrend } from '../../../eval/scenarios/leakFingerprint';
 import { incidentKqlChecks } from '../../../eval/incidentChecks';
 import payment from '../../../eval/scenarios/paymentUnreachable';
 
 it('requires fresh, signal-specific evidence for each injection', () => {
+  setCurrentDataset('other_data');
   const checks = incidentKqlChecks('payment', payment.expectsIncident!, 1234567);
   for (const { query } of checks) expect(query).toContain('>= 1234.567');
   for (const { query } of checks.slice(0, 2)) {
     expect(query).toContain('signal_type in ("silent", "traffic_drop")');
   }
+  expect(checks[1].query).toContain('dataset="other_data"');
   expect(checks[0].query).toContain('jobId=max');
   expect(checks[1].query).toContain('event_type == "firing"');
   expect(checks[3].query).toContain('last_fire_at');

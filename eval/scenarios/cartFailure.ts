@@ -5,6 +5,7 @@ const scenario: ScenarioDeclaration = {
   name: 'cartFailure',
   flag: 'cartFailure',
   variant: 'on',
+  alternateVariants: ['50%'],
   expectedService: 'cart',
   expectsIncident: { label: 'cart', signals: ['error_rate'] },
   telemetryWaitMs: 7 * 60_000,

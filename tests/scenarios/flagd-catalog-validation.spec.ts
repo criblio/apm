@@ -35,7 +35,10 @@
 // Cribl Search API directly, so no `{ page }` fixture is needed.
 
 import { test, expect } from '@playwright/test';
-import { setFlag, allOff } from '../helpers/flagd';
+import { getCurrentDataset } from '@criblio/app-utils/backend-state';
+import { kqlDatasetId, kqlStringLiteral } from '@criblio/app-utils/kql';
+import { configureEvaluation, planScenario, preflight } from '../../eval/inventory';
+import { beginFault } from '../helpers/flagd';
 import { runQuery } from '../helpers/apmApp';
 
 const TEST_TIMEOUT_MS = 15 * 60 * 1000;
@@ -111,11 +114,10 @@ const TARGETS: FlagTarget[] = [
  * any new spans.
  */
 async function countErrorSpans(service: string, sinceSec: number): Promise<number> {
-  const svc = service.replace(/"/g, '\\"');
   const kql =
-    `dataset="otel" | where isnotnull(end_time_unix_nano) ` +
+    `dataset="${kqlDatasetId(getCurrentDataset())}" | where isnotnull(end_time_unix_nano) ` +
     `| extend svc=tostring(resource.attributes['service.name']) ` +
-    `| where svc == "${svc}" and tostring(status.code) == "2" and _time >= ${sinceSec} ` +
+    `| where svc == ${kqlStringLiteral(service)} and tostring(status.code) == "2" and _time >= ${sinceSec} ` +
     `| summarize n=count()`;
   const rows = await runQuery(kql, POST_FLIP_WINDOW, 'now', 10);
   return rows.length > 0 ? Number(rows[0].n ?? 0) : 0;
@@ -133,16 +135,25 @@ test('scenarios · flagd catalog validation (adFailure, productCatalogFailure, l
   test.setTimeout(TEST_TIMEOUT_MS);
   const observations: Observation[] = [];
 
+  await configureEvaluation();
+  const { flags, services } = await preflight();
+  const targets = TARGETS.filter(target => {
+    const { reason } = planScenario(target, flags, services);
+    if (reason) console.log(`Unscored — ${target.flag} — ${reason}`);
+    return !reason;
+  });
+  test.skip(!targets.length, 'No supported idle fault targets');
+  let restore: (() => Promise<void>) | undefined;
   try {
-    for (const target of TARGETS) {
-      // Capture the flip timestamp BEFORE calling setFlag so the
+    for (const target of targets) {
+      // Capture the flip timestamp BEFORE calling beginFault so the
       // post-flip query's `_time >= flipSec` filter never misses
       // spans whose ingestion timestamp races the flag write. Any
       // span with _time < flipSec is strictly pre-flip and must be
       // excluded from the count.
       const flipSec = Math.floor(Date.now() / 1000);
       await test.step(`flag · ${target.flag}=${target.variant}`, async () => {
-        await setFlag(target.flag, target.variant);
+        restore = await beginFault(target.flag, target.variant);
       });
 
       await test.step(
@@ -183,15 +194,12 @@ test('scenarios · flagd catalog validation (adFailure, productCatalogFailure, l
       // Flip this flag off before moving on so subsequent targets
       // start from a clean baseline on their own service.
       await test.step(`reset · ${target.flag}=off`, async () => {
-        await setFlag(target.flag, 'off');
+        await restore?.();
+        restore = undefined;
       });
     }
   } finally {
-    try {
-      await allOff();
-    } catch (err) {
-      console.error('[teardown] allOff() failed:', err);
-    }
+    await restore?.();
 
     // Always-on summary so even a partial run shows what was
     // observed. The PR author uses this to decide which flags to

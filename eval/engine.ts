@@ -1,3 +1,4 @@
+import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import type { Page } from 'playwright-core';
 import { scoreInvestigation } from './investigation.js';
 import { beginFault } from '../tests/helpers/flagd.js';
@@ -56,7 +57,7 @@ async function closeOpenIncidents(isolation: Isolation): Promise<void> {
         author: 'agent',
         status: 'closed',
       },
-      process.env.CRIBL_DATASET || 'otel',
+      getCurrentDataset(),
     );
     await runQuery(kql, '-1m', 'now', 5);
     closed++;

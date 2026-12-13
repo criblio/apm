@@ -67,3 +67,33 @@ it('separates faults that would otherwise reuse a firing alert', async () => {
   ]);
   expect(interleaveServices(cases.slice(0, 3))).toEqual(cases.slice(0, 3));
 });
+
+it('adapts only reviewed scenarios to the runtime inventory and requires inbound traffic', async () => {
+  const { planScenario } = await import('../../../eval/inventory');
+  const { parseFlags } = await import('../../../tests/helpers/flagd');
+  const { default: cart } = await import('../../../eval/scenarios/cartFailure');
+  const { default: queue } = await import('../../../eval/scenarios/kafkaQueueProblems');
+  const flag = (variant: string) => ({ defaultVariant: 'off', variants: { off: false, [variant]: true } });
+  const services = [cart, queue].map(s => ({ svc: s.expectedService, requests: 2 }));
+  const older = { flags: { cartFailure: flag('on') } };
+  const newer = { flags: {
+    cartFailure: flag('50%'), kafkaQueueProblems: flag('1sec'), emitRawPii: flag('on'), unseen: flag('on'),
+    regionalSetting: { defaultVariant: 'local', variants: { local: 0 } },
+  } };
+  expect(planScenario(cart, parseFlags(older).flags, services)).toEqual({ variant: 'on' });
+  expect(planScenario(cart, parseFlags({ data: newer }).flags, services)).toEqual({ variant: '50%' });
+  expect(planScenario(queue, newer.flags, services)).toEqual({ variant: '1sec' });
+  expect(planScenario(queue, older.flags, services).reason).toContain('absent');
+  expect(planScenario(cart, newer.flags, [{ svc: 'cart', requests: 0 }]).reason).toContain('traffic');
+  expect(planScenario(cart, { cartFailure: flag('100%') }, services).reason).toContain('Unsupported');
+  expect(planScenario(cart, { cartFailure: { ...flag('on'), state: 'DISABLED' } }, services).reason).toContain('disabled');
+  expect(() => parseFlags({ flags: { broken: {} } })).toThrow();
+  expect(() => parseFlags(null)).toThrow();
+});
+
+it('discovers variant names with GET only, including unreviewed flags', async () => {
+  const { discoverFlags } = await import('../../../tests/helpers/flagd');
+  const { config, write } = demo();
+  expect(await discoverFlags()).toEqual(config.flags);
+  expect(write).not.toHaveBeenCalled();
+});

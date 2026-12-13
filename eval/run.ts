@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { chromium } from 'playwright-core';
+import { inventory, preflight, planScenario, configureEvaluation } from './inventory.js';
 import { runScenario } from './engine.js';
 import { interleaveServices } from './order.js';
 import { printReport } from './report.js';
@@ -65,11 +66,21 @@ async function main(): Promise<void> {
     : undefined;
   const skipInvestigator = args.includes('--no-investigator');
 
-  if (!process.env.FLAGD_UI_URL) throw new Error('FLAGD_UI_URL is required');
   const { baseUrl } = criblCredentialsFromEnv();
   if (args.includes('--scenario') && !scenarioFilter?.trim()) throw new Error('Missing scenario name');
 
+  // Refuse unknown CLI switches. A typo in --inventory must never start an outage.
+  for (const [i, arg] of args.entries()) {
+    if (i && args[i - 1] === '--scenario') continue;
+    if (!['--inventory', '--scenario', '--no-investigator'].includes(arg)) throw new Error(`Unknown option ${arg}`);
+  }
+  await configureEvaluation();
+  if (args.includes('--inventory')) {
+    console.log(JSON.stringify(await inventory(await loadScenarios()), null, 2));
+    return;
+  }
   const scenarios = await loadScenarios(scenarioFilter);
+  if (scenarios.some(s => s.flag) && !process.env.FLAGD_UI_URL) throw new Error('FLAGD_UI_URL is required');
   console.log(
     `\nEval harness: ${scenarios.length} scenario(s)${skipInvestigator ? ' (no Investigator)' : ''}\n`,
   );
@@ -115,12 +126,22 @@ async function main(): Promise<void> {
   const results: import('./types.js').ScenarioResult[] = [];
 
   for (let i = 0; i < scenarios.length; i++) {
-    const scenario = scenarios[i];
+    const scenario = { ...scenarios[i] };
     console.log(
       `\n[${i + 1}/${scenarios.length}] ${scenario.name}`,
     );
     const page = await context.newPage();
     try {
+      if (scenario.flag || scenario.variant) {
+        const { flags, services } = await preflight();
+        const plan = planScenario(scenario, flags, services);
+        if (plan.reason) {
+          unscored.push(`${scenario.name} — ${plan.reason}`);
+          console.log(`  Unscored — ${plan.reason}`);
+          continue;
+        }
+        scenario.variant = plan.variant;
+      }
       // Refuse to start an outage if the host session has expired.
       await gotoApm(page);
       const reason = await scenario.observe?.();
@@ -170,6 +191,7 @@ async function main(): Promise<void> {
   };
 
   printReport(runResult);
+  if (!results.length || (scenarioFilter && unscored.length)) process.exitCode = 1;
 }
 
 main().catch((err) => {

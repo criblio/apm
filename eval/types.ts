@@ -29,6 +29,8 @@ export interface ScenarioDeclaration {
    * step when flag is absent. */
   flag?: string;
   variant?: string;
+  /** Additional reviewed variants, in preference order. Never guess from flag names. */
+  alternateVariants?: string[];
   /** A reason means the passive condition is absent or unverified. */
   observe?: () => Promise<string | undefined>;
   expectedService: string;
