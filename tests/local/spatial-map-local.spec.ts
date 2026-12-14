@@ -165,9 +165,14 @@ async function mapFixture(
 }
 
 test('eval follows a service into its 3D callers without invoking Copilot', async ({ page }) => {
-  const counts = await mapFixture(page);
-  await checkMap(page, 'frontend');
+  const counts = await mapFixture(page, 'health');
+  await checkMap(page, 'shipping');
   expect(counts.guide).toBe(0);
+});
+
+test('3D eval rejects a request count without a plotted latency series', async ({ page }) => {
+  await mapFixture(page, 'health');
+  await expect(checkMap(page, 'frontend')).rejects.toThrow('3D inspector did not plot p95');
 });
 
 test('3D service previews reuse the three chart series and watch color from the other views', async ({

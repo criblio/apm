@@ -126,6 +126,22 @@ export async function checkMap(app: App, service?: string) {
   const inspector = app.getByLabel('Selected map entity');
   await expect(inspector.getByRole('heading', { name: selected, exact: true })).toBeVisible();
   await expect(inspector.locator('dd').first()).toHaveText(/[1-9]/);
+  // Counts can paint before the series arrive. A numeric total, empty SVG,
+  // or a chart from another service cannot verify the installed map.
+  const map = app.locator('#map-panel');
+  await expect(map).toHaveAttribute('aria-busy', 'false', { timeout: 60_000 });
+  const pin = map.locator('button[data-kind="service"][data-active="true"]');
+  const preview = map.getByRole('tooltip');
+  for (const [surface, panel] of [['inspector', inspector], ['preview', preview]] as const) {
+    if (surface === 'preview') await pin.hover();
+    for (const name of ['request rate', 'error rate', 'p95']) {
+      const chart = panel.getByRole('img', { name: selected + ' ' + name + ' sparkline', exact: true });
+      await expect(chart.and(panel.locator(plottedLine)), '3D ' + surface + ' did not plot ' + name)
+        .toBeVisible({ timeout: 4_000 });
+    }
+  }
+  await pin.press('Escape');
+  await expect(preview).toHaveCount(0);
   const guide = app.getByRole('region', { name: 'Map guide' });
   await expect(guide.getByLabel('Map question')).toBeVisible();
   await app.getByLabel('Explore service').getByText('Callers', { exact: true }).click();
