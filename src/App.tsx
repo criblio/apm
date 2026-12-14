@@ -1,6 +1,6 @@
 // Must stay the first import: sets the dataset default before any module
 // that builds KQL at import time is evaluated (see datasetDefault.ts).
-import './datasetDefault';
+import { DEFAULT_DATASET } from './datasetDefault';
 import { BrowserRouter, Routes, Route, Navigate, useHref, useNavigate } from 'react-router-dom';
 import { RouterProvider as AriaRouterProvider } from '@capra/core';
 import type { ReactNode } from 'react';
@@ -50,13 +50,13 @@ function CapraRouterBridge({ children }: { children: ReactNode }) {
  * scope); `defaultDataset` is the framework's own render-time guard for the
  * same thing and never overwrites it. On mount the provider makes one read of
  * `settings/app` through `loadDatasetAndApplySettings`, which applies the
- * saved flags (stream filter, cadence, low-volume, metrics, server
- * investigations) and returns the dataset for the provider to set. A failed
+ * saved flags (stream filter, cadence, low-volume and metrics)
+ * and returns the dataset for the provider to set. A failed
  * read keeps the defaults and is recorded for `useDatasetLoadError()`.
  */
 export default function App() {
   return (
-    <DatasetProvider defaultDataset="otel" loadDataset={loadDatasetAndApplySettings}>
+    <DatasetProvider defaultDataset={DEFAULT_DATASET} loadDataset={loadDatasetAndApplySettings}>
       <BrowserRouter basename={window.CRIBL_BASE_PATH ?? '/'}>
         <CapraRouterBridge>
         <Routes>

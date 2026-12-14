@@ -13,4 +13,5 @@
  */
 import { setCurrentDataset } from '@criblio/app-utils/dataset';
 
-setCurrentDataset('otel');
+export const DEFAULT_DATASET = 'otel';
+setCurrentDataset(DEFAULT_DATASET);

@@ -5,10 +5,23 @@ APM 0.20.9 packages the **APM Investigator** as agent `apm` inside app
 to `default/agents/apm/`. No separate app, credentials, schedules, external
 proxy, web search or MCP integration is required.
 
-**APM does not start agent sessions yet.** Investigate, Alerts and Incidents
-still use browser Copilot. The [server provider](../src/hooks/useServerInvestigations.ts)
-remains disconnected. No alert or lifecycle hook sends telemetry to the
-agent. Saved Search evaluation and incident history continue independently.
+## Run a server investigation in 0.20.10
+
+1. Open **Investigate** and select **Server** beside Copilot. Check the
+   selected dataset. No configuration flag or separate install is needed.
+2. Type a question or choose a suggestion to fill the prompt. For example,
+   try “Which services have more errors than usual in the last 15 minutes?”
+   Press **Enter** or use the send button to start one session. Cribl
+   retains the question and the resulting conversation. Omit secrets.
+3. Review the conclusion, confidence, evidence, gaps and next steps.
+   Leaving stops browser polling. The agent can continue on the server.
+   Open **Investigate → Server** again and select the timestamp in
+   **Recent sessions**. Refreshing the list and checking a running session
+   are read-only. Check the list before resending after a network error.
+
+Each question starts a separate session. Browser Copilot remains the
+default for Investigate, Alerts and Incidents. The [correlation hook](../src/hooks/useServerInvestigations.ts)
+remains disconnected. No alert or lifecycle hook starts investigations.
 
 ## Review before installing
 
@@ -46,16 +59,19 @@ compares a fault window against the preceding interval, with up to six
 sequential jobs, one hour per job and 25 rows per result. The model is
 `default` with 32 turns and 300 seconds per message.
 
-## Before connecting APM
+## Session behavior and limits
 
-The supplied ADE session base is `/a/apm/agents/apm/sessions`. The Leader
-REST catalog describes the Search calls available to the agent. It does
-not define how APM starts a session or retrieves a report. Obtain the
-supported session client or contract before wiring the provider. Verify
-authorization, isolation across members, timeouts, terminal states, report
-validation and prompt injection handling in staging. Validate a manual
-investigation first. Automatic triggers require separate review of
-deduplication, limits and failure recovery.
+The [client](../src/api/serverInvestigator.ts) uses the app proxy.
+It sends the first message in `POST /agents/apm/sessions`, then reads
+`GET /agents/apm/sessions/{sessionId}`. The host adds the app prefix.
+The initial message contains the selected dataset ID, question and time
+window. The session's approval requests are never accepted automatically.
+The UI displays only structured reports from completed single-question
+sessions. It stops polling after five minutes and caps each read at 2 MiB.
+
+The interactive account can list sessions. A direct CLI OAuth client got
+403. Automated investigations still need tests for backend authorization,
+member isolation, dataset and job ownership, deduplication and recovery.
 
 ## Upgrading from the retired integration
 

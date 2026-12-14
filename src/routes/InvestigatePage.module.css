@@ -8,6 +8,16 @@
  * card sits visually flush with the built-in search/summary cards.
  */
 
+.workspace {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.browser {
+  flex: 1;
+  min-height: 0;
+}
 .toolCall {
   padding: var(--cds-space-md);
   background: var(--cds-color-bg);

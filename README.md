@@ -158,8 +158,12 @@ scheduled searches, lookups, dataset configuration and any enabled
 notifications. If a request returns 403, ask an administrator to check
 product permissions and the installed app’s Strict mode setting.
 
-Investigate still opens browser Copilot. APM starts no agent sessions or
-automatic investigations and declares no external proxy destinations.
+To run a manual investigation, open **Investigate → Server**, enter a
+question and press **Enter**. Each submission creates a retained Cribl
+session and can run Search jobs against the configured dataset. Select a
+timestamp in **Recent sessions** to reopen a report. Keep secrets out of
+prompts. Browser Copilot remains the default. Automatic investigations
+are off and APM declares no external proxy destinations.
 See [upgrade and cleanup](docs/server-side-investigations.md) for workspaces
 that used the former integration.
 

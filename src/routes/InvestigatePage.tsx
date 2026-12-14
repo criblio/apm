@@ -18,6 +18,7 @@
  */
 import { useCallback, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { Breadcrumb, Breadcrumbs, PageHeader, ToggleButtonGroup } from '@capra/core';
 import {
   InvestigatorChat,
 } from '@criblio/app-utils/investigator';
@@ -44,6 +45,7 @@ import {
   type ToolResultUi,
 } from '../api/agentTools';
 import SpanTree from '../components/SpanTree';
+import ServerInvestigator from '../components/ServerInvestigator';
 import { summarizeTrace, toJaegerTraces } from '../api/transform';
 import s from './InvestigatePage.module.css';
 
@@ -133,6 +135,7 @@ export default function InvestigatePage() {
   const provider = useServerInvestigations();
   const state = location.state as LocationState | null;
   const seed = state?.seed;
+  const [server, setServer] = useState(false);
   // Clear the seed from location state once the shell consumes it
   // so a reload doesn't re-fire the same investigation.
   const handleSeedConsumed = useCallback(() => {
@@ -146,22 +149,40 @@ export default function InvestigatePage() {
   }
 
   return (
-    <InvestigatorChat<InvestigationSeed>
-      seed={seed}
-      title="Copilot Investigation"
-      subtitle="AI-assisted root-cause analysis on Cribl APM data"
-      emptyStateTitle="Cribl APM Copilot"
-      emptyStateHint="Ask a question about your services, traces, logs, or metrics — or start from one of these:"
-      emptyStateSuggestions={EMPTY_SUGGESTIONS}
-      buildSeedPrompt={buildSeedPrompt}
-      enrichSeed={enrichSeed}
-      toolDefinitions={APM_TOOL_DEFINITIONS}
-      buildContext={buildContext}
-      executeToolCall={executeToolCall}
-      requiresApproval={requiresApproval}
-      renderToolCard={renderApmToolCard}
-      onSeedConsumed={handleSeedConsumed}
-    />
+    <div className={s.workspace}>
+      <PageHeader
+        breadcrumbs={<Breadcrumbs><Breadcrumb>Investigations</Breadcrumb></Breadcrumbs>}
+        actions={
+          <ToggleButtonGroup
+            aria-label="Investigation mode"
+            selectionMode="single"
+            disallowEmptySelection
+            selectedKeys={new Set([server ? 'server' : 'copilot'])}
+            onSelectionChange={keys => setServer([...keys][0] === 'server')}
+            items={[{ key: 'copilot', text: 'Copilot' }, { key: 'server', text: 'Server' }]}
+          />
+        }
+      />
+      {server && <ServerInvestigator />}
+      <div hidden={server} className={s.browser}>
+        <InvestigatorChat<InvestigationSeed>
+          seed={seed}
+          title="Copilot Investigation"
+          subtitle="AI-assisted root-cause analysis on Cribl APM data"
+          emptyStateTitle="Cribl APM Copilot"
+          emptyStateHint="Ask a question about your services, traces, logs, or metrics — or start from one of these:"
+          emptyStateSuggestions={EMPTY_SUGGESTIONS}
+          buildSeedPrompt={buildSeedPrompt}
+          enrichSeed={enrichSeed}
+          toolDefinitions={APM_TOOL_DEFINITIONS}
+          buildContext={buildContext}
+          executeToolCall={executeToolCall}
+          requiresApproval={requiresApproval}
+          renderToolCard={renderApmToolCard}
+          onSeedConsumed={handleSeedConsumed}
+        />
+      </div>
+    </div>
   );
 }
 

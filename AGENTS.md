@@ -49,8 +49,10 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   APM enforces empty external proxies. The [embedded Investigator](docs/server-side-investigations.md)
   declares its own Search grants under `config/agents/apm/`. Keep job writes
   out of the app-wide policy. Review the agent instructions, policy and
-  `embeddedAgent.test.ts` together. Keep the provider hook and triggers
-  disconnected until the ADE session contract and permissions are validated.
+  `embeddedAgent.test.ts` together. Server mode uses the signed-in member's
+  host fetch and starts only on explicit submit. Never replay session creation.
+  Keep automatic alert triggers and incident correlation disconnected until
+  backend authorization, ownership and linking are validated.
 - KV is shared within the app. Namespace personal preferences with the
   member ID. Read text, validate parsed data and finish hydration before
   saving defaults. Distinguish missing keys from failed reads. Write each

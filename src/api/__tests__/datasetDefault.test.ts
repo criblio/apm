@@ -14,7 +14,7 @@ describe('module-scope dataset default', () => {
   it('is the first import of App.tsx', () => {
     const app = readFileSync(join('src', 'App.tsx'), 'utf8');
     const firstImport = app.split('\n').find((line) => line.startsWith('import '));
-    expect(firstImport).toBe("import './datasetDefault';");
+    expect(firstImport).toBe("import { DEFAULT_DATASET } from './datasetDefault';");
   });
 
   it('puts otel in the store when evaluated', async () => {
