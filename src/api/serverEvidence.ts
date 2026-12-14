@@ -42,7 +42,7 @@ function projection(row: Row) {
   return safe;
 }
 
-async function metricCard(id: string, path: string, body: string) {
+async function metricCard(id: string, path: string, body: string, status: string) {
   const params = new URLSearchParams(path.slice(path.indexOf('?') + 1));
   const query = params.get('query');
   const earliest = params.get('earliest');
@@ -55,6 +55,12 @@ async function metricCard(id: string, path: string, body: string) {
   const description = query.includes('latency') ? 'Latency (ms)' : 'Requests by outcome';
   const args = { query, earliest, latest, step, description: query.includes('edge_') ? 'Dependency · ' + description : description };
   const name = 'run_metrics_query';
+  if (status !== '200') {
+    const error = status === '403'
+      ? 'Metrics read denied. Ask an administrator to check the agent’s Search query permission.'
+      : 'Metrics request failed (HTTP ' + status + '). This chart is unavailable.';
+    return toolEntry(id, name, { ...args, kind: 'metrics', error });
+  }
   // Reuse Copilot's NDJSON decoder and series builder against captured
   // bytes only. Reopening a session must never run a query a second time.
   const tool = createRunMetricsQueryTool({ transport: async () => {
@@ -116,15 +122,16 @@ export async function serverEvidence(entries: unknown[], dataset: string) {
     if (entry.role !== 'tool' || typeof entry.tool_call_id !== 'string' || typeof entry.content !== 'string') continue;
     const args = calls.get(entry.tool_call_id);
     calls.delete(entry.tool_call_id);
-    if (!args || typeof args.path !== 'string' || !/^200\r?\n/.test(entry.content)) continue;
+    if (!args || typeof args.path !== 'string' || !/^\d{3}\r?\n/.test(entry.content)) continue;
+    const status = entry.content.slice(0, 3);
     const path = args.path;
     const body = entry.content.slice(entry.content.indexOf('\n') + 1);
     if (args.method === 'GET' && path.startsWith(root + 'query?')) {
-      const card = await metricCard(entry.tool_call_id, path, body);
+      const card = await metricCard(entry.tool_call_id, path, body, status);
       if (card) cards.push(card);
       continue;
     }
-    if (!path.startsWith(jobs)) continue;
+    if (status !== '200' || !path.startsWith(jobs)) continue;
     const parts = path.split('?')[0].slice(jobs.length).split('/');
     if (args.method === 'GET' && parts.length === 3 && parts[2] === 'results') {
       const id = parts[1];
@@ -151,5 +158,6 @@ export async function serverEvidence(entries: unknown[], dataset: string) {
     if (typeof item.timeCreated === 'number') job.start = item.timeCreated;
     if (job.start && typeof item.timeCompleted === 'number') job.durationMs = Math.max(0, item.timeCompleted - job.start);
   }
-  return { cards, missingResults: created.size };
+  const failedMetrics = cards.filter(card => card.result?.ui?.kind === 'metrics' && card.result.ui.error).length;
+  return { cards, missingResults: created.size + failedMetrics };
 }

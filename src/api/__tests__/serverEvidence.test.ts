@@ -48,6 +48,25 @@ describe('server evidence replay', () => {
     expect((await serverEvidence([...start, ...poll, ...results], 'spans')).missingResults).toBe(0);
   });
 
+  it('reports denied metrics as partial and never displays a private response body', async () => {
+    const [call] = rest('metrics', path, []);
+    const result = await serverEvidence([call, {
+      role: 'tool', tool_call_id: 'metrics', content: '403\nprivate error details',
+    }], 'spans');
+    expect(result.missingResults).toBe(1);
+    expect(result.cards[0].result?.ui?.error).toMatch(/denied/i);
+    expect(JSON.stringify(result.cards)).not.toContain('private error details');
+  });
+
+  it('renders the previous window as an instant measurement and excludes unrequested labels', async () => {
+    const instant = path.replace('step=300&', '').replace('earliest=-6h&latest=now', 'earliest=-43200s&latest=-6h');
+    const body = [{ totalEventCount: 1 }, { ...samples[1], user_id: 'private' }];
+    const result = await serverEvidence(rest('base', instant, body), 'spans');
+    expect(result.cards[0].result?.ui).toMatchObject({ earliest: '-43200s', latest: '-6h',
+      rows: [{ _value: 81, outcome: 'ok' }] });
+    expect(JSON.stringify(result.cards)).not.toContain('private');
+  });
+
   it('never renders data from another job, wrong dataset, an unknown tool, or an incomplete Search', async () => {
     expect((await serverEvidence([...start, ...poll, ...results], 'other')).cards).toEqual([]);
     expect((await serverEvidence(results, 'spans')).cards).toEqual([]);

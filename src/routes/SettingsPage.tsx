@@ -72,7 +72,8 @@ function InvestigationSetup() {
       </div>
       <p className={s.sectionHelp}>
         Open Investigate in Server mode for everyone using this installation. Cribl retains each
-        session. When you start or reopen one, APM automatically approves up to six bounded Searches on the configured dataset. You can still switch to Copilot.
+        session. The agent can read metrics and APM automatically approves up to six bounded KQL jobs on the configured dataset.
+        The metrics permission also allows general inline and saved queries. You can still switch to Copilot.
         Alerts never start an investigation automatically.
       </p>
       {readError ? <StatusBanner kind="error">Reload APM to read this setting before changing it.</StatusBanner>

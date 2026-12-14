@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSeedPrompt, buildTelemetryPreamble, eventWindow } from '../agentContext';
+import { setMetricsRead } from '../metricsRead';
 import { setCurrentDataset } from '@criblio/app-utils/dataset';
 import { decideApproval, listSessions, parseReport, serviceMetricPlan, sessionResult, startSession, waitForReport } from '../serverInvestigator';
 
@@ -44,7 +45,7 @@ describe('manual APM server sessions', () => {
       method: 'POST', body: JSON.stringify({ message: result.message }),
     }));
     const message = JSON.parse(result.message!);
-    expect(message).toEqual({ datasetId: 'my_spans', preamble: buildTelemetryPreamble('my_spans'), question, earliest: '-30m', latest: 'now' });
+    expect(message).toEqual({ metricsRead: true, datasetId: 'my_spans', preamble: buildTelemetryPreamble('my_spans'), question, earliest: '-30m', latest: 'now' });
     setCurrentDataset('my_spans');
     expect(buildSeedPrompt({ question })).toContain(message.preamble);
     expect(message.preamble).toContain("tostring(resource.attributes['service.name'])");
@@ -52,6 +53,19 @@ describe('manual APM server sessions', () => {
     expect(message.preamble).toContain('criblapm_requests_total');
     expect(message.preamble).toContain('criblapm_edge_latency_ms');
     expect(message.preamble).not.toMatch(/render_trace|run_metrics_query|present_investigation_summary/);
+  });
+
+  it('disables metrics instructions for installations that turned metrics reads off', async () => {
+    mockApi(Response.json({ dataset: 'my_spans', areInvestigations: true }),
+      Response.json({ items: [{ sessionId: 's1' }] }, { status: 202 }));
+    setMetricsRead(false);
+    try {
+      const seed = { question: 'Investigate checkout', service: 'checkout', earliest: '-6h' };
+      const result = await startSession('my_spans', seed.question, new AbortController().signal, seed);
+      const message = JSON.parse(result.message!);
+      expect(message.metricsRead).toBe(false);
+      expect(message).not.toHaveProperty('metricPlan');
+    } finally { setMetricsRead(true); }
   });
 
   it('preserves a six-hour service range and its baseline in the RED and dependency selectors', () => {

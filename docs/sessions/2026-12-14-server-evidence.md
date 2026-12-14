@@ -1,4 +1,4 @@
-# Server Investigator evidence and remaining access gap
+# Server Investigator evidence in 0.20.13
 
 A service investigation arrived with the selected six-hour window. The
 agent used its single hour of KQL coverage sampling and returned a report
@@ -17,8 +17,9 @@ the response body. The transcript associates each response with a call ID.
 The Leader lists `GET /m/default_search/search/query` for metrics. A bounded
 read using `searchJobSource=metrics` returned inline samples. This route
 also supports general inline and saved queries. A GET grant on the route
-cannot enforce metrics-only use. The proposed change requires separate
-permission review and an end-to-end agent test.
+cannot enforce metrics-only use. The approved grant applies only to the
+embedded agent. Query parameters and the six-read budget are instructions
+for the model. All three app-wide GET grants stay unchanged.
 
 ## Changes in this branch
 

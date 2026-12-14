@@ -23,9 +23,10 @@ The lifecycle preview reports counts only. Provisioning changes still
 require the permissions of the person or CLI applying them.
 
 The [embedded ADE Investigator](docs/server-side-investigations.md) has
-separate grants to read datasets, submit Search jobs, read their results
-and delete jobs. Wildcard paths cannot restrict access to the selected
-dataset or jobs the agent created. Review these grants before installing.
+separate grants to read datasets, query metrics, submit Search jobs, read
+their results and delete jobs. The metrics GET route can also run general
+inline and saved queries. Wildcard paths cannot restrict access to the
+selected dataset or jobs the agent created. Review these grants before installing.
 
 ## Getting started
 
@@ -162,8 +163,10 @@ For manual server investigations, open **Configuration → Setup → Server-side
 investigations** and confirm the switch for this installation. In **Investigate**,
 enter a question and press **Enter**. Clicking **Investigate** on a service
 or alert starts a session immediately using its context and time range.
-Bounded Searches on the configured dataset run automatically while the
-session is open. Expand the Search count to inspect individual queries.
+For service questions, the agent starts with metrics, then samples spans
+on the configured dataset. Keep the session open for automatic approval
+of bounded KQL jobs. Review the charts, trace waterfall and summary.
+A **Partial** session has missing or unreadable results.
 Reopen a session from **Recent sessions** to resume. Cribl retains questions and
 reports, so keep secrets out of prompts. Browser Copilot is available in both
 configurations. Automatic investigations are off and APM declares no external

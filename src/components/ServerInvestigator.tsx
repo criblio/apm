@@ -116,7 +116,7 @@ function SessionReport({ selected, onResult, renderToolCard }: {
         </section>}
       {!!data?.missingResults && <Alert appearance="warning" layout="section">
         Partial investigation. The agent finished without a complete, displayable result for {data.missingResults === 1
-          ? 'one Search job' : data.missingResults + ' Search jobs'}. Missing evidence cannot establish service health.
+          ? 'one query' : data.missingResults + ' queries'}. Missing evidence cannot establish service health.
       </Alert>}
       {data?.report && <Report report={data.report} />}
     </div>
@@ -228,7 +228,7 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
               onSubmit={submit}
             />
             <div className={s.muted}>
-              Cribl retains this session. Up to six scoped Searches can run automatically. Keep secrets out of your question.
+              Cribl retains this session. Metrics and up to six scoped KQL jobs can run automatically. Keep secrets out of your question.
             </div>
             {starting && <div role="status">Starting a server session…</div>}
             {error && <StatusBanner kind="error">{error}</StatusBanner>}

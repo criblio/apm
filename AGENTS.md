@@ -48,7 +48,9 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   pass-through note below, external API calls go through Cribl's proxy.
   APM enforces empty external proxies. The [embedded Investigator](docs/server-side-investigations.md)
   declares its own Search grants under `config/agents/apm/`. Keep job writes
-  out of the app-wide policy. Review the agent instructions, policy and
+  out of the app-wide policy. The agent's GET on `/m/default_search/search/query`
+  permits more than metrics. Keep instructions scoped to PromQL with
+  `searchJobSource=metrics`. Review the agent instructions, policy and
   `embeddedAgent.test.ts` together. Server mode uses the signed-in member's
   host fetch after installation opt-in. Start only on explicit submit or an
   Investigate click. Share the telemetry preamble and preserve the source

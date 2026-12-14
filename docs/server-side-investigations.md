@@ -5,7 +5,7 @@ APM 0.20.9 packages the **APM Investigator** as agent `apm` inside app
 to `default/agents/apm/`. No separate app, credentials, schedules, external
 proxy, web search or MCP integration is required.
 
-## Run a server investigation in 0.20.12
+## Run a server investigation in 0.20.13
 
 1. Open **Configuration → Setup → Server-side investigations**. Use the
    switch and confirm **Enable server investigations**. This saves the
@@ -21,11 +21,15 @@ proxy, web search or MCP integration is required.
    check the dataset, type a question and press **Enter**. Try “Which
    services have more errors than usual in the last 15 minutes?”
    Keep secrets out of prompts. Switch to Copilot for browser investigations.
-4. Keep the session open. APM automatically approves up to six verified
-   Searches. Expand the Search count to inspect queries and windows
+4. Keep the session open. For service questions the agent first compares
+   metrics across the selected window and an equal preceding interval.
+   APM automatically approves up to six verified KQL jobs. Expand the Search count to inspect queries and windows
    approved during this visit. Requests outside the checks stop here.
    **Reject** tells the agent to continue without that action.
-5. Read the conclusion, confidence, evidence, gaps and next steps.
+5. Inspect the charts, projected Search rows and request waterfall as results
+   arrive. Reopening the session replays recorded evidence. APM marks
+   reports **Partial** when a submitted job lacks complete displayable
+   results or a metrics call failed. Review gaps before acting.
    Leaving stops browser polling and approval. The server can continue
    until it needs another decision. Select the session in **Recent sessions**
    on the left to resume, including approval of eligible pending Searches.
@@ -52,10 +56,17 @@ declares these methods separately.
 | Method | Object | Intended use |
 |---|---|---|
 | GET | `/m/default_search/search/datasets/*` | Verify the runtime-selected dataset. Also declared at app level. |
+| GET | `/m/default_search/search/query` | Query the metrics store using PromQL. This route also permits general inline and saved queries. |
 | POST | `/m/default_search/search/jobs` | Submit a bounded KQL query. Requires a write-capable session. |
 | GET | `/m/default_search/search/jobs/*` | Poll the job returned by submission. |
 | GET | `/m/default_search/search/jobs/*/results` | Read a bounded page of NDJSON results. |
 | DELETE | `/m/default_search/search/jobs/*` | Agent grant for cleanup. APM cannot approve deletion. Let jobs expire. |
+
+The new query grant belongs only to the embedded agent. Its instructions
+restrict requests to `searchJobSource=metrics`, APM series, the requested
+and preceding intervals, and six reads. The platform checks the HTTP method
+and path. It cannot enforce the query parameters or the read count. Review
+this access before enabling Server or granting members access to the app.
 
 Wildcard paths cannot enforce the selected dataset or job ownership.
 The agent receives these restrictions as instructions. APM also checks
@@ -70,7 +81,7 @@ Use a trusted `datasetId` from APM settings and the existing
 [investigation seed](../src/api/agentContext.ts). Pass the question and
 any known service, operation, time bounds, signals and dependency edges.
 Use `buildAlertSeed` for alerts. Both clients use `buildTelemetryPreamble`
-for record types, Cribl KQL, and OpenTelemetry field mappings. A service
+for record types, metrics, Cribl KQL and OpenTelemetry field mappings. A service
 is identified by `resource.attributes['service.name']` on spans. The
 span's `name` identifies the operation. Browser-only tools and rendering
 instructions stay in Copilot. Keep telemetry separate from instructions.
@@ -80,8 +91,11 @@ The [instructions](../config/agents/apm/agent.md) require a single JSON
 report with `headline`, `conclusion`, `evidence`, `confidence`, `gaps` and
 `nextSteps`. Each finding cites its source and window. Missing fields,
 incomplete results or denied access must be reported as gaps. The agent
-compares a fault window against the preceding interval, with up to six
-sequential jobs, one hour per job and 25 rows per result. The model is
+uses current operation and dependency trends and two preceding service
+measurements. APM's `metricsRead: false` setting tells it to skip metrics.
+The agent can sample up to six sequential KQL jobs, one hour per job and
+25 rows per result. For a long interval the selected trace is a sample.
+A single trace cannot establish the health of an entire service. The model is
 `default` with 32 turns and 300 seconds per message.
 
 ## Session behavior and limits

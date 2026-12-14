@@ -183,10 +183,12 @@ export async function startSession(dataset: string, input: string, signal: Abort
   // words like “currently” that would otherwise replace a historical window.
   const earliest = seed?.earliest ?? tightenEarliestFromPrompt(question) ?? '-15m';
   const latest = seed?.latest ?? 'now';
+  const metricsRead = getMetricsRead();
   const message = JSON.stringify({
     datasetId, preamble: buildTelemetryPreamble(datasetId), question,
     earliest, latest, service: seed?.service, operation: seed?.operation,
-    metricPlan: getMetricsRead() && seed?.service ? serviceMetricPlan(seed.service, earliest, latest) : undefined,
+    metricsRead,
+    metricPlan: metricsRead && seed?.service ? serviceMetricPlan(seed.service, earliest, latest) : undefined,
     knownSignals: seed?.knownSignals?.slice(0, 10).map(line => line.slice(0, 240)),
     topology: seed?.topology?.slice(0, 6), incidentId: seed?.incidentId,
   });
