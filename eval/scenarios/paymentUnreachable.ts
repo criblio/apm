@@ -1,4 +1,4 @@
-import { percentOrMore, serviceCell, serviceDelta } from '../serviceCells.js';
+import { percentOrMore, serviceCell, serviceDelta, serviceChart, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -28,14 +28,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeErrorClasses',
       page: 'services',
-      locator: '[class*="wrap"]:has(span:text-matches("^Error classes")) li:has-text("payment")',
+      locator: serviceClass('payment', 'errors', 'checkout'),
       assertion: 'countGt0',
       timeoutMs: 30_000,
     },
     {
       surface: 'svcDetailErrors',
       page: 'serviceDetail',
-      locator: '[role="group"][aria-label="Error rate"] svg:has(path[d])',
+      locator: serviceChart('Error rate'),
       assertion: 'visible',
       timeoutMs: 30_000,
     },

@@ -1,5 +1,6 @@
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import type { Page } from 'playwright-core';
+import { checkMap, navItem, openMetric, openService, servicesTable } from './surfaces.js';
 import { scoreInvestigation } from './investigation.js';
 import { beginFault } from '../tests/helpers/flagd.js';
 import { apmFrame, investigationPrompt, runQuery } from '../tests/helpers/apmApp.js';
@@ -75,21 +76,13 @@ async function closeOpenIncidents(isolation: Isolation): Promise<void> {
   }
 }
 
-/** Left-nav item locator: Capra VerticalNavigation renders items as
- * <button> (react-aria), so role=link never matches; scope to the nav
- * container and accept either element kind. */
-function navItem(apm: ReturnType<typeof apmFrame>, name: string) {
-  return apm
-    .locator(`[class*="VerticalNavigation"] :is(a, button):has-text("${name}")`)
-    .first();
-}
-
 async function navigateToPage(
   page: Page,
   pageName: string,
   serviceName: string,
   gotoApm: (page: Page, path: string) => Promise<void>,
   metric?: string,
+  groupBy?: string,
 ): Promise<boolean> {
   // Cribl Cloud's workspace shell wraps the APM app in an iframe.
   // All nav links and content live inside the iframe; main-page
@@ -98,11 +91,13 @@ async function navigateToPage(
   const apm = apmFrame(page);
 
   if (pageName === 'metrics') {
-    if (!metric) return false;
+    if (!metric || !groupBy) return false;
     await gotoApm(page, '/');
-    await navItem(apm, 'Metrics').click();
-    await apm.getByLabel('Filter metric names').fill(metric);
-    await apm.getByLabel('Metric catalog').getByText(metric, { exact: true }).click();
+    await openMetric(apm, metric, serviceName, groupBy);
+    return true;
+  } else if (pageName === 'systemArch') {
+    await gotoApm(page, '/');
+    await checkMap(apm, serviceName);
     return true;
   } else if (pageName === 'overview') {
     await gotoApm(page, '/?range=-15m');
@@ -111,42 +106,16 @@ async function navigateToPage(
       timeout: 60_000,
     }).catch(() => {});
     return true;
-  } else if (pageName === 'home' || pageName === 'services') {
+  } else if (pageName === 'home' || pageName === 'services' || pageName === 'serviceDetail') {
     await gotoApm(page, '/');
-    await page.waitForTimeout(1000);
-    await navItem(apm, 'Services').click();
-    return apm.getByRole('table', { name: 'Service health' }).waitFor({
-      state: 'visible', timeout: 60_000,
-    }).then(() => true).catch(() => false);
+    await servicesTable(apm);
+    if (pageName === 'serviceDetail') await openService(apm, serviceName);
+    return true;
   } else if (pageName === 'errors') {
     await gotoApm(page, '/');
     await page.waitForTimeout(1000);
     await navItem(apm, 'Errors').click();
     await page.waitForTimeout(5000);
-    return true;
-  } else if (pageName === 'serviceDetail') {
-    await gotoApm(page, '/');
-    await page.waitForTimeout(1000);
-    await navItem(apm, 'Services').click();
-    const tableLoaded = await apm.getByRole('table', { name: 'Service health' }).waitFor({
-      state: 'visible',
-      timeout: 60_000,
-    }).then(() => true).catch(() => false);
-    if (!tableLoaded) return false;
-    await page.waitForTimeout(2000);
-    const svcLink = apm.locator(`table tbody td:first-child a:has(span:text-is("${serviceName}"))`).first();
-    const visible = await svcLink
-      .waitFor({ state: 'visible', timeout: 30_000 })
-      .then(() => true)
-      .catch(() => false);
-    if (!visible) return false;
-    await svcLink.click();
-    // Inner-frame URL change isn't observable via page.waitForURL —
-    // wait on the page-detail content instead.
-    await apm.getByRole('heading', { name: 'Operations', exact: true }).waitFor({
-      state: 'visible',
-      timeout: 60_000,
-    }).catch(() => {});
     return true;
   } else if (pageName === 'alerts') {
     await gotoApm(page, '/');
@@ -385,6 +354,7 @@ export async function runScenario(
         scenario.expectedService,
         gotoApm,
         evidence?.metric,
+        checks[0].groupBy,
       ).catch(() => false);
       if (!landed) {
         for (const check of checks) {

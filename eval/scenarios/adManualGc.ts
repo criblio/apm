@@ -1,4 +1,4 @@
-import { serviceDelta } from '../serviceCells.js';
+import { serviceDelta, serviceChart, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -19,14 +19,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeSlowestTraceClasses',
       page: 'services',
-      locator: '[class*="wrap"]:has(span:text-matches("^Slowest trace")) li:has-text("ad")',
+      locator: serviceClass('ad', 'slow'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },
     {
-      surface: 'svcDetailP99',
+      surface: 'svcDetailDurationChart',
       page: 'serviceDetail',
-      locator: 'text=p99',
+      locator: serviceChart('Request duration'),
       assertion: 'visible',
       timeoutMs: 30_000,
     },

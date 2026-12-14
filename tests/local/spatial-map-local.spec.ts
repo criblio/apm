@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { checkMap } from '../../eval/surfaces';
 
 test.use({
   launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
-  reducedMotion: 'reduce',
+  contextOptions: { reducedMotion: 'reduce' },
   viewport: { width: 1480, height: 950 },
 });
 
@@ -136,6 +137,12 @@ async function mapFixture(page: Page, scenario: 'ok' | 'denied' | 'empty' | 'unp
   await expect(page.getByRole('tab', { name: '3D' })).toHaveAttribute('aria-selected', 'true');
   return counts;
 }
+
+test('eval follows a service into its 3D callers without invoking Copilot', async ({ page }) => {
+  const counts = await mapFixture(page);
+  await checkMap(page, 'frontend');
+  expect(counts.guide).toBe(0);
+});
 
 test('3D follows the shell, requests placement on demand and retains the two other views', async ({
   page,

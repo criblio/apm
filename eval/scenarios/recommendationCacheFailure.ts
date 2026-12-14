@@ -1,4 +1,4 @@
-import { percentOrMore, serviceCell } from '../serviceCells.js';
+import { percentOrMore, serviceCell, serviceChart } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -21,7 +21,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'svcDetailErrorsChart',
       page: 'serviceDetail',
-      locator: '[role="group"][aria-label="Error rate"] svg:has(path[d])',
+      locator: serviceChart('Error rate'),
       assertion: 'visible',
       timeoutMs: 30_000,
     },

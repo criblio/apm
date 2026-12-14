@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { serviceCell } from '../../eval/serviceCells';
+import { checkEvidence, checkHealth, checkMetric, openMetric, openService, servicesTable } from '../../eval/surfaces';
 
 const trace = 'b'.repeat(32);
 async function fixture(page: Page) {
@@ -72,6 +73,9 @@ async function fixture(page: Page) {
         sample(47, { parent: 'checkout', child: 'billing', outcome: 'error' }),
         sample(20, { parent: 'unrelated', child: 'elsewhere', outcome: 'ok' }),
       ]));
+      if (q.includes('criblapm_requests_total') && q.includes('by (operation')) return route.fulfill(result([
+        sample(800, { operation: 'POST /purchase', outcome: 'ok' }),
+      ]));
       if (q.includes('criblapm_requests_total{svc="checkout"}')) return route.fulfill(result([
         sample(current ? 700 : 800, { outcome: 'ok' }), sample(current ? 100 : 0, { outcome: 'error' }),
       ]));
@@ -118,6 +122,27 @@ async function fixture(page: Page) {
   });
   return { mode, queries, jobs };
 }
+
+test('eval follows scoped service evidence, accepts empty logs and verifies the plotted metric', async ({ page }) => {
+  const { mode } = await fixture(page);
+  await page.goto('/configuration');
+  await servicesTable(page);
+  await openService(page, 'checkout');
+  await checkHealth(page);
+  await checkEvidence(page, 'Dependencies');
+  await checkEvidence(page, 'Traces');
+  mode.empty = true;
+  await checkEvidence(page, 'Logs');
+  mode.empty = false;
+  await checkEvidence(page, 'Errors');
+  mode.denied = true;
+  await expect(checkEvidence(page, 'Logs')).rejects.toThrow('failed or stale read');
+  mode.denied = false;
+  await page.getByRole('link', { name: /Explore metrics/ }).click();
+  await checkMetric(page, 'criblapm_requests_total', 'checkout', 'outcome');
+  await openMetric(page, 'criblapm_requests_total', 'storefront', 'outcome');
+  await openMetric(page, 'rpc_duration_seconds', 'checkout', 'zone');
+});
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test('native metrics, histogram units, labels and URL state in ' + colorScheme, async ({ page }) => {

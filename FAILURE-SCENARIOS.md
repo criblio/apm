@@ -17,6 +17,29 @@ share service names, use an isolated source to attribute a score to one of
 them. For example, a second producer or consumer can obscure a stopped
 consumer. Version numbers never select queries or turn on flags.
 
+## Check the installed UI without injecting faults
+
+After refreshing the host session with `npx playwright test --project=setup`,
+run `npm run eval -- --surfaces` on its own. This uses the installed app and
+real Search capacity. It requires no flagd URL, changes no flags, closes no
+incidents and sends no Copilot prompts. The report distinguishes the local
+package from the installed version verified by Configuration.
+
+The eight checks run sequentially. Use a workspace with recent traces and
+the APM request metrics enabled.
+
+| Area | What must work |
+|---|---|
+| Services | Sort by Rate, open the busiest service by exact name and verify request rate, error rate, duration plots and Operations rows. |
+| Service evidence | Open Dependencies, Traces, Logs and Errors. Require trace rows. Accept explicit empty states for optional evidence. A denied or failed read cannot stand in for an empty result. |
+| Metrics | Follow Explore metrics and separately select the request counter from the native catalog. Verify the service filter and outcome grouping in PromQL, a plotted line and numeric latest values. |
+| 3D Service Map | Verify the default 3D view renders, select the same service, check the inspector and Map guide, then open Callers and retain selection. A fallback view cannot pass. |
+
+The full matrix includes these checks once, before any scenario. UI failures
+set a nonzero exit code and appear separately from fault detection scores.
+An explicit `--scenario` runs only its own checks. Local Chromium tests cover
+the legacy Search dataset, no-data and denied states, and Kubernetes placement.
+
 ## Environment inventory
 
 Use `npm run --silent eval -- --inventory` before planning an exercise.
@@ -60,7 +83,7 @@ The last two entries have no activation path in the evaluation harness.
 | `productCatalogLockContention` | `on`, explicit | A shared database lock delays product reads. Look for database client spans of at least 1 s and rising product-catalog p99. |
 | `valkeyMemoryPressure` | `on`, explicit | The memory limit can prevent shared cache writes. Require cache calls, a memory-pressure error and a failed cart request in the same trace, then check the cart error rate. Verify cache recovery afterward. |
 | `kafkaConsumerDead` | `on`, explicit | After one minute for in-flight work, require continuing order publication and zero fraud-detection consumption. Check a falling consumer rate in Services. Check backlog recovery after restoring. |
-| `cartMetricCardinalityOverflow` | `on`, explicit | High cardinality can persist beyond cleanup. Discover the cart latency metric by suffix, require a fresh `otel_metric_overflow=true` series, then check that dimension in Metrics. Low traffic or missing overflow labels leave this unscored. |
+| `cartMetricCardinalityOverflow` | `on`, explicit | High cardinality can persist beyond cleanup. Discover the cart latency metric and its service label, require fresh `otel_metric_overflow=true` evidence, then group by that label in Cribl Metrics and verify the plotted chart and numeric `true` row. Low traffic or missing overflow evidence leave this unscored. |
 | `webInteractionSlowdown` | Inventory only | Needs browser interaction timing and real clicks. Browser traffic is disabled in this homelab. |
 | `emitRawPii` | Excluded | Privacy exercise. Never enable it to test a failure. |
 

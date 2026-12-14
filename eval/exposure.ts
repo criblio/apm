@@ -4,7 +4,8 @@ import { queryInstant } from '@criblio/app-utils/metrics';
 import { createNodeMetricsTransport } from '@criblio/app-utils/provisioner';
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { runQuery } from '../tests/helpers/apmApp.js';
-import { nativeMetrics } from './nativeMetrics.js';
+import { describeLabels, promSelector } from '../src/api/metricExplorer.js';
+import { nativeMetrics, nodeCatalog } from './nativeMetrics.js';
 import type { Exposure } from './types.js';
 
 // Only aggregate evidence leaves Search. Do not read tool arguments, request
@@ -77,13 +78,17 @@ export function traceProbe(probe: Probe): Exposure {
 }
 
 export const cartOverflow: Exposure = async activatedAt => {
-  const names = (await nativeMetrics()).filter(name =>
+  const catalog = nodeCatalog();
+  const names = (await nativeMetrics(catalog)).filter(name =>
     /^(?:[a-zA-Z_:][a-zA-Z0-9_:]*_)?cart_get_cart_latency(?:_seconds|_milliseconds)?$/.test(name));
   if (!names.length || names.length > 8) return { reason: 'Missing or ambiguous cart latency metric family' };
   const transport = createNodeMetricsTransport(criblCredentialsFromEnv());
   let observed = false;
   for (const metric of names) {
-    const rows = await queryInstant(`count(${metric}{service_name="cart"}) by (otel_metric_overflow)`,
+    const { services, serviceLabel } = describeLabels(await catalog.series(metric, AbortSignal.timeout(30_000)));
+    if (!serviceLabel || !services.includes('cart')) continue;
+    const selector = promSelector(metric, 'cart', serviceLabel);
+    const rows = await queryInstant(`count(${selector}) by (otel_metric_overflow)`,
       { transport, earliest: '-5m', latest: 'now' });
     if (rows.some(row => row._value > 0)) observed = true;
     if (rows.some(row => row.labels.otel_metric_overflow === 'true' && row._value > 0 &&

@@ -4,6 +4,8 @@ export interface SurfaceCheck {
    * scenario's expectedService → its drill-in page (P4.4). */
   page: 'home' | 'overview' | 'services' | 'serviceDetail' | 'systemArch' | 'metrics' | 'alerts' | 'errors' | 'incident';
   locator: string;
+  /** Native label to select before evaluating the returned series. */
+  groupBy?: string;
   assertion: 'visible' | 'countGt0' | 'textMatches';
   pattern?: string;
   timeoutMs: number;
@@ -85,7 +87,9 @@ export interface RunResult {
   runId: string;
   commitSha: string;
   packVersion: string;
+  installed?: string;
   scenarios: ScenarioResult[];
+  ui?: SurfaceResult[];
   meanScore: number;
   unscored: string[];
   durationMs: number;

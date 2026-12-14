@@ -1,6 +1,31 @@
 import { expect, test } from '@playwright/test';
-import { serviceCell, serviceDelta, positiveErrorRate, percentOrMore } from '../../eval/serviceCells';
+import { serviceCell, serviceClass, serviceDelta, positiveErrorRate, percentOrMore } from '../../eval/serviceCells';
 import cpu from '../../eval/scenarios/adHighCpu';
+import { additionalScenarios } from '../../eval/demoScenarios';
+
+test('a percentile label, an unrelated service or an empty series cannot pass a scenario', async ({ page }) => {
+  await page.setContent(`
+    <div class="wrap"><span>Error classes</span><ul>
+      <li><span class="svcName">load-generator</span>ad</li>
+      <li><span class="svcName">checkout</span>cart unavailable</li>
+    </ul></div>
+    <div role="group" aria-label="Request duration">p95 p99 <svg><path d="" stroke="blue" /></svg></div>
+    <section aria-label="Metric details">
+      <select><option>otel_metric_overflow</option></select>
+      <table><tbody><tr><td>false</td><td>82</td></tr><tr><td>true</td><td>—</td></tr></tbody></table>
+    </section>`);
+  await expect(page.locator(serviceClass('ad', 'errors'))).toHaveCount(0);
+  await expect(page.locator(serviceClass('cart', 'errors', 'checkout'))).toHaveCount(1);
+  const chart = page.locator(cpu.surfaceChecks[2].locator);
+  await expect(chart).toHaveCount(0);
+  await page.locator('path').evaluate(path => path.setAttribute('d', 'M0 4L20 8'));
+  await expect(chart).toBeVisible();
+  const overflow = additionalScenarios.find(s => s.flag === 'cartMetricCardinalityOverflow')!.surfaceChecks[0];
+  const latest = page.locator(overflow.locator);
+  await expect(latest).not.toHaveText(new RegExp(overflow.pattern!));
+  await latest.evaluate(cell => { cell.textContent = '7 ms'; });
+  await expect(latest).toHaveText(new RegExp(overflow.pattern!));
+});
 
 test('service checks bind to the named header and exact service even when reordered', async ({ page }) => {
   await page.setContent(`<table>

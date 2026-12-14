@@ -1,8 +1,20 @@
 import { setCurrentDataset } from '@criblio/app-utils/backend-state';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { nativeMetrics, type nodeCatalog } from '../../../eval/nativeMetrics';
 import { risingTrend } from '../../../eval/scenarios/leakFingerprint';
 import { incidentKqlChecks } from '../../../eval/incidentChecks';
 import payment from '../../../eval/scenarios/paymentUnreachable';
+
+it('includes active and idle metric names once and never interprets a failed catalog as empty', async () => {
+  const metadata = vi.fn().mockResolvedValue([{ name: 'both' }, { name: 'idle' }]);
+  const summary = vi.fn().mockResolvedValue({ rows: [{ name: 'both' }, { name: 'active' }] });
+  const catalog = { metadata, summary } as unknown as ReturnType<typeof nodeCatalog>;
+  expect(await nativeMetrics(catalog)).toEqual(['both', 'idle', 'active']);
+  metadata.mockRejectedValue(new Error('denied'));
+  expect(await nativeMetrics(catalog)).toEqual(['both', 'active']);
+  summary.mockRejectedValue(new Error('failed'));
+  await expect(nativeMetrics(catalog)).rejects.toThrow('denied');
+});
 
 it('requires fresh, signal-specific evidence for each injection', () => {
   setCurrentDataset('other_data');

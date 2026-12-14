@@ -31,9 +31,15 @@ export function printReport(result: RunResult): void {
   const line = '═'.repeat(width + 36);
   console.log(`\n${line}`);
   console.log(
-    ` Eval run ${result.runId}  Commit: ${result.commitSha.slice(0, 7)}  Pack: ${result.packVersion}`,
+    ` Eval run ${result.runId}  Commit: ${result.commitSha.slice(0, 7)}  Local package: ${result.packVersion}`,
   );
   console.log(` Duration: ${fmtDuration(result.durationMs)}`);
+  if (result.ui) {
+    console.log(` Installed APM: ${result.installed ?? 'unverified'}`);
+    console.log(` UI checks passed: ${result.ui.filter(s => s.detected).length}/${result.ui.length}`);
+    for (const item of result.ui.filter(s => !s.detected)) console.log(`  ✗ ${item.surface} — ${item.error}`);
+    if (!result.scenarios.length && !result.unscored.length) return;
+  }
   console.log(line);
   console.log('');
   console.log(

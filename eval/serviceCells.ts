@@ -17,3 +17,19 @@ export function serviceDelta(service: string, column: 'Rate' | 'p95' | 'p99', di
 // establish a new incident. The alert/event checks cover that separately.
 export const positiveErrorRate = /^(?:[1-9]\d*\.\d+|0\.\d*[1-9]\d*)%/.source;
 export const percentOrMore = /^[1-9]\d*\.\d+%/.source;
+
+export const plottedLine = 'svg:has(path[stroke][d]:not([d=""]))';
+
+export function serviceChart(name: 'Request duration' | 'Request rate' | 'Error rate') {
+  return `[role="group"][aria-label="${name}"] ${plottedLine}`;
+}
+
+export function serviceClass(service: string, kind: 'errors' | 'slow', caller?: string) {
+  if (![service, caller ?? service].every(s => /^[\w.-]+$/.test(s))) throw new Error('Unexpected scenario service');
+  const title = kind === 'slow' ? 'Slowest trace classes' : 'Error classes';
+  const list = `[class*="wrap"]:has(span:text-matches("^${title}"))`;
+  const byService = (name: string) => `li:has(span[class*="svcName"]:text-is("${name}"))`;
+  // An offline dependency may only appear in its caller's operation or error message.
+  const upstream = caller ? `, ${list} ${byService(caller)}:has-text("${service}")` : '';
+  return `${list} ${byService(service)}${upstream}`;
+}

@@ -4,11 +4,11 @@ import { queryInstant } from '@criblio/app-utils/metrics';
 import { additionalScenarios, inventoryOnly } from '../../../eval/demoScenarios';
 import { cartOverflow, exposureQuery, exposureReason } from '../../../eval/exposure';
 import { planScenario } from '../../../eval/inventory';
-import { nativeMetrics } from '../../../eval/nativeMetrics';
+import { nativeMetrics, nodeCatalog } from '../../../eval/nativeMetrics';
 import legacy from '../../../eval/scenarios/llmRateLimitError';
 
 vi.mock('../../../tests/helpers/apmApp', () => ({ runQuery: vi.fn() }));
-vi.mock('../../../eval/nativeMetrics', () => ({ nativeMetrics: vi.fn() }));
+vi.mock('../../../eval/nativeMetrics', () => ({ nativeMetrics: vi.fn(), nodeCatalog: vi.fn() }));
 vi.mock('@criblio/app-tooling/playwright', () => ({ criblCredentialsFromEnv: () => ({}) }));
 vi.mock('@criblio/app-utils/provisioner', () => ({ createNodeMetricsTransport: vi.fn() }));
 vi.mock('@criblio/app-utils/metrics', () => ({ queryInstant: vi.fn() }));
@@ -87,6 +87,8 @@ it('requires usable traffic and a newly observed effect before scoring', () => {
 });
 
 it('selects only a fresh overflow series by observed metric name, across prefixes', async () => {
+  const series = vi.fn().mockResolvedValue([{ service_name: 'cart' }]);
+  vi.mocked(nodeCatalog).mockReturnValue({ series } as unknown as ReturnType<typeof nodeCatalog>);
   vi.mocked(nativeMetrics).mockResolvedValue([
     'cart_add_item_latency', 'app_cart_get_cart_latency_seconds',
     'unknown_cart_get_cart_latency_seconds', 'bad{label}_cart_get_cart_latency',
@@ -102,6 +104,13 @@ it('selects only a fresh overflow series by observed metric name, across prefixe
   }
   vi.mocked(queryInstant).mockResolvedValue([]);
   expect((await cartOverflow()).reason).toMatch(/No active/);
+  series.mockResolvedValue([{ svc: 'cart' }]);
+  await cartOverflow();
+  expect(vi.mocked(queryInstant).mock.calls.at(-1)?.[0]).toContain('{svc="cart"}');
+  series.mockResolvedValue([{ svc: 'another' }]);
+  vi.mocked(queryInstant).mockClear();
+  expect((await cartOverflow()).reason).toMatch(/No active/);
+  expect(queryInstant).not.toHaveBeenCalled();
   vi.mocked(nativeMetrics).mockResolvedValue([]);
   expect((await cartOverflow()).reason).toMatch(/Missing/);
 });

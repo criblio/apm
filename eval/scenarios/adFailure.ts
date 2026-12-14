@@ -1,4 +1,4 @@
-import { positiveErrorRate, serviceCell } from '../serviceCells.js';
+import { positiveErrorRate, serviceCell, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -23,7 +23,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeErrorClasses',
       page: 'services',
-      locator: '[class*="wrap"]:has(span:text-matches("^Error classes")) li:has-text("ad")',
+      locator: serviceClass('ad', 'errors'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },

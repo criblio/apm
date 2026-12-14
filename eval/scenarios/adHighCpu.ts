@@ -1,4 +1,4 @@
-import { serviceCell } from '../serviceCells.js';
+import { serviceCell, serviceChart } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -33,7 +33,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'svcDetailDurationChart',
       page: 'serviceDetail',
-      locator: 'text=p95',
+      locator: serviceChart('Request duration'),
       assertion: 'visible',
       timeoutMs: 30_000,
     },

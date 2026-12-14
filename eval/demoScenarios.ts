@@ -35,8 +35,9 @@ export const additionalScenarios: ScenarioDeclaration[] = [
     assertion: 'visible', timeoutMs: 30_000,
   }, traceProbe('consumer'), true),
   fault('cartMetricCardinalityOverflow', 'on', 'cart', {
-    surface: 'cartOverflowDimension', page: 'metrics',
-    locator: 'select option[value="otel_metric_overflow"]', assertion: 'countGt0', timeoutMs: 30_000,
+    surface: 'cartOverflowDimension', page: 'metrics', groupBy: 'otel_metric_overflow',
+    locator: '[aria-label="Metric details"] tbody tr:has(td:first-child:text-is("true")) td:nth-child(2)',
+    assertion: 'textMatches', pattern: /\d/.source, timeoutMs: 30_000,
   }, cartOverflow, true),
 ];
 
