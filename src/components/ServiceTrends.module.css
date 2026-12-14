@@ -1,0 +1,50 @@
+.trends {
+  --trend-requests: token('color.foreground.accent.default');
+  --trend-errors: token('color.foreground.danger.default');
+  --trend-duration: token('color.foreground.highlight.default');
+  display: grid;
+  gap: token('spacing.sm');
+  margin: token('spacing.sm') 0;
+}
+.trends dd {
+  margin: 0;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  color: token('color.foreground.subtle');
+  font-size: var(--cds-font-size-xs);
+}
+.trends[data-compact='false'] {
+  width: 284px;
+  max-width: 100%;
+}
+.trends[data-compact='true'] .row {
+  grid-template-columns: minmax(76px, auto) minmax(0, 1fr);
+  column-gap: token('spacing.sm');
+  align-items: center;
+}
+.value {
+  font-weight: var(--cds-font-weight-semibold);
+  font-size: var(--cds-font-size-md);
+  color: token('color.foreground.default');
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.plot {
+  background: token('color.background.neutral.subtle');
+  border-radius: token('radius.md');
+  padding: 3px 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+.trends[data-compact='true'] .plot {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+.plot span {
+  display: block;
+  text-align: center;
+  padding: token('spacing.xs') 0;
+}

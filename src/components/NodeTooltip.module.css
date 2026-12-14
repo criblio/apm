@@ -106,25 +106,6 @@
   color: #a855f7;
 }
 
-.sparkBlock {
-  margin-top: var(--cds-space-sm);
-}
-
-.sparkLabel {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  font-size: var(--cds-font-size-xs);
-  color: var(--cds-color-fg-muted);
-  margin-bottom: 2px;
-}
-
-.sparkSvgWrap {
-  background: var(--cds-color-bg-subtle);
-  border-radius: var(--cds-radius-sm);
-  padding: 4px 6px;
-}
-
 .pinHint {
   font-size: 10px;
   color: var(--cds-color-fg-subtle);

@@ -12,6 +12,11 @@ interface Drag {
   spacing: number;
   moved?: boolean;
 }
+export interface Preview {
+  id: string;
+  x: number;
+  y: number;
+}
 type Motion = { from: number; to: number; start: number };
 interface Label extends Pin {
   caption: HTMLElement;
@@ -69,6 +74,7 @@ export function mount(
   overlay: HTMLDivElement,
   onSelect: (v: Selection) => void,
   onLoss: () => void,
+  onPreview: (preview: Preview | null) => void,
 ) {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
   const camera = new PerspectiveCamera(43, 1, 0.04, 150);
@@ -79,6 +85,28 @@ export function mount(
   const pointers = new Map<number, Vector2>();
   let showAll = false,
     hover: string | undefined;
+  let anchor: HTMLElement | undefined;
+  function dismiss() {
+    if (!anchor) return;
+    anchor.removeAttribute('aria-describedby');
+    anchor = undefined;
+    onPreview(null);
+  }
+  function preview(id: string, target: HTMLElement, x: number, y: number) {
+    dismiss();
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    anchor = target;
+    target.setAttribute('aria-describedby', 'map-service-preview');
+    onPreview({ id, x: (x - rect.left) / rect.width, y: (y - rect.top) / rect.height });
+  }
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape') dismiss();
+    },
+    { signal: controller.signal },
+  );
   let current: World | undefined,
     labels: Label[] = [];
   let sweep = 0;
@@ -255,6 +283,7 @@ export function mount(
     draw();
   }
   function resize() {
+    dismiss();
     renderer.setPixelRatio(Math.min(2, devicePixelRatio));
     renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
     measure();
@@ -280,6 +309,7 @@ export function mount(
   }
   listen('pointerdown', (e) => {
     if (e.button !== 0) return;
+    dismiss();
     canvas.setPointerCapture(e.pointerId);
     const start = new Vector2(e.clientX, e.clientY);
     pointers.set(e.pointerId, start.clone());
@@ -296,8 +326,12 @@ export function mount(
   listen('pointermove', (e) => {
     if (!drag) {
       const pick = selectAt(e);
-      canvas.title = pick?.id ?? '';
+      const service = pick && position < 0.29 && e.pointerType !== 'touch';
+      canvas.title = service ? '' : (pick?.id ?? '');
       canvas.style.cursor = pick ? 'pointer' : 'grab';
+      if (service && (hover !== pick.id || anchor !== canvas)) {
+        preview(pick.id, canvas, e.clientX, e.clientY);
+      } else if (!service) dismiss();
       if (hover !== pick?.id) {
         hover = pick?.id;
         draw();
@@ -336,6 +370,7 @@ export function mount(
   }
   listen('pointercancel', release);
   listen('pointerleave', (e) => {
+    if (anchor === canvas) dismiss();
     if (hover && !(e.relatedTarget instanceof Node && overlay.contains(e.relatedTarget))) {
       hover = undefined;
       draw();
@@ -371,11 +406,13 @@ export function mount(
     pan.set(0, 0, 0);
   }
   function reset() {
+    dismiss();
     home();
     side = Number(view.mode === 'callers');
     draw();
   }
   function zoom(factor: number) {
+    dismiss();
     zoomLevel = clamp(zoomLevel * factor, 0.58, 4.2);
     draw();
   }
@@ -395,8 +432,12 @@ export function mount(
     else if (e.key === 'ArrowDown') pitch = clamp(pitch - 0.14, -1.54, 1.54);
     else if (e.key === '+' || e.key === '=') zoom(1.2);
     else if (e.key === '-') zoom(1 / 1.2);
-    else if (e.key === 'Home') reset();
-    else return;
+    else if (e.key === 'Home') {
+      e.preventDefault();
+      reset();
+      return;
+    } else return;
+    dismiss();
     e.preventDefault();
     draw();
   });
@@ -420,9 +461,8 @@ export function mount(
       const elapsed = clamp(time - last, 0, 60);
       last = time;
       for (const { curve, spark } of model.traffic) spark.position.copy(curve.getPoint((time % 2400) / 2400));
-      // Gentle parallax reveals branch depth without reversing the direction
-      // of the calls. Leave the camera still during a gesture or stage change.
-      if (!drag && !turn && !travel) {
+      // Keep the service under the pointer while its trends are visible.
+      if (!anchor && !drag && !turn && !travel) {
         if (position === 0) {
           const next = sweep + elapsed * 0.00055;
           rotation += 0.42 * (Math.sin(next) - Math.sin(sweep));
@@ -443,7 +483,18 @@ export function mount(
   function label(l: Pin): Label {
     const button = document.createElement(l.action ? 'button' : 'span');
     if (button instanceof HTMLButtonElement) button.type = 'button';
-    button.title = [l.name, l.extra].filter(Boolean).join(' · ');
+    if (l.kind === 'service') {
+      button.onpointerenter = (e) => {
+        if (e.pointerType !== 'touch') preview(l.name, button, e.clientX, e.clientY);
+      };
+      button.onpointerleave = button.onblur = () => {
+        if (anchor === button) dismiss();
+      };
+      button.onfocus = () => {
+        const box = button.getBoundingClientRect();
+        preview(l.name, button, box.left + box.width / 2, box.top + box.height / 2);
+      };
+    } else button.title = [l.name, l.extra].filter(Boolean).join(' · ');
     button.className = s.pin;
     button.dataset.kind = l.kind;
     if (l.active) button.dataset.active = 'true';
@@ -466,6 +517,8 @@ export function mount(
     return { ...l, button, caption, line, width: 0, height: 0 };
   }
   function show(data: World, state: Selection) {
+    dismiss();
+    hover = undefined;
     const target = progress(state) / 100;
     const first = !view;
     const change = current !== data;

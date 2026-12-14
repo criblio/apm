@@ -5,10 +5,6 @@
   --map-peer: token('color.foreground.highlight.default');
   --map-line: token('color.border.neutral.strong');
   --map-surface: token('color.background.panel.solid');
-  --map-danger: token('color.foreground.danger.default');
-  --map-warning: token('color.foreground.warning.default');
-  --map-success: token('color.foreground.success.default');
-  --map-muted: token('color.foreground.subtle');
   display: flex;
   flex-direction: column;
   gap: var(--cds-space-lg);

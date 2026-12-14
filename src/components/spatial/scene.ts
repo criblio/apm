@@ -18,7 +18,7 @@ import {
   Vector3,
   type Object3D,
 } from 'three';
-import { needsAttention } from '../../utils/health';
+import { HEALTH, needsAttention } from '../../utils/health';
 import { formatDurationUs } from '../../utils/spans';
 import { inside, processLabel, type Positioned, type Selection, type World } from './model';
 
@@ -44,10 +44,6 @@ export function palette(canvas: HTMLCanvasElement) {
     line: value('line'),
     peer: value('peer'),
     pale: value('surface'),
-    danger: value('danger'),
-    warning: value('warning'),
-    success: value('success'),
-    muted: value('muted'),
   };
 }
 
@@ -145,22 +141,7 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
   const selected = data.find((e) => e.id === view.id)!;
   const origin = point(selected);
   function tint(e: Positioned) {
-    if (e.peer) return colors.peer;
-    switch (e.bucket) {
-      case 'critical':
-      case 'silent':
-        return colors.danger;
-      case 'traffic_drop':
-      case 'warn':
-      case 'latency_anomaly':
-        return colors.warning;
-      case 'idle':
-        return colors.muted;
-      case 'watch':
-        return colors.host;
-      default:
-        return colors.success;
-    }
+    return e.peer ? colors.peer : HEALTH[e.bucket].color;
   }
   const layers: [Group, (t: number) => number][] = [];
   function layer(fn: (t: number) => number) {

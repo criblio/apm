@@ -18,7 +18,7 @@ import {
 } from '../api/search';
 import { binSecondsFor, previousWindow } from '@criblio/app-utils/time';
 import { useStreamFilterEnabled } from '../hooks/useStreamFilter';
-import { HEALTH_LEGEND, MIN_BASELINE_REQUESTS, countServicesNeedingAttention } from '../utils/health';
+import { HEALTH, HEALTH_LEGEND, MIN_BASELINE_REQUESTS, countServicesNeedingAttention } from '../utils/health';
 import type {
   DependencyEdge,
   ServiceSummary,
@@ -42,9 +42,12 @@ const VIEW_MODES: Array<{ value: ViewMode; label: string }> = [
   { value: 'isometric', label: 'Isometric' },
 ];
 
+// Keep service colors identical to the SVG health rings. Hosts and database
+// peers have their own structural colors and no inferred service health.
 const SPATIAL_LEGEND = [
-  ['success', 'Healthy'], ['host', 'Watch'], ['warning', 'Change'],
-  ['danger', 'Critical or silent'], ['muted', 'No samples'], ['peer', 'Database peer'],
+  ['healthy', 'Healthy'], ['watch', 'Watch'], ['warn', 'Elevated errors'],
+  ['critical', 'Critical or silent'], ['traffic_drop', 'Traffic drop'],
+  ['idle', 'No samples'], ['peer', 'Database peer'],
 ] as const;
 
 const LEGACY_RANGE_KEYS = { legacy: ['lookback'] } as const;
@@ -238,7 +241,7 @@ export default function SystemArchPage() {
           <div className={s.legend} aria-label="Service and peer colors">
             {SPATIAL_LEGEND.map(([tone, label]) => (
               <span key={tone} className={s.legendItem}>
-                <span className={s.legendDot} style={{ backgroundColor: 'var(--map-' + tone + ')' }} />
+                <span className={s.legendDot} style={{ backgroundColor: tone === 'peer' ? 'var(--map-peer)' : HEALTH[tone].color }} />
                 {label}
               </span>
             ))}

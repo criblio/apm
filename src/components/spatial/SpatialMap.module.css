@@ -25,7 +25,6 @@
 .heading,
 .travel,
 .hint,
-.summary,
 .gauges div,
 .inspector h3,
 .list button {
@@ -232,15 +231,13 @@
 }
 .heading,
 .actions,
-.summary,
 .gauges div,
 .list button,
 .inspector h3 {
   justify-content: space-between;
 }
 .heading,
-.actions,
-.summary {
+.actions {
   flex-wrap: wrap;
 }
 .heading,
@@ -265,28 +262,37 @@
   margin-top: token('spacing.lg');
 }
 .health {
-  color: token('color.foreground.subtle');
+  display: inline-flex;
+  align-items: center;
+  gap: token('spacing.xs');
+  font-size: var(--cds-font-size-sm);
+  color: token('color.foreground.default');
 }
-.health:is([data-health='critical'], [data-health='silent']) {
-  color: token('color.foreground.danger.strong');
+.health i {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
 }
-.health:is([data-health='warn'], [data-health='traffic_drop']) {
-  color: token('color.foreground.warning.strong');
+.preview {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  box-sizing: border-box;
+  width: min(280px, 100% - 16px);
+  padding: token('spacing.md');
+  border: 1px solid token('color.border.neutral.default');
+  background: token('color.background.panel.solid');
+  color: token('color.foreground.default');
+  border-radius: token('radius.lg');
+  box-shadow: var(--cds-shadow-lg);
 }
-.health[data-health='healthy'] {
-  color: token('color.foreground.success.strong');
-}
-.summary dd {
-  font-size: var(--cds-font-size-lg);
-  font-weight: var(--cds-font-weight-semibold);
-}
-.trend {
-  color: token('color.foreground.accent.default');
-  margin-block: token('spacing.md');
-}
-.trend svg {
+.preview strong {
   display: block;
-  width: 100%;
+  font-size: var(--cds-font-size-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .actions,
 .inspector p {
