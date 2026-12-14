@@ -1,25 +1,25 @@
 // These are reviewed demo exercises. Keep topology, flag IDs and impact
 // thresholds in the harness, never in the application's discovery logic.
-import { positiveErrorRate, serviceCell, serviceDelta } from './serviceCells.js';
+import { errorEvidence, positiveErrorRate, serviceCell, serviceDelta } from './serviceCells.js';
 import type { ScenarioDeclaration, SurfaceCheck } from './types.js';
 import { cartOverflow, traceProbe } from './exposure.js';
 
-const errors = (service: string): SurfaceCheck => ({
+const errors = (service: string): SurfaceCheck[] => [{
   surface: `${service}Errors`, page: 'services', locator: serviceCell(service, 'Errors'),
   assertion: 'textMatches', pattern: positiveErrorRate, timeoutMs: 30_000,
-});
+}, ...errorEvidence(service)];
 const slower = (service: string): SurfaceCheck => ({
   surface: `${service}P99Increase`, page: 'services', locator: serviceDelta(service, 'p99'),
   assertion: 'visible', timeoutMs: 30_000,
 });
 
 function fault(
-  flag: string, variant: string, expectedService: string, check: SurfaceCheck,
+  flag: string, variant: string, expectedService: string, check: SurfaceCheck | SurfaceCheck[],
   exposure: NonNullable<ScenarioDeclaration['exposure']>, explicitOnly = false,
 ): ScenarioDeclaration {
   return {
     name: flag, flag, variant, expectedService, explicitOnly, exposure,
-    telemetryWaitMs: 7 * 60_000, cooldownMs: 10 * 60_000, surfaceChecks: [check],
+    telemetryWaitMs: 7 * 60_000, cooldownMs: 10 * 60_000, surfaceChecks: Array.isArray(check) ? check : [check],
   };
 }
 
@@ -35,8 +35,9 @@ export const additionalScenarios: ScenarioDeclaration[] = [
     assertion: 'visible', timeoutMs: 30_000,
   }, traceProbe('consumer'), true),
   fault('cartMetricCardinalityOverflow', 'on', 'cart', {
-    surface: 'cartOverflowDimension', page: 'metrics',
-    locator: 'select option[value="otel_metric_overflow"]', assertion: 'countGt0', timeoutMs: 30_000,
+    surface: 'cartOverflowDimension', page: 'metrics', groupBy: 'otel_metric_overflow',
+    locator: '[aria-label="Metric details"] tbody tr:has(td:first-child:text-is("true")) td:nth-child(2)',
+    assertion: 'textMatches', pattern: /\d/.source, timeoutMs: 30_000,
   }, cartOverflow, true),
 ];
 

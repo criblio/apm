@@ -1,19 +1,26 @@
 import { expect, test, type Page } from '@playwright/test';
+import { checkMap, checkPlacement } from '../../eval/surfaces';
 
 test.use({
   launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
-  reducedMotion: 'reduce',
+  contextOptions: { reducedMotion: 'reduce' },
   viewport: { width: 1480, height: 950 },
 });
 
-async function mapFixture(page: Page, scenario: 'ok' | 'denied' | 'empty' | 'unplaced' | 'kube' = 'ok') {
+async function mapFixture(
+  page: Page,
+  scenario: 'ok' | 'denied' | 'empty' | 'unplaced' | 'kube' | 'health' | 'dense' = 'ok',
+) {
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
     window.CRIBL_API_URL = location.origin + '/api/v1';
   });
   const jobs = new Map<string, string>();
-  const counts = { reads: 0, guide: 0 };
+  const counts = { reads: 0, guide: 0, queries: 0 };
   const services = scenario === 'empty' ? [] : ['frontend', 'shipping'];
+  if (scenario === 'dense') {
+    services.push(...Array.from({ length: 18 }, (_, i) => 'downstream-worker-' + i));
+  }
   const rows = services.map((svc) => ({
     svc,
     instance_id: svc + '-a',
@@ -99,7 +106,29 @@ async function mapFixture(page: Page, scenario: 'ok' | 'denied' | 'empty' | 'unp
       );
     }
     if (url.pathname.endsWith('/search/query')) {
+      counts.queries++;
       const q = url.searchParams.get('query') ?? '';
+      if (scenario === 'health') {
+        const series = url.searchParams.has('step');
+        const samples = (series ? [0, 1, 2, 3] : [0]).flatMap((i) => {
+          const sample = (svc: string, _value: number, outcome?: string) => ({
+            _kind: 'sample',
+            _time: 1000 + i * 60,
+            svc,
+            _value,
+            outcome,
+          });
+          if (q.includes('criblapm_request_latency_ms')) return [sample('shipping', 45 + 5 * i)];
+          if (q.includes('criblapm_requests_total'))
+            return [
+              sample('frontend', 1600 + i, 'ok'),
+              sample('shipping', 980 + i * 15, 'ok'),
+              sample('shipping', 20 + i, 'error'),
+            ];
+          return [];
+        });
+        return route.fulfill(ndjson(samples));
+      }
       return route.fulfill(
         ndjson(
           q.includes('criblapm_requests_total')
@@ -109,6 +138,7 @@ async function mapFixture(page: Page, scenario: 'ok' | 'denied' | 'empty' | 'unp
       );
     }
     if (url.pathname.endsWith('/search/jobs') && req.method() === 'POST') {
+      counts.queries++;
       const { query } = req.postDataJSON();
       if (query.includes('cluster_uid')) {
         counts.reads++;
@@ -136,6 +166,168 @@ async function mapFixture(page: Page, scenario: 'ok' | 'denied' | 'empty' | 'unp
   await expect(page.getByRole('tab', { name: '3D' })).toHaveAttribute('aria-selected', 'true');
   return counts;
 }
+
+test('eval follows a service into its 3D callers without invoking Copilot', async ({ page }) => {
+  const counts = await mapFixture(page, 'health');
+  await checkMap(page, 'shipping');
+  await checkPlacement(page, 'shipping');
+  await expect(page.locator('#map-panel canvas')).toHaveAttribute('data-ready', 'host');
+  expect(counts.guide).toBe(0);
+});
+
+test('placement eval follows the selected service into its own pod', async ({ page }) => {
+  const counts = await mapFixture(page, 'kube');
+  await page.getByLabel('Find map entity').selectOption('frontend');
+  await checkPlacement(page, 'frontend');
+  await expect(page.locator('#map-panel canvas')).toHaveAttribute('data-ready', 'pod');
+  expect(counts.guide).toBe(0);
+});
+
+test('3D eval rejects a request count without a plotted latency series', async ({ page }) => {
+  await mapFixture(page, 'health');
+  await expect(checkMap(page, 'frontend')).rejects.toThrow('3D inspector did not plot p95');
+});
+
+test('a selected service in a crowded map retains a reachable label and preview', async ({ page }) => {
+  await page.setViewportSize({ width: 1170, height: 760 });
+  await mapFixture(page, 'dense');
+  const map = page.locator('#map-panel');
+  const pin = map.locator('button[data-kind="service"][data-active]');
+  await expect(map).toHaveAttribute('aria-busy', 'false');
+  for (const index of [0, 4, 8, 12, 16]) {
+    const name = 'downstream-worker-' + index;
+    await map.getByLabel('Find map entity').selectOption(name);
+    await expect(pin).toContainText(name);
+    await expect(pin).toBeVisible({ timeout: 1500 });
+    await expect(pin).not.toContainText('0 μs');
+    await expect(map.getByLabel('Selected map entity')).toContainText('Prior window · — p95');
+    await expect(map.getByLabel('Find map entity')).toHaveAttribute('title', name);
+    await pin.hover();
+    await expect(map.getByRole('tooltip').locator('strong')).toHaveText(name);
+    await pin.press('Escape');
+  }
+});
+
+test('clicking a 3D service keeps all three trends on the right even when hovering another service', async ({
+  page,
+}) => {
+  const counts = await mapFixture(page, 'health');
+  const map = page.locator('#map-panel');
+  const inspector = map.getByLabel('Selected map entity');
+  const preview = map.getByRole('tooltip');
+  const pins = map.locator('button[data-kind=service]');
+  await expect(map).toHaveAttribute('aria-busy', 'false');
+  const shipping = pins.filter({ hasText: 'shipping' });
+  await expect(shipping).toBeVisible();
+  const reads = counts.queries;
+  const box = (await shipping.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y - 30);
+  await page.mouse.move(0, 0);
+  await expect(preview).toHaveCount(0);
+  await expect(inspector.getByRole('heading', { name: 'shipping', exact: true })).toBeVisible();
+  const canvas = (await map.locator('canvas').boundingBox())!;
+  expect((await inspector.boundingBox())!.x).toBeGreaterThanOrEqual(canvas.x + canvas.width);
+
+  const checkSelection = async () => {
+    await expect(inspector.getByText('2.00%', { exact: true })).toBeVisible();
+    await expect(inspector.getByText('45.00 ms', { exact: true })).toBeVisible();
+    for (const name of ['request rate', 'error rate', 'p95']) {
+      const chart = inspector.getByRole('img', { name: 'shipping ' + name + ' sparkline', exact: true });
+      await expect(chart).toBeInViewport({ ratio: 0.95 });
+      await expect(chart.locator('path[fill=none]')).toHaveAttribute('d', /^M.+/);
+    }
+  };
+  await checkSelection();
+  await pins.filter({ hasText: 'frontend' }).hover();
+  await expect(preview.getByText('frontend', { exact: true })).toBeVisible();
+  await checkSelection();
+  expect(counts.queries).toBe(reads);
+  expect(counts.guide).toBe(0);
+});
+
+test('changing the selected service resets a scrolled 3D inspector to its trends', async ({ page }) => {
+  await page.setViewportSize({ width: 740, height: 900 });
+  await mapFixture(page, 'health');
+  const inspector = page.getByLabel('Selected map entity');
+  await expect(page.locator('#map-panel')).toHaveAttribute('aria-busy', 'false');
+  await expect(inspector.getByRole('heading', { name: 'frontend', exact: true })).toBeVisible();
+  const scroll = await inspector.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop;
+  });
+  expect(scroll).toBeGreaterThan(0);
+  await page.getByLabel('Find map entity').selectOption('shipping');
+  await expect(inspector.getByRole('heading', { name: 'shipping', exact: true })).toBeVisible();
+  expect(await inspector.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+test('3D service previews reuse the three chart series and watch color from the other views', async ({
+  page,
+}) => {
+  const counts = await mapFixture(page, 'health');
+  const map = page.locator('#map-panel');
+  const inspector = page.getByLabel('Selected map entity');
+  const picker = page.getByLabel('Find map entity');
+  const preview = map.getByRole('tooltip');
+  await expect(map).toHaveAttribute('aria-busy', 'false');
+  await expect(picker).toHaveValue('frontend');
+  await expect(inspector.getByText('Insufficient samples')).toBeVisible();
+  await expect(inspector.getByRole('img', { name: /p95/ })).toHaveCount(0);
+  const pin = map.locator('button[data-kind=service]').filter({ hasText: 'shipping' });
+  await expect(pin).toBeVisible();
+  const reads = counts.queries;
+  const watch = 'rgb(234, 179, 8)';
+  await expect(page.getByText('Watch', { exact: true }).locator('span')).toHaveCSS('background-color', watch);
+  await expect(pin.locator('i')).toHaveCSS('background-color', watch);
+  // This two-service fixture leaves room for each label just below its
+  // sphere. Exercise Three's raycast separately from the HTML button.
+  const box = (await pin.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y - 30);
+  await expect(preview.getByText('shipping')).toBeVisible();
+  await expect(preview.getByRole('img')).toHaveCount(3);
+  await page.mouse.down();
+  await expect(preview).toHaveCount(0);
+  await page.mouse.move(box.x + box.width / 2 + 15, box.y - 30);
+  await page.mouse.up();
+  await expect(picker).toHaveValue('frontend');
+  await page.mouse.move(0, 0);
+  await map.locator('canvas').press('Home');
+  await pin.hover();
+  await expect(preview.getByText('Errors observed')).toBeVisible();
+  await expect(preview.getByText('2.00%')).toBeVisible();
+  await expect(preview.getByText('45.00 ms')).toBeVisible();
+  for (const name of ['request rate', 'error rate', 'p95']) {
+    await expect(
+      preview.getByRole('img', { name: 'shipping ' + name + ' sparkline' }).locator('path[fill=none]'),
+    ).toHaveAttribute('d', /^M.+/);
+  }
+  await expect(picker).toHaveValue('frontend');
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await pin.focus();
+  await expect(pin).toHaveAttribute('aria-describedby', 'map-service-preview');
+  await expect(preview.getByRole('img')).toHaveCount(3);
+  await pin.press('Enter');
+  await expect(preview).toHaveCount(0);
+  await expect(picker).toHaveValue('shipping');
+  await expect(inspector.locator('[data-health=watch] i')).toHaveCSS('background-color', watch);
+  await expect(inspector.getByRole('img')).toHaveCount(3);
+  await expect(page.getByText(/needing attention/)).toHaveCount(0);
+  expect(counts.queries).toBe(reads);
+  expect(counts.guide).toBe(0);
+
+  for (const name of ['Graph', 'Isometric']) {
+    await page.getByRole('tab', { name, exact: true }).click();
+    const node = map
+      .locator('svg text')
+      .filter({ hasText: /^shipping$/ })
+      .locator('..');
+    await expect(node.locator('[fill=none][stroke]').first()).toHaveCSS('stroke', watch);
+    await node.dispatchEvent('mouseover', { bubbles: true });
+    await expect(map.getByRole('img', { name: /^shipping .* sparkline$/ })).toHaveCount(3);
+  }
+});
 
 test('3D follows the shell, requests placement on demand and retains the two other views', async ({
   page,

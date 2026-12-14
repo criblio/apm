@@ -115,13 +115,15 @@ export async function readServiceCounts(
   latest = 'now',
   signal?: AbortSignal,
   service?: string,
+  reportFailure = false,
 ): Promise<ServiceRedMetrics[] | null> {
   if (!getMetricsRead()) return null;
   const w = promWindow(earliest, latest);
   let reqErr: MetricSample[];
   try {
     reqErr = await cachedQueryInstant(promServiceReqErr(w, service), { earliest, latest, signal: genSignal(signal) });
-  } catch {
+  } catch (error) {
+    if (reportFailure) throw error;
     return null;
   }
   if (reqErr.length === 0) return null;
@@ -220,8 +222,9 @@ export async function listServiceCountsViaMetrics(
   earliest: string,
   latest = 'now',
   signal?: AbortSignal,
+  service?: string,
 ): Promise<ServiceSummary[] | null> {
-  const c = await readServiceCounts(earliest, latest, signal);
+  const c = await readServiceCounts(earliest, latest, signal, service, true);
   return c ? redMetricsToServiceSummaries(c) : null;
 }
 
@@ -230,8 +233,9 @@ export async function listServiceLatenciesUsViaMetrics(
   earliest: string,
   latest = 'now',
   signal?: AbortSignal,
+  service?: string,
 ): Promise<Map<string, { p50Us: number; p95Us: number; p99Us: number }> | null> {
-  const lat = await readServiceLatencies(earliest, latest, signal);
+  const lat = await readServiceLatencies(earliest, latest, signal, service);
   if (!lat) return null;
   const out = new Map<string, { p50Us: number; p95Us: number; p99Us: number }>();
   for (const [svc, l] of lat) {
@@ -505,13 +509,17 @@ export async function readOperationAnomaliesViaMetrics(
 export async function readDependencyEdgesViaMetrics(
   range: string,
   signal?: AbortSignal,
+  reportFailure = false,
 ): Promise<DependencyEdge[] | null> {
   if (!getMetricsRead()) return null;
   const w = toPromWindow(range);
   const opts = { earliest: range, latest: 'now', signal: genSignal(signal) };
   try {
     const [edgeReqErr, p95, mcalls, merrs, mp95] = await Promise.all([
-      cachedQueryInstant(promEdgeReqErr(w), opts).catch(() => null),
+      cachedQueryInstant(promEdgeReqErr(w), opts).catch(error => {
+        if (reportFailure) throw error;
+        return null;
+      }),
       cachedQueryInstant(promEdgeLatencyGauge(95, w), opts).catch(() => [] as MetricSample[]),
       cachedQueryInstant(promMessagingCalls(w), opts).catch(() => [] as MetricSample[]),
       cachedQueryInstant(promMessagingErrors(w), opts).catch(() => [] as MetricSample[]),
@@ -576,7 +584,8 @@ export async function readDependencyEdgesViaMetrics(
       }
     }
     return [...edges.values()].sort((a, b) => b.callCount - a.callCount);
-  } catch {
+  } catch (error) {
+    if (reportFailure) throw error;
     return null;
   }
 }

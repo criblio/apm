@@ -22,9 +22,11 @@ import {
 import { listCachedHomePanels } from '../api/panelCache';
 import { entityColor } from '@criblio/app-utils/viz';
 import { getMetricsRead } from '../api/metricsRead';
-import { serviceHealth, healthRowBg } from '../utils/health';
+import { clearMetricsCache } from '../api/metricsCache';
+import { serviceHealth, type HealthBucket } from '../utils/health';
 import { useRangeParam } from '@criblio/app-utils/url-state';
 import { usePageLoad } from '@criblio/app-utils/page-load';
+import { panelMessage } from '../hooks/usePanelRead';
 import { useStreamFilterEnabled } from '../hooks/useStreamFilter';
 import DeltaChip from '../components/DeltaChip';
 import InvestigateButton from '../components/InvestigateButton';
@@ -40,6 +42,7 @@ import type {
 import s from './HomePage.module.css';
 
 type SortKey =
+  | 'health'
   | 'service'
   | 'requests'
   | 'errorRate'
@@ -81,10 +84,10 @@ function fmtUs(us: number): string {
   return `${(us / 1_000_000).toFixed(2)} s`;
 }
 
-function fmtErrorRate(rate: number): { text: string; className: string } {
+function fmtErrorRate(rate: number, elevated: boolean): { text: string; className: string } {
   if (rate === 0) return { text: '0.00%', className: s.errZero };
   const pct = rate * 100;
-  const cls = pct >= 5 ? s.errHigh : pct >= 1 ? s.errHigh : s.errLow;
+  const cls = elevated ? s.errHigh : s.errLow;
   return { text: `${pct.toFixed(2)}%`, className: cls };
 }
 
@@ -116,6 +119,15 @@ function buildHomeRowSeed(
   range: string,
 ): InvestigationSeed {
   const signals: string[] = [];
+  if (bucket === 'silent' && prev) {
+    return {
+      service: svc.service,
+      question: `Why did ${svc.service} stop reporting requests? Check its callers and telemetry coverage.`,
+      knownSignals: [`No requests observed in ${range}. The prior window had ${prev.requests.toLocaleString()} requests.`],
+      earliest: range,
+      latest: 'now',
+    };
+  }
   const errPct = svc.errorRate * 100;
   signals.push(`Error rate: ${errPct.toFixed(2)}%`);
   if (prev) {
@@ -128,7 +140,7 @@ function buildHomeRowSeed(
     }
   }
   signals.push(`p95 latency: ${fmtUs(svc.p95Us)}`);
-  if (prev && prev.p95Us > 0) {
+  if (prev && prev.p95Us > 0 && svc.p95Us > 0) {
     const ratio = svc.p95Us / prev.p95Us;
     if (ratio >= 1.3 || ratio <= 0.7) {
       signals.push(
@@ -159,12 +171,27 @@ function buildHomeRowSeed(
   };
 }
 
+const status: Record<HealthBucket, [number, string]> = {
+  silent: [6, 'Silent'], critical: [5, 'Errors up'], warn: [4, 'Errors up'],
+  traffic_drop: [3, 'Traffic down'], latency_anomaly: [2, 'Latency up'],
+  watch: [1, 'Errors observed'], healthy: [0, 'No errors'], idle: [0, 'Idle'],
+};
+type Filter = 'all' | 'changes' | 'watch' | 'quiet';
+function group(bucket: HealthBucket): Filter {
+  return status[bucket][0] > 1 ? 'changes' : bucket === 'watch' ? 'watch' : 'quiet';
+}
+
 export default function ServicesListPage() {
+  const [range] = useRangeParam(DEFAULT_RANGE);
+  return <ServiceCatalog key={range} />;
+}
+
+function ServiceCatalog() {
   const [range, setRange] = useRangeParam(DEFAULT_RANGE);
   const navigate = useNavigate();
   const location = useLocation();
   const drillSuffix = location.search;
-  const [summaries, setSummaries] = useState<ServiceSummary[]>([]);
+  const [current, setCurrent] = useState<ServiceSummary[]>([]);
   const [prevSummaries, setPrevSummaries] = useState<ServiceSummary[]>([]);
   const [edges, setEdges] = useState<DependencyEdge[]>([]);
   const [buckets, setBuckets] = useState<ServiceBucket[]>([]);
@@ -172,14 +199,16 @@ export default function ServicesListPage() {
   const [errorClasses, setErrorClasses] = useState<ErrorClass[]>([]);
   const [anomalies, setAnomalies] = useState<OperationAnomaly[]>([]);
   const [loadingSummaries, setLoadingSummaries] = useState(true);
-  const [, setLoadingBuckets] = useState(true);
+  const [comparing, setComparing] = useState(true);
   const [loadingSlow, setLoadingSlow] = useState(true);
   const [loadingErrors, setLoadingErrors] = useState(true);
   const [loadingAnomalies, setLoadingAnomalies] = useState(true);
   const [panelCacheUpdatedMs, setPanelCacheUpdatedMs] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshMs, setRefreshMs] = useState<number>(DEFAULT_REFRESH_MS);
-  const [sort, setSort] = useState<SortState>({ key: 'requests', dir: 'desc' });
+  const [sort, setSort] = useState<SortState>({ key: 'health', dir: 'desc' });
+  const [filter, setFilter] = useState<Filter>('all');
+  const [term, setTerm] = useState('');
   const [lastRefresh, setLastRefresh] = useState<number>(() => Date.now());
   const streamFilterEnabled = useStreamFilterEnabled();
 
@@ -188,10 +217,9 @@ export default function ServicesListPage() {
   // banner no longer blinks off at the start of every poll). This page has
   // its own per-panel loading flags, so `phase` is unused.
   const { failures, refresh } = usePageLoad(async ({ isCurrent, fail: recordFailure }) => {
-    setError(null);
     const binSeconds = binSecondsFor(range);
     setLoadingSummaries(true);
-    setLoadingBuckets(true);
+    setComparing(true);
     setLoadingSlow(true);
     setLoadingErrors(true);
     setLoadingAnomalies(true);
@@ -207,15 +235,24 @@ export default function ServicesListPage() {
     const pSummaries = listServiceCounts(range, 'now')
       .then((r) => {
         if (!isCurrent()) return;
-        setSummaries(r);
-        setPrevSummaries([]);
+        setError(null);
+        setCurrent(previous => {
+          if (!previous.length || !getMetricsRead()) return r;
+          // Preserve percentiles while the slower latency read refreshes.
+          const before = new Map(previous.map(row => [row.service, row]));
+          return r.map(row => {
+            const last = before.get(row.service);
+            return last ? { ...row, p50Us: last.p50Us, p95Us: last.p95Us, p99Us: last.p99Us } : row;
+          });
+        });
+        setLastRefresh(Date.now());
         void listServiceLatencies(range, 'now')
           .then((lat) => {
             if (!lat || !isCurrent()) return;
-            setSummaries((prevS) =>
+            setCurrent((prevS) =>
               prevS.map((sv) => {
                 const l = lat.get(sv.service);
-                return l ? { ...sv, ...l } : sv;
+                return l ? { ...sv, ...l } : { ...sv, p50Us: 0, p95Us: 0, p99Us: 0 };
               }),
             );
           })
@@ -223,38 +260,40 @@ export default function ServicesListPage() {
       })
       .catch((e: unknown) => {
         if (!isCurrent()) return;
-        setError(e instanceof Error ? e.message : String(e));
-        setSummaries([]);
+        setError(panelMessage(e));
       })
       .finally(() => { if (isCurrent()) setLoadingSummaries(false); });
     await pSummaries;
+    if (!isCurrent()) return;
 
     // Secondary panels — fired only AFTER the catalog counter resolves so
     // they don't contend for connections during first paint.
     // An unparseable ?range= has no defined prior window: compare against
     // nothing rather than a guessed 1h (the old helper's fallback).
     const prev = previousWindow(range);
+    let pPrev;
     if (!prev) {
       setPrevSummaries([]);
+      setComparing(false);
     } else {
-      listServiceSummaries(prev.earliest, prev.latest)
+      pPrev = listServiceSummaries(prev.earliest, prev.latest)
         .then((r) => { if (isCurrent()) setPrevSummaries(r); })
-        .catch((err: unknown) => recordFailure('Prior-window comparison', err));
+        .catch((err: unknown) => recordFailure('Prior-window comparison', err))
+        .finally(() => { if (isCurrent()) setComparing(false); });
     }
 
-    getDependencies(range, 'now')
+    const pEdges = getDependencies(range, 'now', true)
       .then((r) => { if (isCurrent()) setEdges(r); })
       .catch((err: unknown) => recordFailure('Service dependencies', err));
 
-    listOperationAnomalies(range, 'now')
+    const pAnomalies = listOperationAnomalies(range, 'now')
       .then((r) => { if (isCurrent()) setAnomalies(r); })
       .catch((err: unknown) => recordFailure('Operation anomalies', err))
       .finally(() => { if (isCurrent()) setLoadingAnomalies(false); });
 
     const pBuckets = getServiceTimeSeries(binSeconds, undefined, range, 'now')
       .then((r) => { if (isCurrent()) setBuckets(r); })
-      .catch((err: unknown) => recordFailure('Service time series', err))
-      .finally(() => { if (isCurrent()) setLoadingBuckets(false); });
+      .catch((err: unknown) => recordFailure('Service time series', err));
 
     // $vt_results panels (slow trace classes, error classes) are NOT
     // metric-shaped. Load them NON-BLOCKING from the precomputed cache at
@@ -295,8 +334,7 @@ export default function ServicesListPage() {
       await Promise.allSettled(live);
     })();
 
-    await Promise.allSettled([pSummaries, pBuckets, pSlowErrors]);
-    if (isCurrent()) setLastRefresh(Date.now());
+    await Promise.allSettled([pPrev, pEdges, pAnomalies, pBuckets, pSlowErrors]);
   }, [range, streamFilterEnabled]);
 
   // Auto-refresh. Re-armed when the load's deps change (as before, when
@@ -314,6 +352,21 @@ export default function ServicesListPage() {
     for (const svc of prevSummaries) m.set(svc.service, svc);
     return m;
   }, [prevSummaries]);
+
+  // A counter series can disappear entirely when traffic stops. Use the
+  // same silence rule as the map, but never infer a fleet-wide outage from
+  // an empty read. Don't carry prior latency or error samples into this row.
+  const summaries = useMemo(() => {
+    if (!current.some(row => row.requests > 0)) return current;
+    const present = new Set(current.map(row => row.service));
+    const rows = [...current];
+    for (const [service, previous] of prevByService) {
+      if (!present.has(service) && serviceHealth(undefined, previous).bucket === 'silent') {
+        rows.push({ service, requests: 0, errors: 0, errorRate: 0, p50Us: 0, p95Us: 0, p99Us: 0 });
+      }
+    }
+    return rows;
+  }, [current, prevByService]);
 
   const anomalousServices = useMemo(() => {
     const set = new Set<string>();
@@ -357,19 +410,31 @@ export default function ServicesListPage() {
     return { requests: byService, p95: p95ByService };
   }, [buckets]);
 
+  const healthByService = useMemo(() => new Map(summaries.map(row =>
+    [row.service, serviceHealth(row, prevByService.get(row.service), anomalousServices)])),
+  [summaries, prevByService, anomalousServices]);
+  const counts = { all: summaries.length, changes: 0, watch: 0, quiet: 0 };
+  for (const health of healthByService.values()) counts[group(health.bucket)]++;
+
   const sortedSummaries = useMemo(() => {
-    const arr = [...summaries];
+    const query = term.trim().toLowerCase();
+    const arr = summaries.filter(row => row.service.toLowerCase().includes(query)
+      && (filter === 'all' || group(healthByService.get(row.service)!.bucket) === filter));
     const { key, dir } = sort;
     arr.sort((a, b) => {
       let av: number | string = 0, bv: number | string = 0;
-      if (key === 'service') { av = a.service; bv = b.service; }
+      if (key === 'health') {
+        av = status[healthByService.get(a.service)!.bucket][0];
+        bv = status[healthByService.get(b.service)!.bucket][0];
+        if (av === bv) return b.requests - a.requests || a.service.localeCompare(b.service);
+      } else if (key === 'service') { av = a.service; bv = b.service; }
       else { av = a[key] ?? 0; bv = b[key] ?? 0; }
       if (av < bv) return dir === 'asc' ? -1 : 1;
       if (av > bv) return dir === 'asc' ? 1 : -1;
       return 0;
     });
     return arr;
-  }, [summaries, sort]);
+  }, [summaries, sort, healthByService, filter, term]);
 
   const rangeMs = relativeTimeMs(range) || DEFAULT_RANGE_MS;
   const rangeMinutes = rangeMs / 60_000;
@@ -404,9 +469,7 @@ export default function ServicesListPage() {
         <div>
           <h1 className={s.heroTitle}>Services</h1>
           <div className={s.heroSubtitle}>
-            {getMetricsRead()
-              ? 'Errors measure failed server and consumer spans over the selected range. Alerts compare filtered spans in 15-minute windows.'
-              : 'Rate, errors and latency over the selected range. Alerts use 15-minute windows.'}
+            Changes compare the selected range with the prior window. Alerts use a separate 15-minute window.
           </div>
         </div>
         <div className={s.heroControls}>
@@ -429,57 +492,73 @@ export default function ServicesListPage() {
               ))}
             </Menu>
           </div>
-          <Button variant="secondary" size="sm" onClick={() => refresh()}>Refresh now</Button>
+          <Button variant="secondary" size="sm" onClick={() => {
+            // A deliberate refresh should see a recovery immediately. The
+            // framework still deduplicates in-flight reads and navigation.
+            if (getMetricsRead()) clearMetricsCache();
+            refresh();
+          }}>Refresh now</Button>
         </div>
       </div>
 
-      {error && <StatusBanner kind="error">{error}</StatusBanner>}
+      {error && <StatusBanner kind="error">Service data failed to load. {error} {summaries.length > 0 && 'Showing previous results.'}</StatusBanner>}
       <PartialFailureBanner failures={failures} onRetry={() => refresh()} />
 
+      <div className={s.filters} role="group" aria-label="Filter by health">
+        {([['all', 'All services'], ['changes', 'Regressions'], ['watch', 'Other errors'], ['quiet', 'No errors']] as const).map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+            <span>{label}</span>
+            <strong>{(!summaries.length && (loadingSummaries || error)) || (key !== 'all' && comparing && !prevSummaries.length) ? '—' : counts[key]}</strong>
+          </button>
+        ))}
+      </div>
       <div className={s.catalog}>
         <div className={s.catalogHeader}>
-          <span className={s.catalogTitle}>
-            Services{' '}
-            <span className={s.catalogCount}>{!loadingSummaries && `(${sortedSummaries.length})`}</span>
+          <input type="search" value={term} aria-label="Find a service" placeholder="Find a service…" onChange={e => setTerm(e.target.value)} />
+          <span className={s.catalogCount} role="status">
+            {sortedSummaries.length} of {summaries.length} · {getMetricsRead() ? 'Cribl Metrics' : 'Search spans'}
+            {loadingSummaries ? ' · Refreshing…' : comparing ? ' · Comparing…' : !error && ' · Updated ' + lastRefreshText}
           </span>
-          <span className={s.catalogCount}>Click a row for the service detail view</span>
         </div>
-        {loadingSummaries ? (
+        {loadingSummaries && !summaries.length ? (
           <div className={s.tableSkeleton}>
             {[82, 75, 88, 70, 94, 66, 80].map((w, i) => (
               <div key={i} style={{ width: `${w}%` }} />
             ))}
           </div>
         ) : sortedSummaries.length === 0 ? (
-          <div className={s.empty}>No services reported traces in this range.</div>
+          <div className={s.empty}>{summaries.length ? <>
+            No services match these filters. <button onClick={() => { setTerm(''); setFilter('all'); }}>Clear filters</button>
+          </> : error ? 'Service data unavailable.' : 'No service samples in this range. Try a wider range or check scheduled searches in Configuration.'}</div>
         ) : (
-          <table className={s.table}>
+          <div className={s.scroll}><table className={s.table} aria-label="Service health">
             <thead>
               <tr>
-                <th onClick={() => toggleSort('service')}>Service <span className={s.sortChip}>{sortIndicator('service')}</span></th>
-                <th className={s.num} onClick={() => toggleSort('requests')}>Rate <span className={s.sortChip}>{sortIndicator('requests')}</span></th>
-                <th className={s.num} onClick={() => toggleSort('errorRate')}>Errors <span className={s.sortChip}>{sortIndicator('errorRate')}</span></th>
-                <th className={s.num} onClick={() => toggleSort('p50Us')}>p50 <span className={s.sortChip}>{sortIndicator('p50Us')}</span></th>
-                <th className={s.num} onClick={() => toggleSort('p95Us')}>p95 <span className={s.sortChip}>{sortIndicator('p95Us')}</span></th>
-                <th className={s.num} onClick={() => toggleSort('p99Us')}>p99 <span className={s.sortChip}>{sortIndicator('p99Us')}</span></th>
-                <th>Requests</th>
-                <th>Latency p95</th>
+                {([['service', 'Service'], ['health', 'Health'], ['requests', 'Rate'], ['errorRate', 'Errors'],
+                  ['p50Us', 'p50'], ['p95Us', 'p95'], ['p99Us', 'p99']] as const).map(([key, label]) => (
+                  <th key={key} scope="col" className={key === 'service' || key === 'health' ? '' : s.num}
+                    aria-sort={sort.key !== key ? undefined : sort.dir === 'asc' ? 'ascending' : 'descending'}>
+                    <button onClick={() => toggleSort(key)}>{label}<span aria-hidden className={s.sortChip}>{sortIndicator(key)}</span></button>
+                  </th>
+                ))}
+                <th className={s.trend}>Requests</th>
+                <th className={s.trend}>Latency p95</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {sortedSummaries.map((svc) => {
                 const color = entityColor(svc.service);
-                const err = fmtErrorRate(svc.errorRate);
+                const health = healthByService.get(svc.service)!;
+                const err = fmtErrorRate(svc.errorRate, health.bucket === 'warn' || health.bucket === 'critical');
                 const reqSpark = sparksByService.requests.get(svc.service) ?? [];
                 const p95Spark = sparksByService.p95.get(svc.service) ?? [];
                 const prevRaw = prevByService.get(svc.service);
                 const prev = prevRaw && prevRaw.requests >= MIN_PREV_SAMPLES ? prevRaw : undefined;
-                const health = serviceHealth(svc, prevRaw, anomalousServices);
-                const rowBg = healthRowBg(health.bucket);
+                const hint = group(health.bucket) === 'changes' ? rootCauseHints.get(svc.service) : null;
                 const prevReqPerMin = prev ? reqPerMin(prev.requests) : undefined;
                 return (
-                  <tr key={svc.service} style={rowBg !== 'transparent' ? { background: rowBg } : undefined} onClick={() => navigate(`/service/${encodeURIComponent(svc.service)}${drillSuffix}`)}>
+                  <tr key={svc.service} onClick={() => navigate(`/service/${encodeURIComponent(svc.service)}${drillSuffix}`)}>
                     <td>
                       <Link to={`/service/${encodeURIComponent(svc.service)}${drillSuffix}`} className={s.svcCell} onClick={(e) => e.stopPropagation()} style={{ textDecoration: 'none', color: 'inherit' }}>
                         <span className={s.svcDot} style={{ background: color }} />
@@ -489,25 +568,23 @@ export default function ServicesListPage() {
                           if (!stale) return null;
                           return <span className={s.stalePill} title="This service has not emitted a span recently.">last seen {fmtAgo(stale.ageMs)}</span>;
                         })()}
-                        {(() => {
-                          const noisy = health.bucket === 'warn' || health.bucket === 'critical' || health.bucket === 'traffic_drop' || health.bucket === 'silent';
-                          if (!noisy) return null;
-                          const hint = rootCauseHints.get(svc.service);
-                          if (!hint || hint.child === svc.service) return null;
-                          const pct = (hint.errorRate * 100).toFixed(1);
-                          return (
-                            <span className={s.rootCauseHint} title={`Outgoing calls to ${hint.child} are erroring at ${pct}%`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); navigate(`/service/${encodeURIComponent(hint.child)}${drillSuffix}`); }}>
-                              → likely {hint.child}
-                            </span>
-                          );
-                        })()}
                       </Link>
+                      {hint && hint.child !== svc.service &&
+                        <Link className={s.rootCauseHint} onClick={e => e.stopPropagation()}
+                          to={`/service/${encodeURIComponent(hint.child)}${drillSuffix}`}>
+                          {hint.child} · {(hint.errorRate * 100).toFixed(1)}% failed calls
+                        </Link>}
                     </td>
+                    <td><span className={s.health} data-group={group(health.bucket)} title={health.label}>
+                      {status[health.bucket][1]}
+                    </span></td>
                     <td className={s.num}><strong>{fmtRate(reqPerMin(svc.requests))}</strong><DeltaChip curr={reqPerMin(svc.requests)} prev={prevReqPerMin} mode="rateDrop" threshold={25} /></td>
-                    <td className={`${s.num} ${err.className}`}>{err.text}<DeltaChip curr={svc.errorRate} prev={prev?.errorRate} mode="points" threshold={0.5} /></td>
+                    <td className={`${s.num} ${err.className}`}>{svc.requests > 0 ? (
+                      <>{err.text}<DeltaChip curr={svc.errorRate} prev={prev?.errorRate} mode="points" threshold={0.5} /></>
+                    ) : '—'}</td>
                     <td className={s.num}>{fmtUs(svc.p50Us)}</td>
-                    <td className={s.num}><strong>{fmtUs(svc.p95Us)}</strong><DeltaChip curr={svc.p95Us} prev={prev?.p95Us} mode="rel" threshold={30} /></td>
-                    <td className={s.num}>{fmtUs(svc.p99Us)}<DeltaChip curr={svc.p99Us} prev={prev?.p99Us} mode="rel" threshold={30} /></td>
+                    <td className={s.num}><strong>{fmtUs(svc.p95Us)}</strong><DeltaChip curr={svc.p95Us || undefined} prev={prev?.p95Us} mode="rel" threshold={30} /></td>
+                    <td className={s.num}>{fmtUs(svc.p99Us)}<DeltaChip curr={svc.p99Us || undefined} prev={prev?.p99Us} mode="rel" threshold={30} /></td>
                     <td className={s.sparkCell}><Sparkline data={reqSpark} width={110} height={24} color={color} fill ariaLabel={`Request rate sparkline for ${svc.service}`} /></td>
                     <td className={s.sparkCell}><Sparkline data={p95Spark} width={110} height={24} color={color} strokeWidth={1.5} ariaLabel={`p95 latency sparkline for ${svc.service}`} /></td>
                     <td className={s.actionCell}><InvestigateButton seed={buildHomeRowSeed(svc, health.bucket, prev, range)} title={`Investigate ${svc.service}`} /></td>
@@ -515,12 +592,12 @@ export default function ServicesListPage() {
                 );
               })}
             </tbody>
-          </table>
+          </table></div>
         )}
       </div>
 
       <div className={s.panelsFull}>
-        <OperationAnomalyList items={anomalies} loading={loadingAnomalies} lookback={range} />
+        <OperationAnomalyList items={anomalies} loading={loadingAnomalies && !anomalies.length} lookback={range} />
       </div>
 
       <div className={s.panels}>
@@ -528,7 +605,7 @@ export default function ServicesListPage() {
           title="Slowest trace classes"
           subtitle="Grouped by root (service, operation) — click to view the worst example"
           items={slowClasses.map<ClassItem>((c) => ({ key: `${c.rootService}\u0000${c.rootOperation}`, service: c.rootService, operation: c.rootOperation, count: c.count, sampleTraceID: c.sampleTraceIDs[0] ?? '', maxDurationUs: c.maxDurationUs, p95DurationUs: c.p95DurationUs, p50DurationUs: c.p50DurationUs }))}
-          loading={loadingSlow}
+          loading={loadingSlow && !slowClasses.length}
           mode="duration"
           emptyMessage="No traces in this range."
           staleCacheAgeMs={panelCacheStaleAgeMs}
@@ -537,7 +614,7 @@ export default function ServicesListPage() {
           title="Error classes"
           subtitle="Grouped by (service, operation, message) — click to view a sample"
           items={errorClasses.map<ClassItem>((c) => ({ key: `${c.service}\u0000${c.operation}\u0000${c.message}`, service: c.service, operation: c.operation, count: c.count, message: c.message, sampleTraceID: c.sampleTraceIDs[0] ?? '', lastSeenMs: c.lastSeenMs }))}
-          loading={loadingErrors}
+          loading={loadingErrors && !errorClasses.length}
           mode="errors"
           emptyMessage="No errors in this range — all clear."
           staleCacheAgeMs={panelCacheStaleAgeMs}

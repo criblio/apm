@@ -1,3 +1,4 @@
+import { PROM_METRIC_RE, parseMetricType, promAggQuery, promSelector } from './metricExplorer';
 import { sessionGroups } from './telemetry';
 /**
  * High-level search operations: combine queries.ts + cribl.ts + transform.ts
@@ -20,7 +21,6 @@ import { getMetricsRead } from './metricsRead';
 import { promWindow } from './metricNames';
 import {
   listMetricMetadata as listCriblMetricMetadata,
-  listSeries as listCriblMetricSeries,
   queryInstant as queryCriblMetricsInstant,
   queryRange as queryCriblMetricsRange,
 } from './metrics';
@@ -55,7 +55,7 @@ import type {
 export async function listServices(earliest = '-1h'): Promise<string[]> {
   const flatFields = await flatFieldsAvailable();
   const rows = await runQuery(Q.services({ flatFields }), earliest, 'now', 500);
-  return rows.map((r) => String(r.svc)).filter(Boolean);
+  return rows.map((r) => String(r.svc ?? '')).filter(Boolean);
 }
 
 export async function listOperations(service: string, earliest = '-1h'): Promise<string[]> {
@@ -81,13 +81,14 @@ export async function findTraces(
   params: Q.FindTracesParams,
   earliest = '-1h',
   latest = 'now',
+  signal?: AbortSignal,
 ): Promise<SearchResult> {
   const flatFields = await flatFieldsAvailable();
   const rootRows = await runQuery(
     Q.findTraces({ ...params, opts: { flatFields } }),
     earliest,
     latest,
-    params.limit ?? 20,
+    params.limit ?? 20, signal,
   );
   const traceIds = rootRows.map((r) => String(r.trace_id)).filter(Boolean);
   if (traceIds.length === 0) {
@@ -105,7 +106,7 @@ export async function findTraces(
     Q.traceSpans(traceIds, { flatFields }),
     earliest,
     latest,
-    10000,
+    10000, signal,
   );
   const traces = toJaegerTraces(spanRows);
   const traceMap = new Map<string, JaegerTrace>();
@@ -128,13 +129,17 @@ export async function getTrace(
   earliest = '-1h',
   latest = 'now',
   client: SearchClient = browserSearchClient,
+  signal?: AbortSignal,
 ): Promise<JaegerTrace | null> {
+  signal?.throwIfAborted();
   const flatFields = await client.flatFields();
+  signal?.throwIfAborted();
   const rows = await client.runQuery(
     Q.traceSpans([traceId], { flatFields }),
     earliest,
     latest,
     10000,
+    signal,
   );
   const traces = toJaegerTraces(rows);
   return traces[0] ?? null;
@@ -294,18 +299,19 @@ export async function getSpotlightDiff(
   return out;
 }
 
-export async function databasePeers(earliest: string): Promise<DependencyEdge[]> {
-  const rows = await runQuery(Q.databaseDependencies(), earliest, 'now', 500);
+export async function databasePeers(earliest: string, signal?: AbortSignal): Promise<DependencyEdge[]> {
+  const rows = await runQuery(Q.databaseDependencies(), earliest, 'now', 500, signal);
   return toDependencyEdges(rows).map(edge => ({ ...edge, kind: 'database' }));
 }
 
 export async function getDependencies(
   earliest = '-1h',
   latest = 'now',
+  reportFailure = false,
 ): Promise<DependencyEdge[]> {
   // Metrics-first (M4), current-window only. See listServiceSummaries.
   if (latest === 'now') {
-    const m = await readDependencyEdgesViaMetrics(earliest);
+    const m = await readDependencyEdgesViaMetrics(earliest, undefined, reportFailure);
     if (m) return m;
     if (getMetricsRead()) return []; // metrics on: don't cascade to live scan
   }
@@ -423,7 +429,7 @@ export async function listServiceCounts(
   latest = 'now',
   service?: string,
 ): Promise<ServiceSummary[]> {
-  const m = await listServiceCountsViaMetrics(earliest, latest);
+  const m = await listServiceCountsViaMetrics(earliest, latest, undefined, service);
   if (m) return service ? m.filter((s) => s.service === service) : m;
   if (getMetricsRead()) return []; // metrics on: don't cascade to a live scan
   return listServiceSummaries(earliest, latest, service);
@@ -437,8 +443,9 @@ export async function listServiceCounts(
 export async function listServiceLatencies(
   earliest = '-1h',
   latest = 'now',
+  service?: string,
 ): Promise<Map<string, { p50Us: number; p95Us: number; p99Us: number }> | null> {
-  return listServiceLatenciesUsViaMetrics(earliest, latest);
+  return listServiceLatenciesUsViaMetrics(earliest, latest, undefined, service);
 }
 
 /**
@@ -628,9 +635,10 @@ export async function listRecentErrorTraces(
   service: string | undefined,
   earliest = '-1h',
   latest = 'now',
+  signal?: AbortSignal,
 ): Promise<TraceBrief[]> {
   const flatFields = await flatFieldsAvailable();
-  const rows = await runQuery(Q.recentErrorTraces(service, { flatFields }), earliest, latest, 30);
+  const rows = await runQuery(Q.recentErrorTraces(service, { flatFields }), earliest, latest, 30, signal);
   return rows
     .map((r) => ({
       traceID: String(r.trace_id ?? ''),
@@ -718,13 +726,15 @@ export async function listErrorClasses(
   latest = 'now',
   rawLimit = 300,
   topClasses = 20,
+  service?: string,
+  signal?: AbortSignal,
 ): Promise<ErrorClass[]> {
   const flatFields = await flatFieldsAvailable();
   const rows = await runQuery(
-    Q.rawRecentErrorSpans(rawLimit, { flatFields, cachedPropagation: true }),
+    Q.rawRecentErrorSpans(rawLimit, { flatFields, cachedPropagation: true }, service),
     earliest,
     latest,
-    rawLimit,
+    rawLimit, signal,
   );
   const { kept } = applyFilterRulesToRaw(rows, DEFAULT_FILTER_RULES);
   return groupErrorClasses(kept, topClasses);
@@ -962,7 +972,7 @@ const ANOMALY_MIN_CURR_P95_US = 1_000_000;
 /**
  * Per-op latency anomalies vs the persisted `criblapm_op_baselines`
  * lookup (written by the scheduled op-baseline search provisioned
- * via ROADMAP §2b.1). One server-side query: current-window
+ * via ROADMAP `2b.1). One server-side query: current-window
  * aggregation, hash-join against the lookup, filter by ratio +
  * absolute threshold + baseline sample count. Returns
  * OperationAnomaly[] ready for the widget.
@@ -976,7 +986,7 @@ const ANOMALY_MIN_CURR_P95_US = 1_000_000;
  * TODO: reason pills — expose per-op error-rate delta, volume
  * delta, and child-attribution delta so the widget can explain
  * *why* an op was flagged instead of showing a bare ratio. See
- * ROADMAP §2b.2 follow-ups.
+ * ROADMAP `2b.2 follow-ups.
  */
 export async function listOperationAnomalies(
   earliest: string = '-1h',
@@ -1026,8 +1036,9 @@ export async function searchLogs(
   params: Q.SearchLogsParams,
   earliest = '-1h',
   latest = 'now',
+  signal?: AbortSignal,
 ): Promise<TraceLogEntry[]> {
-  const rows = await runQuery(Q.searchLogs(params), earliest, latest, params.limit ?? 200);
+  const rows = await runQuery(Q.searchLogs(params), earliest, latest, params.limit ?? 200, signal);
   return rows.map((r) => ({
     time: toNum(r._time) * 1000,
     traceID: String(r.trace_id ?? ''),
@@ -1046,7 +1057,7 @@ export async function searchLogs(
 /** List distinct services that have emitted logs. */
 export async function listLogServices(earliest = '-1h'): Promise<string[]> {
   const rows = await runQuery(Q.logServices(), earliest, 'now', 500);
-  return rows.map((r) => String(r.svc)).filter(Boolean);
+  return rows.map((r) => String(r.svc ?? '')).filter(Boolean);
 }
 
 /** Fetch logs correlated to a given trace. */
@@ -1134,44 +1145,17 @@ function discoverMetricNames(rows: Record<string, unknown>[]): MetricSummary[] {
     .sort((a, b) => b.samples - a.samples);
 }
 
-function parseMetricType(raw: string): MetricType {
-  if (raw === 'counter') return 'counter';
-  if (raw === 'gauge') return 'gauge';
-  if (raw === 'histogram' || raw === 'hist_counter') return 'histogram';
-  return 'unknown';
-}
-
-
-const PROM_METRIC_RE = /^[a-zA-Z_:][a-zA-Z0-9_:]*$/;
-const PROM_LABEL_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
-
-function promLabelValue(value: string): string {
-  return JSON.stringify(value);
-}
-
-function promSelector(metric: string, service?: string): string {
-  return `${metric}${service ? `{service_name=${promLabelValue(service)}}` : ''}`;
-}
-
-function promAggQuery(params: Q.MetricSeriesParams, type: MetricType = 'unknown'): string | null {
-  if (!PROM_METRIC_RE.test(params.metric)) return null;
-  if (params.groupBy && !PROM_LABEL_RE.test(params.groupBy)) return null;
-  const selector = promSelector(params.metric, params.service);
-  const by = params.groupBy ? ` by (${params.groupBy})` : '';
-  if (type === 'histogram') {
-    const quantile = ({ p50: 0.5, p75: 0.75, p95: 0.95, p99: 0.99 } as Record<string, number>)[params.agg] ?? 0.5;
-    const labels = params.groupBy ? `le, ${params.groupBy}` : 'le';
-    return `histogram_quantile(${quantile}, sum(rate(${selector}[${Math.max(300, params.binSeconds * 2)}s])) by (${labels}))`;
-  }
-  switch (params.agg) {
-    case 'count': return `count(${selector})${by}`;
-    case 'rate': return `sum(rate(${selector}[${Math.max(60, params.binSeconds * 2)}s]))${by}`;
-    case 'p50': return `quantile(0.5, ${selector})${by}`;
-    case 'p75': return `quantile(0.75, ${selector})${by}`;
-    case 'p95': return `quantile(0.95, ${selector})${by}`;
-    case 'p99': return `quantile(0.99, ${selector})${by}`;
-    default: return `${params.agg}(${selector})${by}`;
-  }
+/** The Search dataset is independently selectable. A native series with
+ * the same name must never silently substitute for the selected source. */
+export async function listDatasetMetrics(earliest: string, latest: string, signal?: AbortSignal): Promise<MetricSummary[]> {
+  const cached = earliest === '-1h' && latest === 'now' ? await listCachedMetricCatalog().catch(() => null) : null;
+  signal?.throwIfAborted();
+  const rows = cached?.length ? cached : await runQuery(Q.listMetricNames(), earliest, latest, 500, signal);
+  if (!rows.length) return discoverMetricNames(await runQuery(Q.metricSampleRecords(), earliest, latest, 500, signal));
+  return rows.flatMap(row => typeof row.name === 'string' && row.name ? [{
+    name: row.name, samples: toNum(row.samples), services: toNum(row.services),
+    type: parseMetricType(String(row.metric_type ?? '')),
+  }] : []);
 }
 
 /** Retain both sources during migrations. No session-wide cache survives a
@@ -1182,16 +1166,11 @@ export async function listMetrics(
 ): Promise<MetricSummary[]> {
   const [native, lake] = await Promise.allSettled([
     listCriblMetricMetadata(),
-    listCachedMetricCatalog().catch(() => null).then(rows =>
-      rows?.length ? rows : runQuery(Q.listMetricNames(), earliest, latest, 500)),
+    listDatasetMetrics(earliest, latest),
   ]);
   const metrics = new Map<string, MetricSummary>();
   if (lake.status === 'fulfilled') {
-    for (const row of lake.value) {
-      if (typeof row.name !== 'string' || !row.name) continue;
-      metrics.set(row.name, { name: row.name, samples: toNum(row.samples), services: toNum(row.services),
-        type: parseMetricType(String(row.metric_type ?? '')) });
-    }
+    for (const metric of lake.value) metrics.set(metric.name, metric);
   }
   if (native.status === 'fulfilled') {
     for (const { name, type } of native.value) {
@@ -1200,31 +1179,13 @@ export async function listMetrics(
   }
   if (metrics.size) return [...metrics.values()];
   if (lake.status === 'rejected') throw lake.reason;
-  const samples = await runQuery(Q.metricSampleRecords(), earliest, latest, 500);
-  if (!samples.length && native.status === 'rejected') throw native.reason;
-  return discoverMetricNames(samples);
+  if (native.status === 'rejected') throw native.reason;
+  return [];
 }
 
-/** Services that emit a given metric in the current window. */
-export async function listMetricServices(
-  metric: string,
-  earliest = '-1h',
-  latest = 'now',
-): Promise<string[]> {
-  if (!metric) return [];
-  if (PROM_METRIC_RE.test(metric)) {
-    try {
-      const series = await listCriblMetricSeries(metric);
-      const services = new Set<string>();
-      for (const labels of series) {
-        const service = labels.service_name ?? labels['service.name'] ?? labels.k8s_deployment_name;
-        if (service) services.add(service);
-      }
-      if (services.size > 0) return [...services].sort();
-    } catch { /* older workspace — use Lakehouse compatibility path */ }
-  }
-  const rows = await runQuery(Q.metricServices(metric), earliest, latest, 500);
-  return rows.map((r) => String(r.svc)).filter(Boolean);
+export async function listMetricServices(metric: string, earliest: string, latest: string, signal?: AbortSignal) {
+  const rows = await runQuery(Q.metricServices(metric), earliest, latest, 500, signal);
+  return rows.map((r) => String(r.svc ?? '')).filter(Boolean);
 }
 
 /**
@@ -1252,7 +1213,7 @@ export async function getServiceMetricLatest(
         : [];
       if (samples.length === 0) {
         samples = await queryCriblMetricsInstant(
-          `max(${metric}{k8s_deployment_name=${promLabelValue(service)}})`,
+          `max(${metric}{k8s_deployment_name=${JSON.stringify(service)}})`,
           { earliest, latest },
         );
       }
@@ -1411,32 +1372,22 @@ export async function getMetricSeries(
   params: Q.MetricSeriesParams,
   earliest = '-1h',
   latest = 'now',
+  options: { nativeType?: MetricType; serviceLabel?: string; signal?: AbortSignal } = {},
 ): Promise<MetricSeries> {
-  const promQuery = promAggQuery(params);
-  if (promQuery) {
-    try {
-      const metadata = await listCriblMetricMetadata(params.metric);
-      const type = parseMetricType(metadata.find((item) => item.name === params.metric)?.type ?? '');
-      const typedQuery = promAggQuery(params, type) ?? promQuery;
-      const series = await queryCriblMetricsRange(typedQuery, {
-        earliest,
-        latest,
-        step: params.binSeconds,
-      });
-      if (series.length > 0) {
-        return {
-          metric: params.metric,
-          agg: params.agg,
-          groupBy: params.groupBy,
-          groups: series.map((item) => ({
-            key: params.groupBy ? (item.labels[params.groupBy] ?? '') : '',
-            points: item.points.map((point) => ({ t: point.t * 1000, v: point.v })),
-          })),
-        };
-      }
-    } catch { /* older workspace — use Lakehouse compatibility path */ }
+  const { nativeType, serviceLabel, signal } = options;
+  if (nativeType) {
+    const query = promAggQuery(params, nativeType, serviceLabel);
+    if (!query) throw new Error('Invalid Cribl Metrics query. Check the metric and label names.');
+    const series = await queryCriblMetricsRange(query, { earliest, latest, step: params.binSeconds, signal });
+    return {
+      metric: params.metric, agg: params.agg, groupBy: params.groupBy,
+      groups: series.map(item => ({
+        key: params.groupBy ? (item.labels[params.groupBy] ?? '') : '',
+        points: item.points.filter(p => Number.isFinite(p.v)).map(point => ({ t: point.t * 1000, v: point.v })),
+      })).filter(group => group.points.length),
+    };
   }
-  const rows = await runQuery(Q.metricTimeSeries(params), earliest, latest, 5000);
+  const rows = await runQuery(Q.metricTimeSeries(params), earliest, latest, 5000, signal);
 
   // Partition rows into groups by the group-by key (empty string when
   // no group-by is set, so the single-series case stays uniform).
@@ -1520,41 +1471,16 @@ export async function getMetricInfo(
   metric: string,
   earliest = '-1h',
   latest = 'now',
+  signal?: AbortSignal,
 ): Promise<MetricInfo> {
   const empty: MetricInfo = { name: metric, type: 'unknown', dimensions: [] };
   if (!metric) return empty;
-  if (PROM_METRIC_RE.test(metric)) {
-    try {
-      const [metadata, series] = await Promise.all([
-        listCriblMetricMetadata(metric),
-        listCriblMetricSeries(metric),
-      ]);
-      const exact = metadata.find((item) => item.name === metric);
-      if (exact || series.length > 0) {
-        const dimensions = new Set<string>();
-        for (const labels of series.slice(0, 100)) {
-          for (const key of Object.keys(labels)) if (key !== '__name__') dimensions.add(key);
-        }
-        return {
-          name: metric,
-          type: parseMetricType(exact?.type ?? ''),
-          dimensions: [...dimensions].sort(),
-          unit: exact?.unit || undefined,
-        };
-      }
-    } catch { /* older workspace — use Lakehouse compatibility path */ }
-  }
-  const rows = await runQuery(Q.metricSampleRow(metric), earliest, latest, 1);
+  const rows = await runQuery(Q.metricSampleRow(metric), earliest, latest, 1, signal);
   if (rows.length === 0) return empty;
 
   const row = rows[0] as Record<string, unknown>;
 
-  // Detect type from the wide-column _metric_type field.
-  const metricType = String(row._metric_type ?? 'unknown');
-  let type: MetricType = 'unknown';
-  if (metricType === 'counter') type = 'counter';
-  else if (metricType === 'gauge') type = 'gauge';
-  else if (metricType === 'histogram') type = 'histogram';
+  const type = parseMetricType(String(row._metric_type ?? 'unknown'));
 
   // Discover dimensions from row keys — string-valued dotted keys
   // are resource/scope attributes (e.g. "service.name", "rpc.method").

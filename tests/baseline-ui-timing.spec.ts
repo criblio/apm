@@ -128,13 +128,13 @@ test.describe('UI baseline timings', () => {
     await measure(
       page,
       'services',
-      'Services (N) header',
+      'Service health table',
       async (p) => {
         await gotoApm(p, '/services?range=-15m');
       },
       (apm) => [
         apm
-          .getByText(/^Services \(\d+\)/)
+          .getByRole('table', { name: 'Service health' })
           .first()
           .waitFor({ state: 'visible' }),
       ],
@@ -145,12 +145,12 @@ test.describe('UI baseline timings', () => {
     await measure(
       page,
       'serviceDetail-frontend',
-      'Top operations heading',
+      'Operations heading',
       async (p) => {
         await gotoApm(p, '/service/frontend?range=-15m');
       },
       (apm) => [
-        apm.getByText(/^Top operations/).first().waitFor({ state: 'visible' }),
+        apm.getByRole('heading', { name: 'Operations', exact: true }).first().waitFor({ state: 'visible' }),
       ],
     );
   });

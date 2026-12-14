@@ -1,16 +1,42 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { beginFault } from '../../../tests/helpers/flagd';
+import { beginFault, currentVariant, setDemoFlag, type FlagConfig } from '../../../tests/helpers/flagd';
 import { approvedIncident, runScenario } from '../../../eval/engine';
+import { apmFrame, runQuery } from '../../../tests/helpers/apmApp';
+import { openMetric } from '../../../eval/surfaces';
+
+vi.mock('../../../tests/helpers/apmApp', () => ({ runQuery: vi.fn(), apmFrame: vi.fn() }));
+vi.mock('../../../eval/surfaces', () => ({ openMetric: vi.fn() }));
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.resetAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+it('polls evidence serially within one budget and still checks late projections', async () => {
+  vi.useFakeTimers();
+  const read = vi.mocked(runQuery).mockImplementation(async query => query === 'fold' ? [{}] : []);
+  const { wait, gotoApm, isolation } = exercise();
+  const page = { isClosed: () => false, waitForTimeout: wait } as unknown as Parameters<typeof runScenario>[1];
+  const result = runScenario({
+    name: 'budget', expectedService: 'shop', telemetryWaitMs: 0, cooldownMs: 0, surfaceChecks: [],
+    kqlChecks: ['state', 'history', 'fold'].map(query => ({
+      query, surface: query, assertion: 'rowCountGt0', earliest: '-1h', latest: 'now',
+      timeoutMs: 10_000, pollIntervalMs: 5_000,
+    })),
+  }, page, gotoApm, { skipInvestigator: true, isolation });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(read.mock.calls.map(([query]) => query)).toEqual(['state', 'state', 'history', 'fold']);
+  await expect(result).resolves.toMatchObject({
+    surfaces: [{ detected: false }, { detected: false }, { detected: true }],
+  });
 });
 
 function demo() {
   vi.stubEnv('FLAGD_UI_URL', 'http://demo.invalid');
   const flag = () => ({ defaultVariant: 'off', variants: { off: false, on: true, other: 2 } });
-  const config = { flags: { target: flag(), unrelated: flag() } };
+  const config: FlagConfig = { flags: { target: flag(), unrelated: flag() } };
   const write = vi.fn((body: string) => {
     Object.assign(config, JSON.parse(body).data);
     return new Response();
@@ -28,6 +54,52 @@ it('restores only the owned flag and preserves concurrent changes', async () => 
   await restore();
   expect(config.flags.target.defaultVariant).toBe('off');
   expect(config.flags.unrelated.defaultVariant).toBe('other');
+});
+
+function targetedDemo() {
+  const state = demo();
+  const flag = 'productCatalogFailure';
+  const condition = { '==': [{ var: 'product_id' }, 'dynamic-product'] };
+  state.config.flags[flag] = {
+    defaultVariant: 'off', variants: { on: true, off: false },
+    targeting: { if: [condition, 'off', 'off'] },
+  };
+  return { ...state, flag, condition };
+}
+
+it('targets only the configured product and detects an active branch even with the default off', async () => {
+  const { config, flag, condition } = targetedDemo();
+  const before = structuredClone(config);
+  const restore = await beginFault(flag, 'on');
+  expect(config.flags[flag]).toEqual({ ...before.flags[flag], targeting: { if: [condition, 'on', 'off'] } });
+  expect(currentVariant(flag, config.flags[flag])).toBe('on');
+  await expect(beginFault('unrelated', 'on')).rejects.toThrow('active');
+  await restore();
+  expect(config).toEqual(before);
+  await setDemoFlag(flag, 'on');
+  expect(currentVariant(flag, config.flags[flag])).toBe('on');
+  await setDemoFlag(flag, 'off');
+  expect(config).toEqual(before);
+});
+
+it('leaves unknown rules and concurrent product changes untouched', async () => {
+  const { config, write, flag, condition } = targetedDemo();
+  config.flags[flag].targeting = { if: [condition, 'off', 'on'] };
+  await expect(beginFault(flag, 'on')).rejects.toThrow(/targeting/);
+  await expect(setDemoFlag(flag, 'on')).rejects.toThrow(/targeting/);
+  expect(write).not.toHaveBeenCalled();
+  config.flags[flag].targeting = { if: [condition, 'off', 'off'] };
+  const restore = await beginFault(flag, 'on');
+  config.flags[flag].targeting = { if: [{ '==': [{ var: 'product_id' }, 'other'] }, 'on', 'off'] };
+  await expect(restore()).rejects.toThrow('concurrent');
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('rejects a product targeting change that was acknowledged but never applied', async () => {
+  const { flag, write } = targetedDemo();
+  write.mockReturnValueOnce(new Response());
+  await expect(beginFault(flag, 'on')).rejects.toThrow('verify');
+  expect(write).toHaveBeenCalledTimes(1);
 });
 
 it('rejects a successful POST that did not apply', async () => {
@@ -107,12 +179,49 @@ function exercise() {
   const page = { isClosed: () => false, waitForTimeout: wait } as unknown as Parameters<typeof runScenario>[1];
   const gotoApm = vi.fn();
   const isolation = { approved: new Set<string>(), faults: [] };
-  const run = () => runScenario({
+  const run = (stop?: AbortSignal) => runScenario({
     name: 'target', flag: 'target', variant: 'on', expectedService: 'shop', exposure,
     telemetryWaitMs: 1, cooldownMs: 2, surfaceChecks: [],
-  }, page, gotoApm, { isolation, skipInvestigator: true });
-  return { exposure, wait, gotoApm, isolation, run, write, config };
+  }, page, gotoApm, { isolation, skipInvestigator: true, stop });
+  return { exposure, wait, gotoApm, isolation, run, write, config, page };
 }
+
+it('rechecks only a verified metric after restoration, keeping the same group and recording the delay', async () => {
+  const { page, wait, gotoApm, isolation, config, write } = exercise();
+  const states: unknown[] = [];
+  vi.mocked(openMetric).mockImplementation(async () => {
+    states.push(config.flags.target.defaultVariant);
+  });
+  const visible = vi.fn().mockRejectedValueOnce(new Error('missing')).mockResolvedValueOnce(undefined);
+  const app = { locator: () => ({ first: () => ({ waitFor: visible }) }) } as unknown as ReturnType<typeof apmFrame>;
+  vi.mocked(apmFrame).mockReturnValue(app);
+  const result = await runScenario({
+    name: 'target', flag: 'target', variant: 'on', expectedService: 'shop',
+    exposure: async start => start ? { metric: 'cart_latency' } : {},
+    telemetryWaitMs: 1, cooldownMs: 2,
+    surfaceChecks: [{ surface: 'overflow', page: 'metrics', groupBy: 'overflow',
+      locator: '.row', assertion: 'visible', timeoutMs: 10 }],
+  }, page, gotoApm, { isolation, skipInvestigator: true });
+  expect(states).toEqual(['on', 'off']);
+  expect(wait.mock.invocationCallOrder[1]).toBeLessThan(vi.mocked(openMetric).mock.invocationCallOrder[1]);
+  expect(openMetric).toHaveBeenLastCalledWith(app, 'cart_latency', 'shop', 'overflow');
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(result).toMatchObject({ surfaces: [{ detected: true, lateAfterMs: expect.any(Number) }] });
+});
+
+it('preserves a completed result only on deliberate interruption during cooldown', async () => {
+  const { run, exposure, wait, config, page } = exercise();
+  const stop = new AbortController();
+  exposure.mockResolvedValue({});
+  wait.mockImplementation(async ms => {
+    if (ms === 1) return;
+    expect(config.flags.target.defaultVariant).toBe('off');
+    stop.abort();
+    page.isClosed = () => true;
+    throw new Error('browser closed');
+  });
+  await expect(run(stop.signal)).resolves.toMatchObject({ name: 'target', surfaces: [] });
+});
 
 it('leaves the demo alone when the baseline is ineligible', async () => {
   const { exposure, run, write, wait } = exercise();

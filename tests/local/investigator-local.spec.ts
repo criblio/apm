@@ -1,11 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { investigationPrompt } from '../helpers/apmApp';
 
-test('Copilot accepts a question, displays the reply and starts fresh', async ({ page }) => {
+test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
     window.CRIBL_API_URL = location.origin + '/api/v1';
   });
+});
+
+test('Copilot accepts a question, displays the reply and starts fresh', async ({ page }) => {
   const prompts: string[] = [];
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -39,4 +42,72 @@ test('Copilot accepts a question, displays the reply and starts fresh', async ({
   await page.getByRole('button', { name: 'New investigation' }).click();
   await expect(welcome).toBeVisible();
   await expect(composer).toBeEditable();
+});
+
+test('Copilot keeps the waterfall and retries only a disconnected reply', async ({ page }) => {
+  const traceId = '0123456789abcdef0123456789abcdef';
+  const requests: string[] = [];
+  const searches: Array<{ query: string; earliest: string; latest: string }> = [];
+  const call = (id: string, name: string, args: object) => ({
+    role: 'assistant', tool_calls: [{ id, function: { name, arguments: JSON.stringify(args) } }],
+  });
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('/ai/q/agents/local_search')) {
+      requests.push(request.postData() ?? '');
+      if (requests.length === 3) return route.abort('failed');
+      const reply = requests.length === 1
+        ? call('a', 'run_search', { query: 'cribl dataset=otel earliest=-1h latest=now | project trace_id, iso_time', description: 'Failing spans' })
+        : requests.length === 2
+          ? call('b', 'render_trace', { traceId, description: 'Representative request' })
+          : { role: 'assistant', content: 'The evidence is intact.' };
+      return route.fulfill({ body: JSON.stringify(reply) + '\n' });
+    }
+    if (path.endsWith('/search/jobs') && request.method() === 'POST') {
+      const job = request.postDataJSON();
+      const id = job.query.includes('project trace_id, iso_time') ? 'sample'
+        : job.query.includes(traceId) ? 'waterfall' : 'preflight';
+      if (id !== 'preflight') searches.push(job);
+      return route.fulfill({ json: { items: [{ id, status: 'completed' }] } });
+    }
+    if (path.endsWith('/results')) {
+      const rows = path.endsWith('/sample/results')
+        ? [{ trace_id: traceId, iso_time: '2023-11-14T22:13:20.000Z' }]
+        : path.endsWith('/waterfall/results') ? [{
+          trace_id: traceId, span_id: '0123456789abcdef', service_name: 'api', name: 'GET orders',
+          start_time_unix_nano: '1700000000000000000', end_time_unix_nano: '1700000000005000000',
+        }] : [];
+      return route.fulfill({ body: [{ isFinished: true }, ...rows].map(r => JSON.stringify(r)).join('\n') });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/investigate');
+  const composer = investigationPrompt(page);
+  await composer.fill('Inspect a failed request');
+  await composer.press('Enter');
+  await expect(page.getByText('The evidence is intact.')).toBeVisible();
+  await expect(page.getByText('GET orders', { exact: true })).toBeVisible();
+  await expect(page.getByText('dataset="otel" | project trace_id, iso_time', { exact: true })).toBeVisible();
+  await expect(page.getByText(/-1h to now · 1 row ·/)).toBeVisible();
+  const axis = page.getByRole('group', { name: 'Elapsed time' });
+  const ticks = await axis.locator(':scope > :visible').evaluateAll(labels =>
+    labels.map(label => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const { left, right } = range.getBoundingClientRect();
+      return { left, right, lines: range.getClientRects().length };
+    }));
+  expect(ticks.length).toBeGreaterThanOrEqual(2);
+  for (const [index, tick] of ticks.entries()) {
+    expect(tick.lines).toBe(1);
+    if (index > 0) expect(tick.left).toBeGreaterThan(ticks[index - 1].right);
+  }
+  await expect(page.getByText(/query must use an explicit|network error|Failed to fetch/)).toHaveCount(0);
+  expect(requests).toHaveLength(4);
+  expect(requests[2]).toContain('Spans: 1');
+  expect(requests[3]).toBe(requests[2]);
+  expect(searches).toHaveLength(2);
+  expect(searches[0]).toMatchObject({ query: 'dataset="otel" | project trace_id, iso_time', earliest: '-1h', latest: 'now' });
+  expect(searches[1]).toMatchObject({ earliest: '1699999700000', latest: '1700000300000' });
 });

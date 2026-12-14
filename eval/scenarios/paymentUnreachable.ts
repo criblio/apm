@@ -1,4 +1,4 @@
-import { percentOrMore, serviceCell, serviceDelta } from '../serviceCells.js';
+import { activeAlertFor, issueFor, percentOrMore, serviceCell, serviceDelta, serviceChart, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -28,14 +28,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeErrorClasses',
       page: 'services',
-      locator: '[class*="wrap"]:has(span:text-matches("^Error classes")) li:has-text("payment")',
+      locator: serviceClass('payment', 'errors', 'checkout'),
       assertion: 'countGt0',
       timeoutMs: 30_000,
     },
     {
       surface: 'svcDetailErrors',
       page: 'serviceDetail',
-      locator: 'text=Errors',
+      locator: serviceChart('Error rate'),
       assertion: 'visible',
       timeoutMs: 30_000,
     },
@@ -43,14 +43,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'overviewDetectedIssuespayment',
       page: 'overview',
-      locator: '[class*="wrap"]:has(span:text-matches("^Detected Issues")) a:has-text("payment")',
+      locator: issueFor('payment'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPagepaymentFiring',
+      surface: 'alertsPagepaymentActive',
       page: 'alerts',
-      locator: 'table tr:has-text("payment"):is(:has-text("Firing"), :has-text("Pending"))',
+      locator: activeAlertFor('payment'),
       assertion: 'countGt0',
       timeoutMs: 120_000,
     },
@@ -66,8 +66,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'The payment service appears unreachable. What is causing checkout failures in the last 15 minutes? Summarise root cause.',
-    expectedRootCausePattern:
-      'payment.*unreachable|unavailable|connection.*refused|payment.*down',
+    expectedRootCausePattern: /unavailable|connection.*(?:refused|reset)|no healthy upstream|(?:drop|loss) (?:in|of) (?:requests|traffic)|paymentUnreachable/i.source,
     waitMs: 9 * 60_000,
   },
 };

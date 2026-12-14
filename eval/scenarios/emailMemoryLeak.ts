@@ -1,4 +1,4 @@
-import { serviceDelta } from '../serviceCells.js';
+import { activeAlertFor, issueFor, serviceDelta, serviceChart } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -22,7 +22,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'svcDetailDurationChart',
       page: 'serviceDetail',
-      locator: 'text=p95',
+      locator: serviceChart('Request duration'),
       assertion: 'visible',
       timeoutMs: 30_000,
     },
@@ -30,14 +30,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'overviewDetectedIssuesemail',
       page: 'overview',
-      locator: '[class*="wrap"]:has(span:text-matches("^Detected Issues")) a:has-text("email")',
+      locator: issueFor('email'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPageemailFiring',
+      surface: 'alertsPageemailActive',
       page: 'alerts',
-      locator: 'table tr:has-text("email"):is(:has-text("Firing"), :has-text("Pending"))',
+      locator: activeAlertFor('email'),
       assertion: 'countGt0',
       timeoutMs: 120_000,
     },
@@ -53,7 +53,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'The email service latency is increasing over time. What could be causing gradual performance degradation?',
-    expectedRootCausePattern: 'email.*latency|memory|leak|gradual|drift|increasing',
+    expectedRootCausePattern: /memory|leak|heap|\boom(?:killed)?\b|resident set/i.source,
     // 10m — gradual-drift playbooks need multiple queries (uptime,
     // memory metric, latency slope) and don't complete in 5m. The
     // 2026-05-30 eval saw this scenario time out.

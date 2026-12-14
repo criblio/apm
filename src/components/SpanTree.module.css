@@ -7,9 +7,13 @@
   overflow: hidden;
 }
 
-.row {
+.row,
+.timeAxis {
   display: grid;
-  grid-template-columns: minmax(280px, 0.5fr) 1fr;
+  grid-template-columns: minmax(min(280px, 50%), 0.5fr) 1fr;
+}
+
+.row {
   align-items: center;
   border-bottom: 1px solid var(--cds-color-border-subtle);
   cursor: pointer;
@@ -99,8 +103,6 @@
 }
 
 .timeAxis {
-  display: grid;
-  grid-template-columns: minmax(280px, 0.5fr) 1fr;
   background: var(--cds-color-bg-subtle);
   border-bottom: 1px solid var(--cds-color-border-subtle);
   font-size: var(--cds-font-size-xs);
@@ -113,6 +115,7 @@
 
 .timeAxisTrack {
   position: relative;
+  container-type: inline-size;
   margin: 0 var(--cds-space-md);
 }
 
@@ -122,4 +125,26 @@
   bottom: 0;
   font-variant-numeric: tabular-nums;
   padding: 4px 0;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.timeAxisTick:first-child {
+  transform: none;
+}
+
+.timeAxisTick:last-child {
+  transform: translateX(-100%);
+}
+
+@container (max-width: 40em) {
+  .timeAxisTick:nth-child(even) {
+    display: none;
+  }
+}
+
+@container (max-width: 20em) {
+  .timeAxisTick:nth-child(3) {
+    display: none;
+  }
 }

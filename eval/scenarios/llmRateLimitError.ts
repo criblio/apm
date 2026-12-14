@@ -1,4 +1,4 @@
-import { percentOrMore, serviceCell } from '../serviceCells.js';
+import { activeAlertFor, issueFor, percentOrMore, serviceCell, serviceChart, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -21,14 +21,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeErrorClasses',
       page: 'services',
-      locator: '[class*="wrap"]:has(span:text-matches("^Error classes")) li:has-text("product-reviews")',
+      locator: serviceClass('product-reviews', 'errors'),
       assertion: 'countGt0',
       timeoutMs: 30_000,
     },
     {
       surface: 'svcDetailErrorsChart',
       page: 'serviceDetail',
-      locator: 'text=Errors',
+      locator: serviceChart('Error rate'),
       assertion: 'visible',
       timeoutMs: 30_000,
     },
@@ -36,14 +36,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'overviewDetectedIssuesproductreviews',
       page: 'overview',
-      locator: '[class*="wrap"]:has(span:text-matches("^Detected Issues")) a:has-text("product-reviews")',
+      locator: issueFor('product-reviews'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPageproductreviewsFiring',
+      surface: 'alertsPageproductreviewsActive',
       page: 'alerts',
-      locator: 'table tr:has-text("product-reviews"):is(:has-text("Firing"), :has-text("Pending"))',
+      locator: activeAlertFor('product-reviews'),
       assertion: 'countGt0',
       timeoutMs: 120_000,
     },
@@ -59,7 +59,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Why are there product-reviews errors in the last 15 minutes? Summarise root cause.',
-    expectedRootCausePattern: 'product.reviews|rate.limit|llm|429|throttl',
+    expectedRootCausePattern: /rate.limit|429|throttl|quota/i.source,
     waitMs: 9 * 60_000,
   },
 };

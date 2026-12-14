@@ -1,3 +1,4 @@
+import { activeAlertFor } from '../serviceCells.js';
 import { kqlDatasetId } from '@criblio/app-utils/kql';
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import type { ScenarioDeclaration } from '../types.js';
@@ -52,7 +53,7 @@ const scenario: ScenarioDeclaration = {
   surfaceChecks: [{
     surface: 'alertsPageFrontend',
     page: 'alerts',
-    locator: 'table tr:has-text("frontend"):is(:has-text("Firing"), :has-text("Pending"))',
+    locator: activeAlertFor('frontend'),
     assertion: 'countGt0',
     timeoutMs: 60_000,
   }],

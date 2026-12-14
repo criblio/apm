@@ -1,4 +1,4 @@
-import { positiveErrorRate, serviceCell } from '../serviceCells.js';
+import { activeAlertFor, issueFor, positiveErrorRate, serviceCell, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -23,7 +23,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeErrorClasses',
       page: 'services',
-      locator: '[class*="wrap"]:has(span:text-matches("^Error classes")) li:has-text("ad")',
+      locator: serviceClass('ad', 'errors'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },
@@ -31,14 +31,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'overviewDetectedIssuesad',
       page: 'overview',
-      locator: '[class*="wrap"]:has(span:text-matches("^Detected Issues")) a:has-text("ad")',
+      locator: issueFor('ad'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPageadFiring',
+      surface: 'alertsPageadActive',
       page: 'alerts',
-      locator: 'table tr:has-text("ad"):is(:has-text("Firing"), :has-text("Pending"))',
+      locator: activeAlertFor('ad'),
       assertion: 'countGt0',
       timeoutMs: 120_000,
     },
@@ -54,7 +54,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Are there any ad service errors in the last 15 minutes? Summarise root cause.',
-    expectedRootCausePattern: 'ad.*error|GetAds|UNAVAILABLE|adservice',
+    expectedRootCausePattern: /GetAds|UNAVAILABLE|adFailure/i.source,
     waitMs: 9 * 60_000,
   },
 };

@@ -4,7 +4,8 @@ import { queryInstant } from '@criblio/app-utils/metrics';
 import { createNodeMetricsTransport } from '@criblio/app-utils/provisioner';
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { runQuery } from '../tests/helpers/apmApp.js';
-import { nativeMetrics } from './nativeMetrics.js';
+import { describeLabels, promSelector } from '../src/api/metricExplorer.js';
+import { nativeMetrics, nodeCatalog } from './nativeMetrics.js';
 import type { Exposure } from './types.js';
 
 // Only aggregate evidence leaves Search. Do not read tool arguments, request
@@ -13,6 +14,19 @@ import type { Exposure } from './types.js';
 const server = 'span_kind in ("2", "server", "span_kind_server")';
 const client = 'span_kind in ("3", "client", "span_kind_client")';
 const probes = {
+  // Distinguish the two reviewed injection signatures from routine
+  // not-found responses and other database errors. Never read product IDs.
+  product: `| where svc == "product-catalog" and ${server}
+    | extend msg=tolower(tostring(status.message))
+    | extend injected=(msg contains "product catalog fail feature flag" or (msg contains "could not read block" and msg contains "input/output error"))
+    | summarize traffic=count(), hits=countif(failed and injected)`,
+  // A changed probe result does not guarantee the caller lost its
+  // connection. Require failing cart calls from the service we score.
+  readiness: `| where svc == "checkout" and ${client}
+    | where tolower(tostring(attributes['rpc.service'])) matches regex "(^|[.])cart(service)?$"
+        or tolower(tostring(attributes['server.address'])) matches regex "^cart([.:]|$)"
+        or tolower(tostring(attributes['net.peer.name'])) matches regex "^cart([.:]|$)"
+    | summarize traffic=count(), hits=countif(failed)`,
   slowChat: `| where svc == "agent"
     | summarize chats=countif(ai_op=="chat"), slow=countif(${server} and ms >= 4500) by trace_id
     | where chats > 0
@@ -77,13 +91,17 @@ export function traceProbe(probe: Probe): Exposure {
 }
 
 export const cartOverflow: Exposure = async activatedAt => {
-  const names = (await nativeMetrics()).filter(name =>
+  const catalog = nodeCatalog();
+  const names = (await nativeMetrics(catalog)).filter(name =>
     /^(?:[a-zA-Z_:][a-zA-Z0-9_:]*_)?cart_get_cart_latency(?:_seconds|_milliseconds)?$/.test(name));
   if (!names.length || names.length > 8) return { reason: 'Missing or ambiguous cart latency metric family' };
   const transport = createNodeMetricsTransport(criblCredentialsFromEnv());
   let observed = false;
   for (const metric of names) {
-    const rows = await queryInstant(`count(${metric}{service_name="cart"}) by (otel_metric_overflow)`,
+    const { services, serviceLabel } = describeLabels(await catalog.series(metric, AbortSignal.timeout(30_000)));
+    if (!serviceLabel || !services.includes('cart')) continue;
+    const selector = promSelector(metric, 'cart', serviceLabel);
+    const rows = await queryInstant(`count(${selector}) by (otel_metric_overflow)`,
       { transport, earliest: '-5m', latest: 'now' });
     if (rows.some(row => row._value > 0)) observed = true;
     if (rows.some(row => row.labels.otel_metric_overflow === 'true' && row._value > 0 &&

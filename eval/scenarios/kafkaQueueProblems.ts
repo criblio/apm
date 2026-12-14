@@ -1,4 +1,4 @@
-import { serviceDelta } from '../serviceCells.js';
+import { serviceDelta, serviceChart, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -20,14 +20,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeSlowestTraceClasses',
       page: 'services',
-      locator: '[class*="wrap"]:has(span:text-matches("^Slowest trace")) li:has-text("fraud-detection")',
+      locator: serviceClass('fraud-detection', 'slow'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },
     {
-      surface: 'svcDetailP99Spike',
+      surface: 'svcDetailDurationChart',
       page: 'serviceDetail',
-      locator: 'text=p99',
+      locator: serviceChart('Request duration'),
       assertion: 'visible',
       timeoutMs: 30_000,
     },
@@ -35,7 +35,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Why is the fraud-detection service showing high p99 latency in the last 15 minutes? Summarise root cause.',
-    expectedRootCausePattern: 'kafka|consumer|lag|queue|accounting|fraud',
+    expectedRootCausePattern: /kafka|consumer|\blag\b|queue|backlog/i.source,
     waitMs: 9 * 60_000,
   },
 };

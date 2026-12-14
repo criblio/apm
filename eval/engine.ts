@@ -1,5 +1,7 @@
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import type { Page } from 'playwright-core';
+import { checkEvidence, checkMap, navItem, openMetric, openService, selectFaultWindow, servicesTable } from './surfaces.js';
+import { errorEvidence, incidentFor } from './serviceCells.js';
 import { scoreInvestigation } from './investigation.js';
 import { beginFault } from '../tests/helpers/flagd.js';
 import { apmFrame, investigationPrompt, runQuery } from '../tests/helpers/apmApp.js';
@@ -75,21 +77,13 @@ async function closeOpenIncidents(isolation: Isolation): Promise<void> {
   }
 }
 
-/** Left-nav item locator: Capra VerticalNavigation renders items as
- * <button> (react-aria), so role=link never matches; scope to the nav
- * container and accept either element kind. */
-function navItem(apm: ReturnType<typeof apmFrame>, name: string) {
-  return apm
-    .locator(`[class*="VerticalNavigation"] :is(a, button):has-text("${name}")`)
-    .first();
-}
-
 async function navigateToPage(
   page: Page,
   pageName: string,
   serviceName: string,
   gotoApm: (page: Page, path: string) => Promise<void>,
   metric?: string,
+  groupBy?: string,
 ): Promise<boolean> {
   // Cribl Cloud's workspace shell wraps the APM app in an iframe.
   // All nav links and content live inside the iframe; main-page
@@ -98,57 +92,42 @@ async function navigateToPage(
   const apm = apmFrame(page);
 
   if (pageName === 'metrics') {
-    if (!metric) return false;
+    if (!metric || !groupBy) return false;
     await gotoApm(page, '/');
-    await navItem(apm, 'Metrics').click();
-    await apm.getByPlaceholder('filter metric names…').fill(metric);
-    await apm.getByText(metric, { exact: true }).first().click();
+    await openMetric(apm, metric, serviceName, groupBy);
+    return true;
+  } else if (pageName === 'systemArch') {
+    await gotoApm(page, '/');
+    await checkMap(apm, serviceName, true);
     return true;
   } else if (pageName === 'overview') {
     await gotoApm(page, '/?range=-15m');
     await apm.getByRole('heading', { name: 'Overview' }).waitFor({
       state: 'visible',
       timeout: 60_000,
-    }).catch(() => {});
+    });
+    await selectFaultWindow(apm);
     return true;
-  } else if (pageName === 'home' || pageName === 'services') {
+  } else if (pageName === 'serviceErrors' || pageName === 'serviceTraces') {
+    // The runner visits the detail page first when both checks are present.
+    if (!await apm.getByRole('navigation', { name: 'Breadcrumb' }).getByText(serviceName, { exact: true }).isVisible()) {
+      await gotoApm(page, '/');
+      await servicesTable(apm, true);
+      await openService(apm, serviceName);
+    }
+    await checkEvidence(apm, pageName === 'serviceErrors' ? 'Errors' : 'Traces');
+    return true;
+  } else if (pageName === 'home' || pageName === 'services' || pageName === 'serviceDetail') {
     await gotoApm(page, '/');
-    await page.waitForTimeout(1000);
-    await navItem(apm, 'Services').click();
-    await apm.getByText(/^Services \(\d+\)/).waitFor({
-      state: 'visible',
-      timeout: 60_000,
-    }).catch(() => {});
+    await servicesTable(apm, true);
+    if (pageName === 'serviceDetail') await openService(apm, serviceName);
     return true;
   } else if (pageName === 'errors') {
     await gotoApm(page, '/');
     await page.waitForTimeout(1000);
     await navItem(apm, 'Errors').click();
-    await page.waitForTimeout(5000);
-    return true;
-  } else if (pageName === 'serviceDetail') {
-    await gotoApm(page, '/');
-    await page.waitForTimeout(1000);
-    await navItem(apm, 'Services').click();
-    const tableLoaded = await apm.getByText(/^Services \(\d+\)/).waitFor({
-      state: 'visible',
-      timeout: 60_000,
-    }).then(() => true).catch(() => false);
-    if (!tableLoaded) return false;
-    await page.waitForTimeout(2000);
-    const svcLink = apm.locator(`table tbody td:first-child a:has(span:text-is("${serviceName}"))`).first();
-    const visible = await svcLink
-      .waitFor({ state: 'visible', timeout: 30_000 })
-      .then(() => true)
-      .catch(() => false);
-    if (!visible) return false;
-    await svcLink.click();
-    // Inner-frame URL change isn't observable via page.waitForURL —
-    // wait on the page-detail content instead.
-    await apm.getByText(/^Top operations/).waitFor({
-      state: 'visible',
-      timeout: 60_000,
-    }).catch(() => {});
+    await apm.getByRole('heading', { name: 'Errors', exact: true, level: 1 }).waitFor();
+    await selectFaultWindow(apm);
     return true;
   } else if (pageName === 'alerts') {
     await gotoApm(page, '/');
@@ -176,11 +155,7 @@ async function navigateToPage(
       .catch(() => false);
     if (!linkVisible) return false;
     await alertsLink.click();
-    const row = apm
-      .locator(
-        `table tr:has-text("${serviceName}"):is(:has-text("Open"), :has-text("Investigating"), :has-text("Identified"))`,
-      )
-      .first();
+    const row = apm.locator(incidentFor(serviceName)).first();
     const rowVisible = await row
       .waitFor({ state: 'visible', timeout: 60_000 })
       .then(() => true)
@@ -234,7 +209,7 @@ async function evaluateCheck(
       while (Date.now() < deadline) {
         const text = await loc
           .first()
-          .innerText()
+          .innerText({ timeout: Math.max(1, deadline - Date.now()) })
           .catch(() => '');
         if (re.test(text)) {
           detected = true;
@@ -255,13 +230,16 @@ async function evaluateCheck(
   }
 }
 
-async function evaluateKqlCheck(check: KqlCheck): Promise<SurfaceResult> {
+async function evaluateKqlCheck(check: KqlCheck, evidenceStart: number): Promise<SurfaceResult> {
   const start = Date.now();
   const pollInterval = check.pollIntervalMs ?? 15_000;
-  const deadline = Date.now() + check.timeoutMs;
+  // The same fault drives all four asynchronous projections. A missed
+  // signal must not leave a fault running for the sum of all four budgets.
+  // Check each projection at least once, serially, even if its budget elapsed.
+  const deadline = evidenceStart + check.timeoutMs;
 
   try {
-    while (Date.now() < deadline) {
+    do {
       const rows = await runQuery(check.query, check.earliest, check.latest, 100);
 
       if (check.assertion === 'rowCountGt0') {
@@ -278,7 +256,7 @@ async function evaluateKqlCheck(check: KqlCheck): Promise<SurfaceResult> {
 
       if (Date.now() + pollInterval > deadline) break;
       await new Promise((r) => setTimeout(r, pollInterval));
-    }
+    } while (Date.now() < deadline);
 
     return { surface: check.surface, detected: false, latencyMs: Date.now() - start };
   } catch (err) {
@@ -289,6 +267,24 @@ async function evaluateKqlCheck(check: KqlCheck): Promise<SurfaceResult> {
       error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+/** A seven-minute sample may precede the second five-minute evaluation.
+ * Only revisit initial misses once a new, matching firing is durable.
+ * A failed read or navigation is a separate defect and must stay failed. */
+export function lateAlertChecks(scenario: ScenarioDeclaration, results: SurfaceResult[]): SurfaceCheck[] {
+  if (!scenario.expectsIncident) return [];
+  const fired = 'alertHistory' + scenario.expectsIncident.label + 'Fired';
+  const verified = (name: string) => results.some(result => result.surface === name && result.detected);
+  if (!verified(fired)) return [];
+  const candidates = [...scenario.surfaceChecks];
+  const service = scenario.expectedService;
+  if (verified('incidentEvents_' + service) && verified('incidentFoldRow_' + service)) {
+    candidates.push(...incidentSurfaceChecks(service).filter(check => check.page === 'alerts'));
+  }
+  return candidates.filter(check =>
+    (check.page === 'overview' || check.page === 'alerts' || check.surface === 'svcDetailAlertBadge') &&
+    results.some(result => result.surface === check.surface && !result.detected && !result.error));
 }
 
 async function runInvestigator(
@@ -315,6 +311,7 @@ async function runInvestigator(
         completed: false,
         mentionsRootCause: false,
         score: 0,
+        failure: 'unavailable',
       };
     }
 
@@ -323,7 +320,7 @@ async function runInvestigator(
       apm, () => composer.press('Enter'), config.expectedRootCausePattern, config.waitMs,
     );
   } catch {
-    return { completed: false, mentionsRootCause: false, score: 0 };
+    return { completed: false, mentionsRootCause: false, score: 0, failure: 'read failed' };
   }
 }
 
@@ -331,18 +328,40 @@ export async function runScenario(
   scenario: ScenarioDeclaration,
   page: Page,
   gotoApm: (page: Page, path: string) => Promise<void>,
-  options: { skipInvestigator: boolean; isolation: Isolation },
+  options: { skipInvestigator: boolean; isolation: Isolation; stop?: AbortSignal },
 ): Promise<ScenarioResult | { unscored: string }> {
   const start = Date.now();
   const surfaces: SurfaceResult[] = [];
   let investigator: InvestigatorResult | undefined;
 
   // Incident-layer checks are appended, not hand-copied per scenario.
-  const surfaceChecks = scenario.expectsIncident
-    ? [...scenario.surfaceChecks, ...incidentSurfaceChecks(scenario.expectedService)]
-    : scenario.surfaceChecks;
+  const surfaceChecks = [...scenario.surfaceChecks];
+  const signals = scenario.expectsIncident?.signals;
+  if (signals?.length === 1 && signals[0] === 'error_rate') {
+    surfaceChecks.push(...errorEvidence(scenario.expectedService));
+  }
+  if (scenario.expectsIncident) surfaceChecks.push(...incidentSurfaceChecks(scenario.expectedService));
   let restore: (() => Promise<void>) | undefined;
   let activatedAt = 0;
+  let testedMetric: string | undefined;
+  const revisit = async (check: SurfaceCheck, stage: 'after firing' | 'after recovery') => {
+    const initial = surfaces.find(result => result.surface === check.surface);
+    if (!initial || initial.detected || initial.error) return;
+    const landed = await navigateToPage(
+      page, check.page, scenario.expectedService, gotoApm, testedMetric, check.groupBy,
+    ).catch(() => false);
+    if (!landed) {
+      initial.error = `could not reopen ${check.page} ${stage}`;
+      console.log(`  [${scenario.name}] ${stage}: ${check.surface} ${initial.error}`);
+      return;
+    }
+    const retry = await evaluateCheck(page, { ...check, timeoutMs: 15_000 });
+    if (retry.detected) {
+      initial.detected = true;
+      initial.lateAfterMs = Date.now() - activatedAt;
+    } else if (retry.error) initial.error = retry.error;
+    console.log(`  [${scenario.name}] ${stage}: ${check.surface} ${retry.detected ? 'detected late' : 'still missing'}`);
+  };
   const isolateIncidents = !scenario.exposure || !!scenario.expectsIncident;
   try {
     if (scenario.exposure) {
@@ -370,6 +389,7 @@ export async function runScenario(
 
     const evidence = await scenario.exposure?.(activatedAt);
     if (evidence?.reason) return { unscored: evidence.reason };
+    testedMetric = evidence?.metric;
 
     // Group checks by page so we navigate once per page, not per check
     const byPage = new Map<string, SurfaceCheck[]>();
@@ -379,15 +399,19 @@ export async function runScenario(
       byPage.set(check.page, list);
     }
 
-    for (const [pageName, checks] of byPage) {
+    const visit = async (pageName: string, checks: SurfaceCheck[]) => {
       console.log(`  [${scenario.name}] navigating to ${pageName}...`);
       const landed = await navigateToPage(
         page,
         pageName,
         scenario.expectedService,
         gotoApm,
-        evidence?.metric,
-      ).catch(() => false);
+        testedMetric,
+        checks[0].groupBy,
+      ).catch(err => {
+        console.log(`  [${scenario.name}] ${pageName}: ${err instanceof Error ? err.message.split('\n')[0] : 'read failed'}`);
+        return false;
+      });
       if (!landed) {
         for (const check of checks) {
           surfaces.push({
@@ -400,7 +424,7 @@ export async function runScenario(
             `  [${scenario.name}]   ✗ ${check.surface} (navigation failed)`,
           );
         }
-        continue;
+        return;
       }
 
       for (const check of checks) {
@@ -412,21 +436,46 @@ export async function runScenario(
           `  [${scenario.name}]   ${mark} ${check.surface} (${result.latencyMs}ms)`,
         );
       }
+    };
+
+    // Sample the service before the potentially long incident fold wait.
+    // Defer the drill-in until the incident list has had its one recheck.
+    for (const [name, checks] of byPage) {
+      if (name !== 'alerts' && name !== 'incident') await visit(name, checks);
     }
+    const alertChecks = byPage.get('alerts');
+    if (alertChecks) await visit('alerts', alertChecks);
 
     // KQL checks — validate server-side state (alert status, history)
     const kqlChecks = scenario.expectsIncident
       ? [...(scenario.kqlChecks ?? []), ...incidentKqlChecks(scenario.expectedService, scenario.expectsIncident, activatedAt)]
       : scenario.kqlChecks;
     if (kqlChecks) {
+      const evidenceStart = Date.now();
       for (const check of kqlChecks) {
         console.log(`  [${scenario.name}] KQL check: ${check.surface}...`);
-        const result = await evaluateKqlCheck(check);
+        const result = await evaluateKqlCheck(check, evidenceStart);
         surfaces.push(result);
         const mark = result.detected ? '✓' : '✗';
         console.log(
           `  [${scenario.name}]   ${mark} ${check.surface} (${result.latencyMs}ms)`,
         );
+      }
+    }
+
+    for (const check of lateAlertChecks(scenario, surfaces)) {
+      await revisit(check, 'after firing');
+    }
+
+    const details = byPage.get('incident');
+    if (details) {
+      if (surfaces.some(s => s.surface === 'incidentListed_' + scenario.expectedService && s.detected)) {
+        await visit('incident', details);
+      } else {
+        for (const check of details) {
+          surfaces.push({ surface: check.surface, detected: false, latencyMs: 0, error: 'incident row unavailable' });
+          console.log(`  [${scenario.name}]   ✗ ${check.surface} (incident row unavailable)`);
+        }
       }
     }
 
@@ -439,7 +488,7 @@ export async function runScenario(
       );
       const mark = investigator.mentionsRootCause ? '✓' : '✗';
       console.log(
-        `  [${scenario.name}]   ${mark} investigator (score=${investigator.score})`,
+        `  [${scenario.name}]   ${mark} investigator (score=${investigator.score})${investigator.failure ? ' ' + investigator.failure : ''}`,
       );
     }
   } finally {
@@ -454,7 +503,20 @@ export async function runScenario(
     // insufficient to score. Restore first and cool down on that path too.
     if (scenario.cooldownMs > 0 && activatedAt && !page.isClosed()) {
       console.log(`  [${scenario.name}] cooldown ${scenario.cooldownMs / 1000}s`);
-      await page.waitForTimeout(scenario.cooldownMs);
+      await page.waitForTimeout(scenario.cooldownMs).catch(error => {
+        // Only suppress an intentional interruption after verified cleanup.
+        // The caller will report this case and never advance to the next.
+        if (!options.stop?.aborted || !page.isClosed()) throw error;
+        console.log(`  [${scenario.name}] cooldown interrupted after restoration, preserving results`);
+      });
+    }
+  }
+
+  // Instant series discovery can precede the grouped histogram plot.
+  // Never keep a fault enabled while waiting for the additional samples.
+  if (testedMetric && activatedAt && !options.stop?.aborted && !page.isClosed()) {
+    for (const check of scenario.surfaceChecks) {
+      if (check.page === 'metrics') await revisit(check, 'after recovery');
     }
   }
 

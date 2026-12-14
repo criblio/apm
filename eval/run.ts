@@ -6,6 +6,7 @@
  *   npm run eval                            # full scenario matrix
  *   npm run eval -- --scenario paymentFailure  # single scenario
  *   npm run eval -- --no-investigator       # skip Investigator step
+ *   npm run eval -- --surfaces             # installed UI only, no faults
  *
  * Requires the same .env vars as the Playwright tests:
  *   CRIBL_BASE_URL, CRIBL_CLIENT_ID, CRIBL_CLIENT_SECRET,
@@ -22,7 +23,8 @@ import { additionalScenarios } from './demoScenarios.js';
 import { runScenario } from './engine.js';
 import { interleaveServices } from './order.js';
 import { printReport } from './report.js';
-import { gotoApm } from '../tests/helpers/apmApp.js';
+import { apmFrame, gotoApm } from '../tests/helpers/apmApp.js';
+import { evaluateSurfaces, installedVersion } from './surfaces.js';
 import type { ScenarioDeclaration, RunResult } from './types.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -66,6 +68,8 @@ async function main(): Promise<void> {
     ? args[args.indexOf('--scenario') + 1]
     : undefined;
   const skipInvestigator = args.includes('--no-investigator');
+  const surfacesOnly = args.includes('--surfaces');
+  if (surfacesOnly && args.length !== 1) throw new Error('Run --surfaces on its own');
 
   const { baseUrl } = criblCredentialsFromEnv();
   if (args.includes('--scenario') && !scenarioFilter?.trim()) throw new Error('Missing scenario name');
@@ -73,17 +77,17 @@ async function main(): Promise<void> {
   // Refuse unknown CLI switches. A typo in --inventory must never start an outage.
   for (const [i, arg] of args.entries()) {
     if (i && args[i - 1] === '--scenario') continue;
-    if (!['--inventory', '--scenario', '--no-investigator'].includes(arg)) throw new Error(`Unknown option ${arg}`);
+    if (!['--inventory', '--surfaces', '--scenario', '--no-investigator'].includes(arg)) throw new Error(`Unknown option ${arg}`);
   }
-  await configureEvaluation();
+  if (!surfacesOnly) await configureEvaluation();
   if (args.includes('--inventory')) {
     console.log(JSON.stringify(await inventory(await loadScenarios()), null, 2));
     return;
   }
-  const scenarios = await loadScenarios(scenarioFilter);
+  const scenarios = surfacesOnly ? [] : await loadScenarios(scenarioFilter);
   if (scenarios.some(s => s.flag) && !process.env.FLAGD_UI_URL) throw new Error('FLAGD_UI_URL is required');
   console.log(
-    `\nEval harness: ${scenarios.length} scenario(s)${skipInvestigator ? ' (no Investigator)' : ''}\n`,
+    surfacesOnly ? '\nRead-only UI checks\n' : `\nEval harness: ${scenarios.length} scenario(s)${skipInvestigator ? ' (no Investigator)' : ''}\n`,
   );
 
   // Git info
@@ -102,11 +106,13 @@ async function main(): Promise<void> {
   } catch { /* */ }
 
   // Launch browser
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const context = await browser.newContext({
     // baseURL so the shared gotoApm helper (relative goto) works.
     baseURL: baseUrl,
-    viewport: { width: 1600, height: 1000 },
+    // The Services list intentionally hides both sparklines below 1150px
+    // of content width. Allow for the shell and app navigation.
+    viewport: { width: 1800, height: 1000 },
     storageState: resolve(
       REPO_ROOT,
       'playwright/.auth/cribl-cloud.json',
@@ -119,14 +125,39 @@ async function main(): Promise<void> {
     approved: new Set((process.env.EVAL_CLOSE_IDS ?? '').split(',').filter(Boolean)),
     faults: [] as { service: string; start: number; end: number }[],
   };
+  const stop = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.on(signal, () => { void browser.close(); });
+    process.on(signal, () => {
+      stop.abort();
+      process.exitCode = signal === 'SIGINT' ? 130 : 143;
+      void browser.close();
+    });
   }
   const runStart = Date.now();
   const unscored: string[] = [];
   const results: import('./types.js').ScenarioResult[] = [];
+  let ui: RunResult['ui'];
+  let installed: string | undefined;
+  {
+    const page = await context.newPage();
+    try {
+      await gotoApm(page, '/configuration');
+      const app = apmFrame(page);
+      installed = await installedVersion(app);
+      console.log('  [host] Installed APM', installed);
+      if (!scenarioFilter) {
+        ui = await evaluateSurfaces(app);
+        if (ui.some(result => !result.detected)) process.exitCode = 1;
+      }
+    } catch (err) {
+      await browser.close();
+      throw err;
+    } finally {
+      await page.close();
+    }
+  }
 
-  for (let i = 0; i < scenarios.length; i++) {
+  for (let i = 0; i < scenarios.length && !stop.signal.aborted; i++) {
     const scenario = { ...scenarios[i] };
     console.log(
       `\n[${i + 1}/${scenarios.length}] ${scenario.name}`,
@@ -152,7 +183,7 @@ async function main(): Promise<void> {
         continue;
       }
       const result = await runScenario(scenario, page, gotoApm, {
-        skipInvestigator, isolation,
+        skipInvestigator, isolation, stop: stop.signal,
       });
       if ('unscored' in result) {
         unscored.push(`${scenario.name} — ${result.unscored}`);
@@ -190,14 +221,17 @@ async function main(): Promise<void> {
     runId: new Date().toISOString(),
     commitSha,
     packVersion,
+    installed,
     scenarios: results,
+    ui,
     unscored,
     meanScore: Math.round(meanScore * 100) / 100,
     durationMs: Date.now() - runStart,
   };
 
   printReport(runResult);
-  if (!results.length || (scenarioFilter && unscored.length)) process.exitCode = 1;
+  if (stop.signal.aborted) console.log('Run interrupted. The report covers attempted scenarios only.');
+  else if (!surfacesOnly && (!results.length || (scenarioFilter && unscored.length))) process.exitCode = 1;
 }
 
 main().catch((err) => {

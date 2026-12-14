@@ -273,6 +273,9 @@ baselines for detection-quality measurements.
 ### Eval harness (Autoresearch loop)
 
 Run `npx playwright test --project=setup` to refresh the Cribl host session.
+Use `npm run eval -- --surfaces` alone for read-only checks of the installed
+Services, Metrics and 3D Service Map. A full matrix runs them once and
+reports UI failures separately from fault detection.
 Start with `npm run --silent eval -- --inventory` on the homelab.
 Review [version coverage and explicit scenarios](FAILURE-SCENARIOS.md#opentelemetry-demo-versions).
 Run one approved suite at a time with all fault flags off. Allow several

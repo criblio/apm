@@ -3,7 +3,7 @@ import { inventoryOnly } from './demoScenarios.js';
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { runQuery } from '../tests/helpers/apmApp.js';
-import { discoverFlags, unavailable, type FlagConfig } from '../tests/helpers/flagd.js';
+import { currentVariant, discoverFlags, unavailable, type FlagConfig } from '../tests/helpers/flagd.js';
 import * as Q from '../src/api/queries.js';
 import { attributeRole, metricRole, sampleWindows } from '../src/api/telemetry.js';
 import { toMessagingEdges } from '../src/api/transform.js';
@@ -98,7 +98,7 @@ export async function inventory(scenarios: ScenarioDeclaration[]) {
     attributes: [...attrs.values()],
     metrics: [...names].sort().map(name => ({ name, role: metricRole(name) })),
     flags: Object.entries(flags).map(([name, f]) => ({
-      name, state: f.state, variants: Object.keys(f.variants), current: f.defaultVariant,
+      name, state: f.state, variants: Object.keys(f.variants), current: currentVariant(name, f) ?? 'unknown',
       reviewed: scenarios.some(s => s.flag === name),
       inventoryOnly: inventoryOnly.get(name),
     })),

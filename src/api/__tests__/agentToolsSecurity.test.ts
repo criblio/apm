@@ -1,6 +1,7 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { setCurrentDataset } from '@criblio/app-utils/dataset';
-import { executeToolCall, requiresApproval } from '../agentTools';
+import { createApmToolExecutors, executeToolCall, requiresApproval } from '../agentTools';
+import type { SearchClient } from '../searchClient';
 
 beforeAll(() => setCurrentDataset('otel'));
 
@@ -45,5 +46,86 @@ describe('Investigator query security boundary', () => {
       }),
     );
     expect(result.content).toContain('outside the investigation scope');
+  });
+});
+
+describe('Investigator waterfall searches', () => {
+  const traceId = 'abcdef1234567890';
+  const render = (bounds = {}) => ({
+    id: 'tool-2', name: 'render_trace', arguments: JSON.stringify({ traceId, ...bounds }),
+  });
+  function setup(rows: Record<string, unknown>[] = []) {
+    const runQuery = vi.fn<SearchClient['runQuery']>().mockResolvedValue([]);
+    if (rows.length) runQuery.mockResolvedValueOnce(rows);
+    const client: SearchClient = {
+      runQuery, flatFields: async () => true, metricsReadEnabled: () => false,
+      serviceSummariesViaMetrics: async () => null,
+    };
+    const controller = new AbortController();
+    const { executeToolCall: run } = createApmToolExecutors({ client });
+    return { runQuery, run, controller, signal: controller.signal };
+  }
+
+  it.each([
+    { _time: 1700000000 },
+    { _time: '1700000000000' },
+    { iso_time: '2023-11-14T22:13:20.000Z' },
+    { start_iso: '2023-11-14T22:13:20.000Z' },
+    { start_time_unix_nano: '1700000000000000000' },
+  ])('uses a bounded window around the matching span at %o', async (time) => {
+    const { run, runQuery, signal } = setup([{ trace_id: traceId, ...time }]);
+    const query = 'cribl dataset=otel earliest=-1h latest=now | where isnotnull(end_time_unix_nano)';
+    const result = await run(runSearch({ query }), signal);
+    expect(result.ui).toMatchObject({ query: 'dataset="otel" | where isnotnull(end_time_unix_nano)' });
+    expect(runQuery).toHaveBeenCalledWith(result.ui?.query, '-1h', 'now', 100, signal);
+    await run(render(), signal);
+    expect(runQuery).toHaveBeenLastCalledWith(expect.stringContaining(traceId),
+      '1699999700000', '1700000300000', 10000, signal);
+    expect(runQuery).toHaveBeenCalledTimes(2);
+  });
+
+  it('covers multiple observed spans without changing the window of another trace', async () => {
+    const { run, runQuery, signal } = setup([
+      { trace_id: traceId, _time: 1700000000 },
+      { trace_id: traceId.toUpperCase(), _time: 1700000600 },
+      { trace_id: '9876543210abcdef', _time: 1700009000 },
+    ]);
+    await run(runSearch({ query: 'dataset="otel"' }), signal);
+    await run(render(), signal);
+    expect(runQuery).toHaveBeenLastCalledWith(expect.any(String), '1699999700000', '1700000900000', 10000, signal);
+  });
+
+  it('keeps an untimed result in its discovery window, isolated by run, with explicit overrides', async () => {
+    const { run, runQuery, signal } = setup([{ trace_id: traceId }]);
+    await run(runSearch({ query: 'dataset="otel"', earliest: '-5h', latest: '-4h' }), signal);
+    await run(render(), signal);
+    expect(runQuery).toHaveBeenLastCalledWith(expect.any(String), '-5h', '-4h', 10000, signal);
+    await run(render({ earliest: '-7h', latest: '-6h' }), signal);
+    expect(runQuery).toHaveBeenLastCalledWith(expect.any(String), '-7h', '-6h', 10000, signal);
+    const other = new AbortController().signal;
+    const result = await run(render(), other);
+    expect(runQuery).toHaveBeenLastCalledWith(expect.any(String), '-1h', 'now', 10000, other);
+    expect(result.ui?.error).toContain('-1h');
+    expect(runQuery).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not start a job with an invalid bound, unsafe scope or canceled run', async () => {
+    const { run, runQuery, controller, signal } = setup();
+    for (const query of ['cribl dataset=other', 'dataset=otel | send', 'dataset=otel | union (dataset="other")']) {
+      expect((await run(runSearch({ query }), signal)).ui?.error).toBeTruthy();
+    }
+    expect((await run(render({ earliest: '-1h | send' }), signal)).ui?.error).toBeTruthy();
+    controller.abort();
+    await run(render(), signal);
+    expect(runQuery).not.toHaveBeenCalled();
+  });
+
+  it('keeps a timeout distinct from an empty trace and does not fan out', async () => {
+    const { run, runQuery, signal } = setup();
+    runQuery.mockRejectedValueOnce(new Error('Search job test timed out'));
+    const result = await run(render(), signal);
+    expect(result.ui?.error).toContain('timed out');
+    expect(result.content).toContain('existing evidence');
+    expect(runQuery).toHaveBeenCalledOnce();
   });
 });

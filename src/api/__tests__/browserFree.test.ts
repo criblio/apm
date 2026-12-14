@@ -26,6 +26,22 @@ describe('browser-free import surface', () => {
   // valid one the same way queries.golden.test.ts does.
   beforeAll(() => setCurrentDataset('otel'));
 
+  it('directs Investigator to discover native runtime signals before assuming a metric name', () => {
+    const tool = APM_TOOL_DEFINITIONS.find(t => t.id === 'run_metrics_query')!;
+    const prompt = buildSeedPrompt({ question: 'Why are requests slower?' });
+    for (const text of [tool.description, prompt]) {
+      expect(text).toContain('.catalog');
+      expect(text).toContain('.labels');
+      expect(text).toContain('service_name');
+      expect(text).not.toContain('the.dotted.name');
+    }
+    expect(prompt).toContain('.catalog cpu');
+    expect(prompt).toContain('equal earlier window');
+    expect(prompt).toContain('even without a representative');
+    expect(prompt).toContain('Always finish by calling `present_investigation_summary`');
+    expect(prompt).toContain('generic_metrics');
+  });
+
   it('loads the shared agent modules without a DOM', () => {
     // Reaching this line at all proves the imports above evaluated
     // cleanly in node. Touch each so bundlers can't tree-shake them

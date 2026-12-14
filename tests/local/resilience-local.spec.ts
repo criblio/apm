@@ -9,7 +9,7 @@ test('a secondary query failure is explicit and does not take down Overview', as
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
     const body = request.postData() ?? '';
-    if (request.method() === 'POST' && body.includes('criblapm_alert')) {
+    if (request.method() === 'POST' && body.includes('criblapm__alert_history')) {
       injectedFailures += 1;
       await route.fulfill({
         status: 500,
@@ -132,8 +132,8 @@ test.describe('Alerts 30s silent poll', () => {
 });
 
 /**
- * Service Detail's alert-history effect reports its failure outside the
- * page load (`report`). A settling page load — including one started by a
+ * Service Detail's independent alert-history read reports its failure
+ * outside the page load. A settling page load — including one started by a
  * range change, which that effect does not re-run for — must not wipe it.
  */
 test('a sibling panel failure on Service Detail survives the page load and a range change', async ({ page }) => {
@@ -145,7 +145,7 @@ test('a sibling panel failure on Service Detail survives the page load and a ran
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
     const body = request.postData() ?? '';
-    if (request.method() === 'POST' && body.includes('criblapm_alert') && body.includes('frontend')) {
+    if (request.method() === 'POST' && body.includes('criblapm__alert_history')) {
       alertHistoryCalls += 1;
       await route.fulfill({
         status: 500,
@@ -186,8 +186,8 @@ test('a sibling panel failure on Service Detail survives the page load and a ran
   });
 
   // The preview serves relative asset paths, so a deep URL cannot be
-  // loaded directly: start at / and route client-side.
-  await page.goto('/');
+  // loaded directly. Start on Configuration to avoid an Overview history read.
+  await page.goto('/configuration');
   await page.evaluate(() => {
     window.history.pushState({}, '', '/service/frontend');
     window.dispatchEvent(new PopStateEvent('popstate'));

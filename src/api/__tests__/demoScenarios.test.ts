@@ -4,11 +4,13 @@ import { queryInstant } from '@criblio/app-utils/metrics';
 import { additionalScenarios, inventoryOnly } from '../../../eval/demoScenarios';
 import { cartOverflow, exposureQuery, exposureReason } from '../../../eval/exposure';
 import { planScenario } from '../../../eval/inventory';
-import { nativeMetrics } from '../../../eval/nativeMetrics';
+import { nativeMetrics, nodeCatalog } from '../../../eval/nativeMetrics';
 import legacy from '../../../eval/scenarios/llmRateLimitError';
+import readiness from '../../../eval/scenarios/failedReadinessProbe';
+import { runQuery } from '../../../tests/helpers/apmApp';
 
 vi.mock('../../../tests/helpers/apmApp', () => ({ runQuery: vi.fn() }));
-vi.mock('../../../eval/nativeMetrics', () => ({ nativeMetrics: vi.fn() }));
+vi.mock('../../../eval/nativeMetrics', () => ({ nativeMetrics: vi.fn(), nodeCatalog: vi.fn() }));
 vi.mock('@criblio/app-tooling/playwright', () => ({ criblCredentialsFromEnv: () => ({}) }));
 vi.mock('@criblio/app-utils/provisioner', () => ({ createNodeMetricsTransport: vi.fn() }));
 vi.mock('@criblio/app-utils/metrics', () => ({ queryInstant: vi.fn() }));
@@ -38,7 +40,11 @@ it('plans only the observed and reviewed combinations across both demo catalogs'
     expect(planScenario(scenario, newer, [], true).reason).toMatch(/traffic/);
     expect(planScenario(scenario, newer, services, true)).toEqual({ variant: scenario.variant });
     expect(scenario.exposure).toBeTypeOf('function');
-    expect(scenario.surfaceChecks).toHaveLength(1);
+    if (['aiRunawayAgent', 'valkeyMemoryPressure'].includes(scenario.name)) {
+      expect(scenario.surfaceChecks.map(check => check.page)).toEqual(['services', 'serviceErrors', 'systemArch']);
+    } else {
+      expect(scenario.surfaceChecks).toHaveLength(1);
+    }
     const plan = planScenario(scenario, newer, services);
     if (['aiSlowResponse', 'intlShippingSlowdown'].includes(scenario.name)) {
       expect(plan).toEqual({ variant: '5sec' });
@@ -67,7 +73,29 @@ it('bounds post-activation samples by span start time in the installed dataset',
   expect(exposureQuery('loop')).toContain('execute_tool');
   expect(exposureQuery('lock')).toContain('db.system.name');
   expect(exposureQuery('memory')).toContain('maxmemory');
+  const product = exposureQuery('product', 100000);
+  expect(product).toContain('>= 100000');
+  expect(product).toContain('could not read block');
+  expect(product).toContain('product catalog fail feature flag');
+  expect(product).not.toContain('product.id');
   expect(() => exposureQuery('lock', NaN)).toThrow();
+});
+
+it('only scores readiness when checkout actually loses calls to cart', async () => {
+  setCurrentDataset('exercise_data');
+  const query = vi.mocked(runQuery);
+  query.mockResolvedValueOnce([{ traffic: 392, hits: 0 }]);
+  expect((await readiness.exposure!()).reason).toBeUndefined();
+  query.mockResolvedValueOnce([{ traffic: 392, hits: 0 }]);
+  expect((await readiness.exposure!(100000)).reason).toMatch(/No verified/);
+  const kql = query.mock.lastCall![0];
+  expect(kql).toContain('>= 100000');
+  expect(kql).toContain('svc == "checkout"');
+  expect(kql).toContain('rpc.service');
+  expect(kql).toContain('server.address');
+  expect(kql).toContain('countif(failed)');
+  query.mockResolvedValueOnce([{ traffic: 392, hits: 12 }]);
+  expect((await readiness.exposure!(100000)).reason).toBeUndefined();
 });
 
 it('requires usable traffic and a newly observed effect before scoring', () => {
@@ -87,6 +115,8 @@ it('requires usable traffic and a newly observed effect before scoring', () => {
 });
 
 it('selects only a fresh overflow series by observed metric name, across prefixes', async () => {
+  const series = vi.fn().mockResolvedValue([{ service_name: 'cart' }]);
+  vi.mocked(nodeCatalog).mockReturnValue({ series } as unknown as ReturnType<typeof nodeCatalog>);
   vi.mocked(nativeMetrics).mockResolvedValue([
     'cart_add_item_latency', 'app_cart_get_cart_latency_seconds',
     'unknown_cart_get_cart_latency_seconds', 'bad{label}_cart_get_cart_latency',
@@ -102,6 +132,13 @@ it('selects only a fresh overflow series by observed metric name, across prefixe
   }
   vi.mocked(queryInstant).mockResolvedValue([]);
   expect((await cartOverflow()).reason).toMatch(/No active/);
+  series.mockResolvedValue([{ svc: 'cart' }]);
+  await cartOverflow();
+  expect(vi.mocked(queryInstant).mock.calls.at(-1)?.[0]).toContain('{svc="cart"}');
+  series.mockResolvedValue([{ svc: 'another' }]);
+  vi.mocked(queryInstant).mockClear();
+  expect((await cartOverflow()).reason).toMatch(/No active/);
+  expect(queryInstant).not.toHaveBeenCalled();
   vi.mocked(nativeMetrics).mockResolvedValue([]);
   expect((await cartOverflow()).reason).toMatch(/Missing/);
 });

@@ -6,7 +6,9 @@ import TimeRangePicker from '../components/TimeRangePicker';
 import { binSecondsFor, previousWindow, relativeTimeMs } from '@criblio/app-utils/time';
 import LineChart, { type LineSeries } from '../components/LineChart';
 import { StackedColumnChart, type StackedSeries } from '@criblio/app-utils/viz';
-import TraceBriefList from '../components/TraceBriefList';
+import { panelMessage } from '../hooks/usePanelRead';
+import ServiceEvidence from './ServiceEvidence';
+import { METRIC_REQUESTS_TOTAL } from '../api/metricNames';
 import StatusBanner from '../components/StatusBanner';
 import ResilienceBoundary from '../components/ResilienceBoundary';
 import { PartialFailureBanner } from '@criblio/app-utils/partial-failure-banner';
@@ -17,18 +19,18 @@ import SpotlightSection from '../components/SpotlightSection';
 import {
   listServiceSummaries,
   listServiceCounts,
+  listServiceLatencies,
   getServiceTimeSeries,
   getServiceStatusCodeMix,
   listOperationSummaries,
   listPodUptime,
   type PodUptime,
   listServiceInstances,
-  listRecentErrorTraces,
   getDependencies,
   getServiceMetricsBatch,
 } from '../api/search';
 import { runQuery } from '../api/cribl';
-import * as Q from '../api/queries';
+import { useAlertHistory } from '../hooks/useAlertHistory';
 import { kqlStringLiteral } from '../api/kqlSafety';
 import { entityColor } from '@criblio/app-utils/viz';
 import { useRangeParam } from '@criblio/app-utils/url-state';
@@ -42,7 +44,6 @@ import type {
   StatusCodeMixBucket,
   OperationSummary,
   InstanceSummary,
-  TraceBrief,
   DependencyEdge,
 } from '../api/types';
 import { STATUS_CODE_CLASSES } from '../api/types';
@@ -52,17 +53,10 @@ const DEFAULT_RANGE = '-1h';
 /** Duration of DEFAULT_RANGE: the rate-normalization fallback when ?range= is unparseable. */
 const DEFAULT_RANGE_MS = 3_600_000;
 
-interface AlertHistoryEntry {
-  time: number;
-  eventType: string;
-  signalType: string;
-  detail: string;
-}
-
 const ALERT_STATUS_COLORS: Record<string, { bg: string; fg: string }> = {
-  firing: { bg: 'rgba(220,38,38,0.12)', fg: '#dc2626' },
-  pending: { bg: 'rgba(245,158,11,0.12)', fg: '#f59e0b' },
-  resolving: { bg: 'rgba(6,182,212,0.12)', fg: '#06b6d4' },
+  firing: { bg: 'color-mix(in srgb, var(--cds-color-danger) 12%, transparent)', fg: 'var(--cds-color-danger)' },
+  pending: { bg: 'color-mix(in srgb, var(--cds-color-warning) 12%, transparent)', fg: 'var(--cds-color-warning)' },
+  resolving: { bg: 'var(--cds-color-accent-subtle)', fg: 'var(--cds-color-accent)' },
 };
 
 /** Minimum prior-window samples before we'll compute a delta chip;
@@ -375,7 +369,7 @@ function buildServiceSeed(
         `Error rate delta: ${deltaPct >= 0 ? '▲' : '▼'}${Math.abs(deltaPct).toFixed(2)}pp vs prior window`,
       );
     }
-    if (prev.p95Us > 0) {
+    if (summary.p95Us > 0 && prev.p95Us > 0) {
       const ratio = summary.p95Us / prev.p95Us;
       if (ratio >= 1.3 || ratio <= 0.7) {
         signals.push(
@@ -446,14 +440,18 @@ const SVC_TABS: Array<{ id: SvcTab; label: string }> = [
 
 export default function ServiceDetailPage() {
   const { serviceName = '' } = useParams();
+  return <ServiceDetail key={serviceName} serviceName={serviceName} />;
+}
+
+function ServiceDetail({ serviceName }: { serviceName: string }) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = (searchParams.get('tab') as SvcTab) || 'overview';
+  const activeTab = SVC_TABS.find(tab => tab.id === searchParams.get('tab'))?.id ?? 'overview';
   const setTab = (tab: SvcTab) => {
     const next = new URLSearchParams(searchParams);
     if (tab === 'overview') next.delete('tab');
     else next.set('tab', tab);
-    setSearchParams(next, { replace: true });
+    setSearchParams(next);
   };
   const [range, setRange] = useRangeParam(DEFAULT_RANGE);
   const [summary, setSummary] = useState<ServiceSummary | null>(null);
@@ -468,7 +466,6 @@ export default function ServiceDetailPage() {
     key: 'operation' | 'requests' | 'errorRate' | 'p50Us' | 'p95Us' | 'p99Us';
     dir: 'asc' | 'desc';
   }>({ key: 'requests', dir: 'desc' });
-  const [errorTraces, setErrorTraces] = useState<TraceBrief[]>([]);
   const [instances, setInstances] = useState<InstanceSummary[]>([]);
   const [edges, setEdges] = useState<DependencyEdge[]>([]);
   const [loadingSummary, setLoadingSummary] = useState(true);
@@ -478,16 +475,14 @@ export default function ServiceDetailPage() {
   // counter while the slow histogram_quantile series is still loading.
   const [loadingLatency, setLoadingLatency] = useState(true);
   const [loadingOps, setLoadingOps] = useState(true);
-  const [loadingErrors, setLoadingErrors] = useState(true);
   const [loadingInstances, setLoadingInstances] = useState(true);
   const [loadingDeps, setLoadingDeps] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [notFound, setNotFound] = useState(false);
   const [alertStatus, setAlertStatus] = useState<'ok' | 'pending' | 'firing' | 'resolving'>('ok');
-  const [alertHistory, setAlertHistory] = useState<AlertHistoryEntry[]>([]);
-  // Trigger a re-fetch when the Settings stream-filter toggle changes,
-  // so the Recent errors panel doesn't keep stale server-filtered data.
+  const history = useAlertHistory('-24h', 20, serviceName, retryNonce);
+  const alertHistory = history.events ?? [];
   // Catalog of metrics this service emits (by name). Used by the
   // Protocol / Runtime / Infrastructure cards to hide sections the
   // service doesn't actually have data for, and to pick between old
@@ -520,7 +515,7 @@ export default function ServiceDetailPage() {
     }, { rootMargin: '200px' });
     obs.observe(el);
     return () => obs.disconnect();
-  }, [metricCardsVisible]);
+  }, [metricCardsVisible, activeTab]);
 
   // The page's one load (framework `usePageLoad`): a new query generation
   // per run (cancelling the previous run's in-flight reads), superseded
@@ -529,7 +524,23 @@ export default function ServiceDetailPage() {
   // only by this run's outcomes. `retryNonce` is a dep so the banner's
   // Retry re-runs it together with the sibling effects further down,
   // which report their own panels' failures through `report`.
+  const previousRange = useRef(range);
   const { failures: partialFailures, report, token } = usePageLoad(async ({ isCurrent, fail, ok }) => {
+    // Alert history and status have fixed windows and must stay mounted.
+    // Clear only evidence that would be misleading under a different range.
+    if (previousRange.current !== range) {
+      previousRange.current = range;
+      setSummary(null);
+      setPrevSummary(null);
+      setBuckets([]);
+      setStatusMix([]);
+      setOperations([]);
+      setEdges([]);
+      setInstances([]);
+      setExpandedOps(new Set());
+      setServiceMetricSet(undefined);
+      setCardSeriesByMetric(undefined);
+    }
     setError(null);
     setNotFound(false);
     setLoadingSummary(true);
@@ -537,7 +548,6 @@ export default function ServiceDetailPage() {
     setLoadingLatency(true);
     setLoadingStatusMix(true);
     setLoadingOps(true);
-    setLoadingErrors(true);
     setLoadingInstances(true);
     setLoadingDeps(true);
     const binSeconds = binSecondsFor(range);
@@ -553,12 +563,8 @@ export default function ServiceDetailPage() {
     // away. The heavy live-KQL panels (status mix, error traces,
     // instances, uptime) are deferred to PHASE 2 below so they don't
     // contend with these for the browser's ~6 connections on first paint.
-    // RED cards: COUNTS-only read (fast counter, no latency quantiles). The
-    // cards' current p50/p95/p99 are DERIVED from the duration chart's
-    // latest bucket below — reusing those quantiles instead of firing three
-    // more histogram_quantile reads. On this engine each quantile is
-    // ~0.8–3s and firing cards + charts + prev + ops at once (~12 of them)
-    // was the real cause of the ~15s Service Detail load.
+    // Render counts first. Read latency over the same window as the
+    // comparison, once the initial charts are available.
     const pSummary = listServiceCounts(range, 'now', serviceName)
       .then((all) => {
         if (!isCurrent()) return;
@@ -568,7 +574,7 @@ export default function ServiceDetailPage() {
       })
       .catch((err) => {
         if (!isCurrent()) return;
-        setError(err instanceof Error ? err.message : String(err));
+        setError(panelMessage(err));
       })
       .finally(() => { if (isCurrent()) setLoadingSummary(false); });
 
@@ -576,36 +582,26 @@ export default function ServiceDetailPage() {
       // Counts-first: rate + error-rate charts render from the ~600ms
       // counter without waiting on the ~1–2s latency quantile series.
       if (!isCurrent()) return;
-      setBuckets(partial);
+      setBuckets(current => current.length ? current : partial);
       setLoadingBuckets(false);
     })
       .then((rows) => {
         if (!isCurrent()) return;
         setBuckets(rows); // latency merged in — duration chart fills
-        // Derive the RED cards' current latency from the latest chart bucket
-        // that has data (avoids 3 separate card histogram_quantile reads).
-        const withLat = rows.filter((b) => b.p95Us > 0);
-        const latest = withLat[withLat.length - 1];
-        if (latest) {
-          setSummary((prevS) => (prevS
-            ? { ...prevS, p50Us: latest.p50Us, p95Us: latest.p95Us, p99Us: latest.p99Us }
-            : prevS));
-        }
         ok('Service time series');
       })
       .catch((err: unknown) => { fail('Service time series', err); })
       .finally(() => { if (isCurrent()) { setLoadingBuckets(false); setLoadingLatency(false); } });
 
-    // ── PHASE 1.5: secondary metric reads, deferred behind the hero ──
-    // The RED cards (summary) + RED charts (buckets) each fire 3
-    // histogram_quantile queries; so do the ops table and the prev-window
-    // delta. Firing all of them at once saturates the metrics engine and
-    // pushed the Duration chart to ~3.7s. Defer the ops table, prev-window
-    // delta, and dependency edges until the hero reads resolve so the
-    // charts' quantiles aren't contended. These panels render below /
-    // around the RED row, so filling slightly later is invisible.
+    // Defer secondary reads so they don't compete with the charts.
     const pSecondary = Promise.allSettled([pSummary, pBuckets]).then(async () => {
       if (!isCurrent()) return;
+      const pLatencies = listServiceLatencies(range, 'now', serviceName)
+        .then(rows => {
+          const latency = rows?.get(serviceName);
+          if (latency && isCurrent()) setSummary(current => current && { ...current, ...latency });
+        })
+        .catch((err: unknown) => fail('Service latency', err));
 
       // An unparseable ?range= has no defined prior window: show no
       // delta chips rather than compare against a guessed 1h (old helper).
@@ -636,7 +632,7 @@ export default function ServiceDetailPage() {
         .catch((err: unknown) => { fail('Operation summaries', err); })
         .finally(() => { if (isCurrent()) setLoadingOps(false); });
 
-      const pDeps = getDependencies(range, 'now')
+      const pDeps = getDependencies(range, 'now', true)
         .then((e) => {
           if (!isCurrent()) return;
           setEdges(e);
@@ -644,7 +640,7 @@ export default function ServiceDetailPage() {
         })
         .catch((err: unknown) => { fail('Service dependencies', err); })
         .finally(() => { if (isCurrent()) setLoadingDeps(false); });
-      await Promise.allSettled([pPrev, pOps, pDeps]);
+      await Promise.allSettled([pLatencies, pPrev, pOps, pDeps]);
     });
 
     // ── PHASE 2: heavy live-KQL panels, deferred ──────────────────
@@ -673,7 +669,7 @@ export default function ServiceDetailPage() {
       })
       .finally(() => { if (isCurrent()) setLoadingStatusMix(false); });
 
-    // Recent error traces, per-instance RED, and pod uptime are heavy live
+    // Per-instance RED, and pod uptime are heavy live
     // KQL search jobs that sit BELOW the RED hero. They're deferred to a
     // scroll-into-view effect (see below) so they don't run on load — they
     // were the bulk of the ~13s settle once the latency reads moved to
@@ -696,7 +692,7 @@ export default function ServiceDetailPage() {
     }, { rootMargin: '0px' });
     obs.observe(el);
     return () => obs.disconnect();
-  }, [deferredVisible]);
+  }, [deferredVisible, activeTab]);
 
   useEffect(() => {
     if (!deferredVisible || !serviceName) return;
@@ -704,15 +700,10 @@ export default function ServiceDetailPage() {
     // Re-runs with every page dep, so the deps generation can drop a
     // report that lands after a range/service change or Retry.
     const t = token();
-    setLoadingErrors(true);
     setLoadingInstances(true);
     listPodUptime(serviceName, '-30m', 'now')
       .then((rows) => { if (!cancelled) { setPodUptimes(rows); report('Pod uptime', null, t); } })
       .catch((err: unknown) => { if (!cancelled) report('Pod uptime', err, t); });
-    listRecentErrorTraces(serviceName, range, 'now')
-      .then((et) => { if (!cancelled) { setErrorTraces(et); report('Recent error traces', null, t); } })
-      .catch((err: unknown) => { if (!cancelled) report('Recent error traces', err, t); })
-      .finally(() => { if (!cancelled) setLoadingErrors(false); });
     listServiceInstances(serviceName, range, 'now')
       .then((inst) => { if (!cancelled) { setInstances(inst); report('Service instances', null, t); } })
       .catch((err: unknown) => { if (!cancelled) report('Service instances', err, t); })
@@ -720,12 +711,8 @@ export default function ServiceDetailPage() {
     return () => { cancelled = true; };
   }, [deferredVisible, serviceName, range, retryNonce, report, token]);
 
-  // Alert queries — independent of the time range picker since they
-  // use fixed windows. Polled every 30s so the badge picks up a
-  // state transition while the user is on the page; without the
-  // poll, a service that became 'firing' after navigation never
-  // updates the badge until reload (item 1h, the 2026-05-31 eval
-  // saw svcDetailAlertBadge timeouts in 5+ scenarios as a result).
+  // The badge needs prompt updates. History follows its own saved-search
+  // cadence and never launches a raw search from this timer.
   useEffect(() => {
     if (!serviceName) return;
     const svcLiteral = kqlStringLiteral(serviceName);
@@ -734,7 +721,10 @@ export default function ServiceDetailPage() {
     // report. Its own `cancelled` flag guards it instead.
     let cancelled = false;
 
+    let pending = false;
     const refreshAlertStatus = () => {
+      if (pending || document.hidden) return;
+      pending = true;
       runQuery(
         `dataset="$vt_results" | where jobName == "criblapm__home_alerts" and svc == ${svcLiteral} | sort by _time desc | limit 1 | project alert_status`,
         '-1h', 'now', 1,
@@ -749,37 +739,12 @@ export default function ServiceDetailPage() {
         })
         .catch((err: unknown) => {
           if (!cancelled) report('Alert status', err);
-        });
-    };
-
-    const refreshAlertHistory = () => {
-      runQuery(
-        Q.alertHistory(20, serviceName),
-        '-24h', 'now', 20,
-      )
-        .then((rows) => {
-          if (cancelled) return;
-          setAlertHistory(rows.map((r) => ({
-            time: Number(r._time) * 1000,
-            eventType: String(r.event_type ?? ''),
-            signalType: String(r.signal_type ?? ''),
-            detail: r.curr_error_rate != null
-              ? `Error rate ${(Number(r.curr_error_rate) * 100).toFixed(1)}% (was ${(Number(r.prev_error_rate ?? 0) * 100).toFixed(1)}%)`
-              : '',
-          })));
-          report('Alert history', null);
         })
-        .catch((err: unknown) => {
-          if (!cancelled) report('Alert history', err);
-        });
+        .finally(() => { pending = false; });
     };
 
     refreshAlertStatus();
-    refreshAlertHistory();
-    const id = window.setInterval(() => {
-      refreshAlertStatus();
-      refreshAlertHistory();
-    }, 30_000);
+    const id = window.setInterval(refreshAlertStatus, 30_000);
     return () => {
       cancelled = true;
       window.clearInterval(id);
@@ -793,8 +758,6 @@ export default function ServiceDetailPage() {
     if (!metricCardsVisible) return; // lazy: only fetch once cards scroll in
     let cancelled = false;
     const t = token(); // re-runs with every page dep (see the deferred panels)
-    setServiceMetricSet(undefined);
-    setCardSeriesByMetric(undefined);
     const binSeconds = binSecondsFor(range);
     getServiceMetricsBatch(serviceName, ALL_CARD_METRICS, binSeconds, range, 'now')
       .then(map => {
@@ -806,8 +769,8 @@ export default function ServiceDetailPage() {
       .catch((err: unknown) => {
         if (cancelled) return;
         report('Metric card series', err, t);
-        setServiceMetricSet(new Set());
-        setCardSeriesByMetric(new Map());
+        setServiceMetricSet(current => current ?? new Set());
+        setCardSeriesByMetric(current => current ?? new Map());
       });
     return () => {
       cancelled = true;
@@ -854,25 +817,25 @@ export default function ServiceDetailPage() {
       format: (v) => `${v.toFixed(2)}%`,
     },
   ];
-  // While latency is still loading (counts already rendered), pass empty
-  // data so the chart shows its "Loading…" state rather than flat 0-lines.
+  // Missing percentile gauges are represented by zero in the API. Keep
+  // gaps out of the chart and preserve visible samples during a refresh.
   const durSeries: LineSeries[] = [
     {
       name: 'p50',
-      color: '#60a5fa',
-      data: loadingLatency ? [] : chartSeries.p50Points,
+      color: 'var(--cds-color-accent)',
+      data: chartSeries.p50Points.filter(point => point.v > 0),
       format: fmtUs,
     },
     {
       name: 'p95',
-      color: '#f59e0b',
-      data: loadingLatency ? [] : chartSeries.p95Points,
+      color: 'var(--cds-color-warning)',
+      data: chartSeries.p95Points.filter(point => point.v > 0),
       format: fmtUs,
     },
     {
       name: 'p99',
-      color: '#ef4444',
-      data: loadingLatency ? [] : chartSeries.p99Points,
+      color: 'var(--cds-color-danger)',
+      data: chartSeries.p99Points.filter(point => point.v > 0),
       format: fmtUs,
     },
   ];
@@ -970,38 +933,17 @@ export default function ServiceDetailPage() {
     return { upstream: up, downstream: down };
   }, [edges, serviceName]);
 
-  if (notFound && !loadingSummary) {
-    return (
-      <div className={s.page}>
-        <div className={s.crumbs}>
-          <Link to="/">Home</Link>
-          <span className={s.crumbSep}>/</span>
-          <span>{serviceName}</span>
-        </div>
-        <div className={s.notFound}>
-          <strong>{serviceName}</strong> has no traces in this time range. Try a wider
-          lookback or <Link to="/">return to Home</Link>.
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'center' }}>
-          <TimeRangePicker value={range} onChange={setRange} />
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className={s.page}>
-      <div className={s.crumbs}>
-        <Link to="/">Home</Link>
-        <span className={s.crumbSep}>/</span>
-        <span>Service</span>
+      <nav className={s.crumbs} aria-label="Breadcrumb">
+        <Link to={'/services?' + new URLSearchParams({ range })}>Services</Link>
         <span className={s.crumbSep}>/</span>
         <span>{serviceName}</span>
-      </div>
+      </nav>
 
-      {error && <StatusBanner kind="error">{error}</StatusBanner>}
+      {error && <StatusBanner kind="error">Could not load request counts. {error} {summary && 'Showing previous counts.'} <button onClick={() => setRetryNonce(n => n + 1)}>Retry</button></StatusBanner>}
       <PartialFailureBanner
-        failures={partialFailures}
+        failures={history.error ? { ...partialFailures, 'Alert history': history.error } : partialFailures}
         onRetry={() => setRetryNonce((value) => value + 1)}
       />
 
@@ -1010,9 +952,9 @@ export default function ServiceDetailPage() {
           ? { borderLeft: `4px solid ${ALERT_STATUS_COLORS[alertStatus].fg}` }
           : undefined
       }>
-        <div className={s.heroSwatch} style={{ background: color }} />
         <div className={s.heroMain}>
           <h1 className={s.heroName}>
+            <span className={s.heroSwatch} style={{ background: color }} />
             {serviceName}
             {alertStatus !== 'ok' && ALERT_STATUS_COLORS[alertStatus] && (
               <span data-testid="alert-badge" className={s.alertBadge} style={{ background: ALERT_STATUS_COLORS[alertStatus].bg, color: ALERT_STATUS_COLORS[alertStatus].fg }}>
@@ -1021,12 +963,17 @@ export default function ServiceDetailPage() {
             )}
           </h1>
           <div className={s.heroSubtitle}>
-            {loadingSummary
-              ? 'Loading…'
-              : summary
-                ? `${summary.requests.toLocaleString()} requests · ${operations.length} operations · ${upstream.length} upstream / ${downstream.length} downstream`
-                : 'No data'}
+            {summary ? summary.requests.toLocaleString() + ' requests' : loadingSummary ? 'Loading requests…' : error ? 'Request counts unavailable' : 'No request samples'}
+            {!loadingOps && !partialFailures['Operation summaries'] && ' · ' + operations.length + (operations.length === 1 ? ' operation' : ' operations')}
+            {!loadingDeps && !partialFailures['Service dependencies'] &&
+              ' · ' + upstream.length + (upstream.length === 1 ? ' caller' : ' callers') +
+              ' · ' + downstream.length + (downstream.length === 1 ? ' dependency' : ' dependencies')}
           </div>
+        </div>
+        <div className={s.actions}>
+          <TimeRangePicker value={range} onChange={setRange} />
+          <InvestigateButton seed={buildServiceSeed(serviceName, summary, prevSig, operations, range, podUptimes)}
+            variant="primary" title={`Investigate ${serviceName}`} />
         </div>
         <div className={s.heroStats}>
           <div className={s.stat}>
@@ -1044,7 +991,7 @@ export default function ServiceDetailPage() {
           <div className={s.stat}>
             <span className={s.statLabel}>Error rate</span>
             <span
-              className={`${s.statValue} ${summary && summary.errorRate > 0 ? s.statValueError : ''}`}
+              className={`${s.statValue} ${summary && errorRateIncreased(summary, prevSig ?? undefined, getLowVolumeMode()) ? s.statValueError : ''}`}
             >
               {summary ? `${(summary.errorRate * 100).toFixed(2)}%` : '—'}
               <DeltaChip
@@ -1058,9 +1005,9 @@ export default function ServiceDetailPage() {
           <div className={s.stat}>
             <span className={s.statLabel}>p95</span>
             <span className={s.statValue}>
-              {summary ? fmtUs(summary.p95Us) : '—'}
+              {summary?.p95Us ? fmtUs(summary.p95Us) : '—'}
               <DeltaChip
-                curr={summary?.p95Us}
+                curr={summary?.p95Us || undefined}
                 prev={prevSig?.p95Us}
                 mode="rel"
                 threshold={30}
@@ -1070,76 +1017,42 @@ export default function ServiceDetailPage() {
           <div className={s.stat}>
             <span className={s.statLabel}>p99</span>
             <span className={s.statValue}>
-              {summary ? fmtUs(summary.p99Us) : '—'}
+              {summary?.p99Us ? fmtUs(summary.p99Us) : '—'}
               <DeltaChip
-                curr={summary?.p99Us}
+                curr={summary?.p99Us || undefined}
                 prev={prevSig?.p99Us}
                 mode="rel"
                 threshold={30}
               />
             </span>
           </div>
-          <TimeRangePicker value={range} onChange={setRange} />
-          <InvestigateButton
-            seed={buildServiceSeed(serviceName, summary, prevSig, operations, range, podUptimes)}
-            variant="primary"
-            title={`Investigate ${serviceName}`}
-          />
         </div>
       </div>
 
-      {/* Tab bar */}
-      <div className={s.tabBar}>
+      {notFound && !error && !loadingSummary && <StatusBanner kind="info">
+        No request samples for this range. Try a wider range or check the service’s traces and logs.
+      </StatusBanner>}
+      <nav className={s.tabBar} aria-label="Service views">
         {SVC_TABS.map((tab) => (
           <button
             key={tab.id}
             type="button"
             className={`${s.tab} ${activeTab === tab.id ? s.tabActive : ''}`}
+            aria-current={activeTab === tab.id ? 'page' : undefined}
             onClick={() => setTab(tab.id)}
           >
             {tab.label}
           </button>
         ))}
-      </div>
+        <Link className={s.metricsLink} to={'/metrics?' + new URLSearchParams({
+          range, service: serviceName, metric: METRIC_REQUESTS_TOTAL, group: 'outcome',
+        })}>Explore metrics →</Link>
+      </nav>
 
-      {/* Tab content */}
-      {activeTab === 'traces' && (
-        <div className={s.tabContent}>
-          <div className={s.tabPlaceholder}>
-            <p>Trace search filtered to <strong>{serviceName}</strong></p>
-            <Link to={`/traces?service=${encodeURIComponent(serviceName)}&lookback=${range}`} className={s.tabLink}>
-              Open in full Traces view →
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'logs' && (
-        <div className={s.tabContent}>
-          <div className={s.tabPlaceholder}>
-            <p>Log search filtered to <strong>{serviceName}</strong></p>
-            <Link to={`/logs?service=${encodeURIComponent(serviceName)}&lookback=${range}`} className={s.tabLink}>
-              Open in full Logs view →
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'errors' && (
-        <div className={s.tabContent}>
-          <div className={s.tabPlaceholder}>
-            <p>Error classes for <strong>{serviceName}</strong></p>
-            <Link to={`/errors`} className={s.tabLink}>
-              Open in full Errors view →
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'dependencies' && (
-        <div className={s.tabContent}>
-          {/* Dependencies section from the overview — render inline */}
-        </div>
+      {activeTab !== 'overview' && (
+        <ServiceEvidence key={activeTab} tab={activeTab} service={serviceName} range={range}
+          edges={edges} loading={loadingDeps} failed={!!partialFailures['Service dependencies']}
+          reload={() => setRetryNonce(n => n + 1)} />
       )}
 
       {activeTab === 'overview' && (
@@ -1157,27 +1070,33 @@ export default function ServiceDetailPage() {
         </div>
         <ResilienceBoundary title="Service health charts are unavailable">
         <div className={s.charts}>
-          <LineChart
-            title="Rate"
-            subtitle="Requests per minute"
-            series={rateSeries}
-            yFormat={(v) => (v >= 1 ? v.toFixed(0) : v.toFixed(1))}
-            emptyMessage={loadingBuckets ? 'Loading…' : 'No data'}
-          />
-          <LineChart
-            title="Errors"
-            subtitle="Error rate (%)"
-            series={errorsSeries}
-            yFormat={(v) => `${v.toFixed(1)}%`}
-            emptyMessage={loadingBuckets ? 'Loading…' : 'No data'}
-          />
-          <LineChart
-            title="Duration"
-            subtitle="Latency p50 / p95 / p99"
-            series={durSeries}
-            yFormat={fmtUsAxis}
-            emptyMessage={loadingLatency ? 'Loading…' : 'No data'}
-          />
+          <div role="group" aria-label="Request rate">
+            <LineChart
+              title="Rate"
+              subtitle="Requests per minute"
+              series={rateSeries}
+              yFormat={(v) => (v >= 1 ? v.toFixed(0) : v.toFixed(1))}
+              emptyMessage={loadingBuckets ? 'Loading…' : 'No data'}
+            />
+          </div>
+          <div role="group" aria-label="Error rate">
+            <LineChart
+              title="Errors"
+              subtitle="Error rate (%)"
+              series={errorsSeries}
+              yFormat={(v) => `${v.toFixed(1)}%`}
+              emptyMessage={loadingBuckets ? 'Loading…' : 'No data'}
+            />
+          </div>
+          <div role="group" aria-label="Request duration">
+            <LineChart
+              title="Duration"
+              subtitle="Latency p50 / p95 / p99"
+              series={durSeries}
+              yFormat={fmtUsAxis}
+              emptyMessage={loadingLatency ? 'Loading…' : 'No data'}
+            />
+          </div>
         </div>
         </ResilienceBoundary>
         {/* Status-code mix — stacked column chart with ok as the
@@ -1240,7 +1159,7 @@ export default function ServiceDetailPage() {
 
       {/* Scroll sentinel: sits below the RED hero + Spotlight, so it's
           off-screen on load. When it nears the viewport (user scrolls to
-          Operations), the below-fold KQL panels — Recent errors, Instances,
+          Operations), the below-fold KQL panels — Instances,
           Pod uptime — fire. Keeps their search jobs off page load. */}
       <div ref={deferredRef} aria-hidden style={{ height: 1 }} />
 
@@ -1255,18 +1174,8 @@ export default function ServiceDetailPage() {
             </span>
           )}
         </div>
-        <div className={s.grid}>
         <div className={s.opsCard}>
-          <div className={s.cardHeader}>
-            <span className={s.cardTitle}>
-              Top operations{' '}
-              {!loadingOps && (
-                <span className={s.cardSubtitle}>({operations.length})</span>
-              )}
-            </span>
-            <span className={s.cardSubtitle}>Click a row to search for matching traces</span>
-          </div>
-          {loadingOps ? (
+          {loadingOps && !operations.length ? (
             <div className={s.skeletonRows}>
               {[85, 72, 90, 65, 78, 82, 60].map((w, i) => (
                 <div key={i} style={{ width: `${w}%` }} />
@@ -1279,47 +1188,14 @@ export default function ServiceDetailPage() {
               <thead>
                 <tr>
                   <th style={{ width: '24px' }} />
-                  <th
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => toggleOpSort('operation')}
-                  >
-                    Operation{opSortIndicator('operation')}
-                  </th>
-                  <th
-                    className={s.num}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => toggleOpSort('requests')}
-                  >
-                    Requests{opSortIndicator('requests')}
-                  </th>
-                  <th
-                    className={s.num}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => toggleOpSort('errorRate')}
-                  >
-                    Errors{opSortIndicator('errorRate')}
-                  </th>
-                  <th
-                    className={s.num}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => toggleOpSort('p50Us')}
-                  >
-                    p50{opSortIndicator('p50Us')}
-                  </th>
-                  <th
-                    className={s.num}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => toggleOpSort('p95Us')}
-                  >
-                    p95{opSortIndicator('p95Us')}
-                  </th>
-                  <th
-                    className={s.num}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => toggleOpSort('p99Us')}
-                  >
-                    p99{opSortIndicator('p99Us')}
-                  </th>
+                  {([['operation', 'Operation'], ['requests', 'Requests'], ['errorRate', 'Errors'],
+                    ['p50Us', 'p50'], ['p95Us', 'p95'], ['p99Us', 'p99']] as const).map(([key, label]) =>
+                    <th scope="col" key={key} className={key === 'operation' ? '' : s.num}
+                      aria-sort={opSort.key !== key ? undefined : opSort.dir === 'asc' ? 'ascending' : 'descending'}>
+                      <button type="button" onClick={() => toggleOpSort(key)}>
+                        {label}<span aria-hidden>{opSortIndicator(key)}</span>
+                      </button>
+                    </th>)}
                 </tr>
               </thead>
               <tbody>
@@ -1424,116 +1300,6 @@ export default function ServiceDetailPage() {
           )}
         </div>
 
-        <div className={s.sideCol}>
-          <TraceBriefList
-            title="Recent errors"
-            subtitle={`Error traces touching ${serviceName}`}
-            traces={errorTraces}
-            loading={loadingErrors}
-            mode="errors"
-            emptyMessage="No error traces in this range — all clear."
-          />
-
-          <div className={s.depsCard}>
-            <div className={s.cardHeader}>
-              <span className={s.cardTitle}>
-                Dependencies{' '}
-                {!loadingDeps && (
-                  <span className={s.cardSubtitle}>
-                    ({upstream.length} ↑ · {downstream.length} ↓)
-                  </span>
-                )}
-              </span>
-            </div>
-            {loadingDeps ? (
-              <div className={s.skeletonRows}>
-                {[75, 60, 80, 55].map((w, i) => (
-                  <div key={i} style={{ width: `${w}%` }} />
-                ))}
-              </div>
-            ) : upstream.length + downstream.length === 0 ? (
-              <div className={s.depsEmpty}>No edges involving {serviceName}.</div>
-            ) : (
-              <>
-                {upstream.length > 0 && (
-                  <div>
-                    <div
-                      style={{
-                        padding: '6px 16px',
-                        fontSize: '11px',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.4px',
-                        color: 'var(--cds-color-fg-muted)',
-                        background: 'var(--cds-color-bg-subtle)',
-                      }}
-                    >
-                      Upstream ({upstream.length})
-                    </div>
-                    <ul className={s.depsList}>
-                      {upstream.map((e) => (
-                        <li key={`up-${e.parent}`}>
-                          <Link
-                            to={`/service/${encodeURIComponent(e.parent)}`}
-                            className={s.depsItem}
-                          >
-                            <div className={s.depsLeft}>
-                              <span
-                                className={s.depsSvcDot}
-                                style={{ background: entityColor(e.parent) }}
-                              />
-                              <span className={s.depsSvc}>{e.parent}</span>
-                            </div>
-                            <span className={s.depsCount}>
-                              {e.callCount.toLocaleString()} calls
-                            </span>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {downstream.length > 0 && (
-                  <div>
-                    <div
-                      style={{
-                        padding: '6px 16px',
-                        fontSize: '11px',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.4px',
-                        color: 'var(--cds-color-fg-muted)',
-                        background: 'var(--cds-color-bg-subtle)',
-                      }}
-                    >
-                      Downstream ({downstream.length})
-                    </div>
-                    <ul className={s.depsList}>
-                      {downstream.map((e) => (
-                        <li key={`down-${e.child}`}>
-                          <Link
-                            to={`/service/${encodeURIComponent(e.child)}`}
-                            className={s.depsItem}
-                          >
-                            <div className={s.depsLeft}>
-                              <span
-                                className={s.depsSvcDot}
-                                style={{ background: entityColor(e.child) }}
-                              />
-                              <span className={s.depsSvc}>{e.child}</span>
-                            </div>
-                            <span className={s.depsCount}>
-                              {e.callCount.toLocaleString()} calls
-                            </span>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      </div>
       </section>
 
       {/* ── Instances ───────────────────────────────────────── */}
@@ -1553,7 +1319,7 @@ export default function ServiceDetailPage() {
             Pods
           </span>
         </div>
-        {loadingInstances ? (
+        {loadingInstances && !instances.length ? (
           <div className={s.skeletonRows}>
             {[85, 72, 60].map((w, i) => (
               <div key={i} style={{ width: `${w}%` }} />
@@ -1656,7 +1422,8 @@ export default function ServiceDetailPage() {
       </>
       )}
 
-      {alertHistory.length > 0 && (
+      {activeTab === 'overview' && history.notice && <StatusBanner kind="info">{history.notice}</StatusBanner>}
+      {activeTab === 'overview' && alertHistory.length > 0 && (
         <section className={s.section}>
           <div className={s.sectionHeader}>
             <h2 className={s.sectionTitle}>Alert history</h2>
@@ -1686,7 +1453,7 @@ export default function ServiceDetailPage() {
                         </span>
                       </td>
                       <td>{h.signalType}</td>
-                      <td>{h.detail}</td>
+                      <td>{h.hasRate && `Error rate ${(h.errorRate * 100).toFixed(1)}% (was ${(h.prevErrorRate * 100).toFixed(1)}%)`}</td>
                     </tr>
                   );
                 })}

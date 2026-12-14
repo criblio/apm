@@ -14,7 +14,7 @@
  */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import Sparkline from './Sparkline';
+import ServiceTrends from './ServiceTrends';
 import InvestigateButton from './InvestigateButton';
 import { buildNodeSeed } from '../utils/nodeSeed';
 import { serviceHealth } from '../utils/health';
@@ -218,13 +218,6 @@ export default function NodeTooltip({
     reqPerMin = summary.requests / (rangeMs / 60_000);
   }
 
-  const reqSpark = buckets.map((b) => ({ t: b.bucketMs, v: b.requests }));
-  const p95Spark = buckets.map((b) => ({ t: b.bucketMs, v: b.p95Us }));
-  const errSpark = buckets.map((b) => ({
-    t: b.bucketMs,
-    v: b.requests > 0 ? (b.errors / b.requests) * 100 : 0,
-  }));
-
   return (
     <div
       className={`${s.card} ${pinned ? s.cardPinned : ''}`}
@@ -292,59 +285,7 @@ export default function NodeTooltip({
             <span className={s.statValue}>{fmtUs(summary.p99Us)}</span>
           </div>
 
-          {reqSpark.length >= 2 && (
-            <div className={s.sparkBlock}>
-              <div className={s.sparkLabel}>
-                <span>Requests over time</span>
-              </div>
-              <div className={s.sparkSvgWrap}>
-                <Sparkline
-                  data={reqSpark}
-                  width={272}
-                  height={28}
-                  color={health.color}
-                  fill
-                  ariaLabel={`${service} request rate sparkline`}
-                />
-              </div>
-            </div>
-          )}
-
-          {p95Spark.length >= 2 && (
-            <div className={s.sparkBlock}>
-              <div className={s.sparkLabel}>
-                <span>p95 latency over time</span>
-              </div>
-              <div className={s.sparkSvgWrap}>
-                <Sparkline
-                  data={p95Spark}
-                  width={272}
-                  height={28}
-                  color="#6366f1"
-                  strokeWidth={1.5}
-                  ariaLabel={`${service} p95 sparkline`}
-                />
-              </div>
-            </div>
-          )}
-
-          {summary.errorRate > 0 && errSpark.length >= 2 && (
-            <div className={s.sparkBlock}>
-              <div className={s.sparkLabel}>
-                <span>Error rate over time</span>
-              </div>
-              <div className={s.sparkSvgWrap}>
-                <Sparkline
-                  data={errSpark}
-                  width={272}
-                  height={28}
-                  color="#dc2626"
-                  fill
-                  ariaLabel={`${service} error rate sparkline`}
-                />
-              </div>
-            </div>
-          )}
+          <ServiceTrends summary={summary} buckets={buckets} />
 
           {/* Lazy-loaded operation breakdown. Renders nothing until
            * data arrives; shows a skeleton line while loading so the

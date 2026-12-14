@@ -10,7 +10,8 @@ interface Props {
   onSelect: (spanId: string) => void;
 }
 
-const TICKS = 5;
+// Quarter marks can collapse to the midpoint and endpoints on narrow cards.
+const TICKS = 4;
 
 export default function SpanTree({ trace, selectedSpanId, onSelect }: Props) {
   const timeline = useMemo(() => traceTimeline(trace), [trace]);
@@ -20,7 +21,7 @@ export default function SpanTree({ trace, selectedSpanId, onSelect }: Props) {
     <div className={s.tree}>
       <div className={s.timeAxis}>
         <div className={s.timeAxisLabel}>Service / Operation</div>
-        <div className={s.timeAxisTrack}>
+        <div className={s.timeAxisTrack} role="group" aria-label="Elapsed time">
           {Array.from({ length: TICKS + 1 }, (_, i) => {
             const pct = (i / TICKS) * 100;
             const us = (traceDuration * i) / TICKS;
@@ -28,7 +29,7 @@ export default function SpanTree({ trace, selectedSpanId, onSelect }: Props) {
               <div
                 key={i}
                 className={s.timeAxisTick}
-                style={{ left: `${pct}%`, transform: i === TICKS ? 'translateX(-100%)' : 'none' }}
+                style={{ left: `${pct}%` }}
               >
                 {formatDurationUs(us)}
               </div>

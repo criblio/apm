@@ -17,6 +17,60 @@ share service names, use an isolated source to attribute a score to one of
 them. For example, a second producer or consumer can obscure a stopped
 consumer. Version numbers never select queries or turn on flags.
 
+## Check the installed UI without injecting faults
+
+After refreshing the host session with `npx playwright test --project=setup`,
+run `npm run eval -- --surfaces` on its own. This uses the installed app and
+real Search capacity. It requires no flagd URL, changes no flags, closes no
+incidents and sends no Copilot prompts. The report distinguishes the local
+package from the installed version verified by Configuration.
+
+The full pass runs twelve checks sequentially. Use a workspace with recent
+traces, instance identities and the APM request metrics enabled. The desktop
+viewport exposes both optional list charts.
+
+| Area | What must work |
+|---|---|
+| Services | Sort by Rate. Check the busiest service’s request and p95 sparklines and health filter. Open it by exact name and verify request rate, error rate, duration plots and Operations rows. |
+| Service evidence | Open Dependencies, Traces, Logs and Errors. Require trace rows. Accept explicit empty states for optional evidence. A denied or failed read cannot stand in for an empty result. |
+| Metrics | Follow Explore metrics and separately select the request counter from the native catalog. Verify the service filter and outcome grouping in PromQL, a plotted line and numeric latest values. |
+| 3D Service Map | Select the same service in 3D. Compare health, totals and three plotted trends in the inspector and hover card. Dismiss the card, preview a neighbor when available and check the selection and Map guide. Follow Callers and Placement into a pod or host when identified, then follow View service back to the original service. A fallback view cannot pass. |
+
+The full matrix includes these checks once, before any scenario. UI failures
+set a nonzero exit code and appear separately from fault detection scores.
+An explicit `--scenario` runs only its own checks. Local Chromium tests cover
+the legacy Search dataset, no-data and denied states, and Kubernetes placement.
+
+During an injected fault the harness selects the 15-minute window on Services,
+Overview, Errors and the map, including when the host drops a deep link.
+Error-rate scenarios require a failed trace link on the selected service
+and a positive error percentage in the 3D inspector. These checks also apply
+to the explicit AI loop and cache memory exercises when exposure is proven.
+Alert, issue and incident checks match service fields exactly. Search evidence
+checks run one at a time on a shared clock so a single missed alert cannot
+extend a live fault by the sum of all four polling windows. Each projection
+receives at least one read.
+
+The Alerts page and latest state checks count Pending or Firing as active.
+Only a fresh firing event can pass the alert history check. A transient
+Pending followed by recovery can therefore pass the active check and
+fail the firing and incident checks. Investigator uses a pattern match
+on the final conclusion. Treat this as a screening check and verify the
+cause against the underlying telemetry.
+
+The first UI sample can precede a scheduled evaluation. After a matching
+post-activation firing event, the runner revisits a missed issue, active
+alert or service badge once. If both a new incident event and a fresh
+incident state row exist, it also retries a missing incident row once
+before opening the drill-in. The report identifies late detections and
+the time from activation. Navigation failures and unrelated evidence
+remain failed. Interrupting a cooldown preserves completed checks after
+verified restoration. Wait for the remaining cooldown before resuming.
+If an instant query confirms metric overflow before the grouped histogram
+has a numeric row, the harness revisits that metric once after cooldown.
+It preserves the service and grouping, records the delay and never
+extends the injection for this check.
+
 ## Environment inventory
 
 Use `npm run --silent eval -- --inventory` before planning an exercise.
@@ -60,7 +114,7 @@ The last two entries have no activation path in the evaluation harness.
 | `productCatalogLockContention` | `on`, explicit | A shared database lock delays product reads. Look for database client spans of at least 1 s and rising product-catalog p99. |
 | `valkeyMemoryPressure` | `on`, explicit | The memory limit can prevent shared cache writes. Require cache calls, a memory-pressure error and a failed cart request in the same trace, then check the cart error rate. Verify cache recovery afterward. |
 | `kafkaConsumerDead` | `on`, explicit | After one minute for in-flight work, require continuing order publication and zero fraud-detection consumption. Check a falling consumer rate in Services. Check backlog recovery after restoring. |
-| `cartMetricCardinalityOverflow` | `on`, explicit | High cardinality can persist beyond cleanup. Discover the cart latency metric by suffix, require a fresh `otel_metric_overflow=true` series, then check that dimension in Metrics. Low traffic or missing overflow labels leave this unscored. |
+| `cartMetricCardinalityOverflow` | `on`, explicit | High cardinality can persist beyond cleanup. Discover the cart latency metric and its service label, require fresh `otel_metric_overflow=true` evidence, then group by that label in Cribl Metrics and verify the plotted chart and numeric `true` row. Low traffic or missing overflow evidence leave this unscored. |
 | `webInteractionSlowdown` | Inventory only | Needs browser interaction timing and real clicks. Browser traffic is disabled in this homelab. |
 | `emitRawPii` | Excluded | Privacy exercise. Never enable it to test a failure. |
 
@@ -80,6 +134,16 @@ stops the run. These checks measure UI visibility after a specific signal.
 They do not assert that an incident should open or authorize closure.
 A broken checkout can leave order-dependent tests unscored. Ordinary
 background failures do not require an error-free baseline.
+
+For a missed comparison chip, inspect both 15-minute windows. A
+ten-minute cooldown can clear the fault but still leave a previous
+exercise in the comparison data. This also affects related services,
+for example when fewer checkout requests reach a consumer. For a
+seven-minute exercise, starting 23 minutes after the previous related
+fault ended puts that fault outside both windows at the time of the
+check. Keep the first result and report a separate repeat if needed.
+After stopping a consumer, check both resumed consumption and falling
+group lag. Turning off the flag alone cannot establish recovery.
 
 ## Prerequisites
 
@@ -114,7 +178,8 @@ scripts/flagd-set.sh paymentFailure off
 
 ```
 
-Under the hood the script just calls flagd-ui's HTTP API
+The script uses Node.js 24 and the same flag selection, targeting and
+read-back checks as the eval runner. Both use flagd-ui's HTTP API
 (`GET $FLAGD_UI_URL/api/read` / `POST $FLAGD_UI_URL/api/write`). The
 write triggers flagd's file-watch reload, so changes take effect in
 under a second with no pod restart.
@@ -215,23 +280,15 @@ scripts/flagd-set.sh adManualGc on
 
 Variants: `off`, `on`.
 
-**Signal shape.** `ad` service triggers full manual GC runs periodically,
-pausing the JVM for ~500ms to several seconds. The baseline p50 stays
-around 1ms, but p99 spikes to hundreds of ms or seconds during pauses.
-Looks like a **bimodal** distribution that p95 alone often misses.
+Periodic manual garbage collection can stall the JVM for hundreds of
+milliseconds or longer. Check the p99 increase in both Services and the
+service detail header, then inspect the duration chart. Pause frequency
+and request volume determine whether p50 and p95 also rise.
 
-**Where it shows up:**
-- **Service Detail (`ad`)**: Duration RED chart shows a clear sawtooth
-  pattern on the p99 line while p50 and p95 stay flat.
-- **Home catalog**: `ad` row's **p99** column gets a red ▲+N% delta chip.
-  p95 may have no chip at all (GC doesn't shift the 95th percentile
-  enough in a short window).
-- **Home > Slowest trace classes**: ad entries appear with seconds-long
-  max durations.
-- **Limitation**: the ServiceDetail hero currently shows only p50/p95/p99
-  via the three-line Duration chart. The stats row (Rate / Error rate /
-  p95) doesn't include a p99 tile — users relying on the hero tiles will
-  miss GC-pause scenarios. See gap #2 in the roadmap.
+Open Traces on the service and look for `ad` among the participants.
+Slowest trace classes groups by root operation, so a downstream pause
+may appear there under the caller. Use runtime evidence to confirm the
+cause before attributing a slow request to garbage collection.
 
 ---
 
@@ -331,22 +388,26 @@ scripts/flagd-set.sh productCatalogFailure on
 
 Variants: `off`, `on`.
 
-**Signal shape.** `product-catalog` errors for **one specific product ID**
-(`OLJCESPC7Z` historically). Background request volume looks normal;
-only the affected product's traces fail.
+One product is affected. The [2.2.0 service](https://github.com/open-telemetry/opentelemetry-demo/blob/2.2.0/src/product-catalog/main.go#L409-L415)
+selects the product in application code. The [3.2.0 flag catalog](https://github.com/open-telemetry/opentelemetry-demo/blob/3.2.0/src/flagd/demo.flagd.json#L178-L200)
+has an explicit condition on the product ID. Both branches start off.
+Changing only the default leaves all requests healthy.
 
-**Where it shows up:**
-- **Home > Error classes**: grouped by (service, operation, message);
-  this scenario produces a distinctive product-specific message.
-- **Home catalog**: product-catalog error rate is small (maybe ~10% if
-  that product is popular) — the delta chip still catches it.
-- **Limitation**: there's no UI today to filter traces by a specific
-  span attribute (like `product.id`), so you can't isolate the bad
-  product from the dashboard. Use the Error classes panel.
+The helper changes just the matching branch when it recognizes this
+condition. It keeps the product, fallback and default intact, verifies
+the write and refuses unfamiliar rules. Use `--status` to check the
+branch. A targeted run ends by returning that branch to off.
+
+Require fresh server failures with the legacy flag message or the
+[3.2.0 simulated block read error](https://github.com/open-telemetry/opentelemetry-demo/blob/3.2.0/src/product-catalog/main.go#L366-L379).
+Ordinary missing products and unrelated query failures are insufficient.
+Check Error classes, the service's failed traces and the map for the
+affected window. A service-wide alert also depends on the affected
+product's share of traffic.
 
 ---
 
-### 8. `recommendationCacheFailure` — cache layer error
+### 8. `recommendationCacheFailure` — cache growth
 
 ```bash
 scripts/flagd-set.sh recommendationCacheFailure on
@@ -354,14 +415,14 @@ scripts/flagd-set.sh recommendationCacheFailure on
 
 Variants: `off`, `on`.
 
-**Signal shape.** The cache inside `recommendation` fails, forcing
-recomputation. Errors are intermittent; latency also creeps up because
-every request misses the cache.
-
-**Where it shows up:**
-- Home catalog: recommendation row — error chip **and** p95 latency
-  chip may both fire.
-- Service Detail: Errors and Duration charts both show regression.
+The [demo describes this flag](https://opentelemetry.io/docs/demo/feature-flags/)
+as exponential cache growth. Requests can slow down while continuing to
+succeed. Compare the recommendation row in Services with the previous
+15 minutes. The harness samples after 12 minutes, before the comparison
+window contains the fault. It requires an increase in p95 or error rate,
+both plots on Service Detail, and a measured p95 in the 3D map. A rising
+comparison chip alone does not establish an alert. Check the firing event
+and the incident separately.
 
 ---
 
@@ -373,15 +434,13 @@ scripts/flagd-set.sh paymentUnreachable on
 
 Variants: `off`, `on`.
 
-**Signal shape.** Payment is **completely unavailable**. `checkout →
-payment` calls return connection-refused / gRPC UNAVAILABLE. This is
-the "blast radius" scenario — every checkout fails.
-
-**Where it shows up:**
-- Home catalog: payment + checkout both light up critical.
-- **System Architecture**: the `checkout → payment` edge is the best
-  view — thick red with `UNAVAILABLE` in the tooltip.
-- Error classes: connection-refused messages.
+Look for failing calls from checkout to payment and a falling payment
+request rate. When the whole window has passed without traffic, a
+previously busy payment service should remain reachable as Silent in
+Services. Check the alert badge even when there are no request samples.
+An idle streaming connection can outlive the outage. The evaluator uses
+the same duration filter for request counts, presence and fleet size.
+The map edge may disappear when no current spans connect the services.
 
 ---
 
@@ -393,21 +452,19 @@ scripts/flagd-set.sh adHighCpu on
 
 Variants: `off`, `on`.
 
-**Signal shape.** Unlike `adManualGc` which causes intermittent spikes,
-this keeps the ad service at high CPU continuously. The latency
-distribution **shifts right broadly** — p50, p95, and p99 all move up
-together (not bimodal).
+This flag consumes CPU continuously. Check the service's runtime CPU
+metrics against the preceding window. Available headroom affects how
+much latency changes.
 
-**Where it shows up:**
-- Home catalog: `ad` — chips on **all three** of rate / p95 / p99
-  (rate stays the same or slightly drops, p95 and p99 rise).
-- Service Detail: all three Duration lines (p50 / p95 / p99) rise
-  roughly in parallel — distinguishes this from `adManualGc` which
-  only moves p99.
+- Services must show **both p95 and p99 increases** on the `ad` row.
+  The checks use the product's comparison with the previous window.
+  A fast service can double its latency and still be under 3 ms.
+- Service details must plot request duration. Inspect p50 as well as
+  the tail to distinguish a broad slowdown from intermittent pauses.
 
 ---
 
-### 11. `emailMemoryLeak` — slow creep + eventual OOM
+### 11. `emailMemoryLeak` — gradual memory pressure
 
 ```bash
 scripts/flagd-set.sh emailMemoryLeak 100x
@@ -415,17 +472,16 @@ scripts/flagd-set.sh emailMemoryLeak 100x
 
 Variants: `off`, `1x`, `10x`, `100x`, `1000x`, `10000x`. Higher is faster.
 
-**Signal shape.** The email service leaks memory. Over time latency
-creeps up, then the pod eventually OOM-kills and restarts, which
-causes a short burst of errors. Then reset. At `1x` this takes hours;
-at `1000x` / `10000x` it takes minutes.
+Check duration and error charts on email, then compare individual
+instances where the service supplies instance identifiers. Use runtime
+memory and restart evidence when available. Request volume and memory
+limits affect whether this exercise produces a restart.
 
-**Where it shows up:**
-- Service Detail (`email`): slow upward drift on the Duration chart,
-  then a vertical spike on the Errors chart at restart time.
-- **Limitation**: there is no per-pod/per-instance breakdown, so if
-  only one pod is leaking and the others are fine, the aggregate looks
-  diluted. This is a roadmap item (per-instance view).
+The harness keeps the incident expectation visible. A rising p95 chip can
+appear well before an alert qualifies. The service latency rule requires
+at least 100 ms and three times the baseline, sufficient traffic and two
+bad evaluations. Check for a traffic loss or silence separately. Report
+subthreshold drift as such when reviewing a missed incident.
 
 ---
 
@@ -437,19 +493,18 @@ scripts/flagd-set.sh failedReadinessProbe on
 
 Variants: `off`, `on`.
 
-**Signal shape.** Kubernetes removes the `cart` pod from the Service
-endpoints because the readiness probe fails. Upstream callers get
-intermittent or total connection failures to cart. The root cause is
-in k8s events and kubelet logs, not in app traces.
+This [Kubernetes exercise](https://opentelemetry.io/docs/demo/feature-flags/)
+targets cart readiness. Check that the deployment probes the affected
+health endpoint. Established connections can keep working.
 
-**Where it shows up:**
-- Home catalog: cart row — error chip fires once failures propagate.
-- Error classes: upstream-side messages like "connection refused".
-- **Logs tab**: partial — if k8s events are in the dataset (they
-  usually aren't unless explicitly ingested), you'd see
-  "Readiness probe failed" lines. Otherwise there's no UI signal
-  for the root cause today. This is the most log-first scenario of
-  the set.
+The harness checks checkout client calls to cart using the RPC service
+or peer address. It needs at least three calls in each sample and at
+least two failed calls after activation. A pre-existing failure signature
+skips injection. Continued successful calls leave the case unscored.
+
+Look for failed requests on checkout in Services and the 3D map. Error
+classes can show connection failures on the caller. Confirm readiness
+with Kubernetes events or kubelet logs if available.
 
 ---
 

@@ -1,11 +1,13 @@
-import { positiveErrorRate, serviceCell } from '../serviceCells.js';
+import { activeAlertFor, issueFor, positiveErrorRate, serviceCell, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
+import { traceProbe } from '../exposure.js';
 
 const scenario: ScenarioDeclaration = {
   name: 'productCatalogFailure',
   flag: 'productCatalogFailure',
   variant: 'on',
   expectedService: 'product-catalog',
+  exposure: traceProbe('product'),
   expectsIncident: { label: 'productcatalog', signals: ['error_rate'] },
   telemetryWaitMs: 7 * 60_000,
   cooldownMs: 10 * 60_000,
@@ -13,7 +15,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'homeErrorClasses',
       page: 'services',
-      locator: '[class*="wrap"]:has(span:text-matches("^Error classes")) li:has-text("product-catalog")',
+      locator: serviceClass('product-catalog', 'errors'),
       assertion: 'countGt0',
       timeoutMs: 30_000,
     },
@@ -29,14 +31,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'overviewDetectedIssuesproductcatalog',
       page: 'overview',
-      locator: '[class*="wrap"]:has(span:text-matches("^Detected Issues")) a:has-text("product-catalog")',
+      locator: issueFor('product-catalog'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPageproductcatalogFiring',
+      surface: 'alertsPageproductcatalogActive',
       page: 'alerts',
-      locator: 'table tr:has-text("product-catalog"):is(:has-text("Firing"), :has-text("Pending"))',
+      locator: activeAlertFor('product-catalog'),
       assertion: 'countGt0',
       timeoutMs: 120_000,
     },
@@ -52,7 +54,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Why are there product-catalog errors in the last 15 minutes? Which product is affected?',
-    expectedRootCausePattern: 'product.catalog|OLJCESPC7Z|product.*id|GetProduct',
+    expectedRootCausePattern: /could not read block|input\/output error|disk (?:read|i\/o)|product catalog fail feature flag|product.specific failure/i.source,
     waitMs: 9 * 60_000,
   },
 };

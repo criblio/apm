@@ -20,13 +20,14 @@ import { getCurrentDataset } from '@criblio/app-utils/backend-state';
  */
 import { ALERT_EVENT_DATATYPE, generatedDatatypePredicate } from '../src/api/generatedEventContract.js';
 import type { KqlCheck, ScenarioDeclaration, SurfaceCheck } from './types.js';
+import { incidentFor } from './serviceCells.js';
 
 export function incidentSurfaceChecks(svc: string): SurfaceCheck[] {
   return [
     {
       surface: `incidentListed_${svc}`,
       page: 'alerts',
-      locator: `table tr:has-text("${svc}"):is(:has-text("Open"), :has-text("Investigating"), :has-text("Identified"))`,
+      locator: incidentFor(svc),
       assertion: 'countGt0',
       // The incident materializes ~6-8 min after the alert fires
       // (grouper +3 cycle → fold +4 → export). The Alerts page
@@ -43,7 +44,7 @@ export function incidentSurfaceChecks(svc: string): SurfaceCheck[] {
     {
       surface: `incidentPageMember_${svc}`,
       page: 'incident',
-      locator: `h2:has-text("Services") ~ * a:has-text("${svc}"), table a:has-text("${svc}")`,
+      locator: `h2:has-text("Services") ~ table a:text-is(${JSON.stringify(svc)})`,
       assertion: 'countGt0',
       timeoutMs: 30_000,
     },
@@ -71,7 +72,7 @@ export function incidentKqlChecks(
   return [
     {
       ...polling,
-      surface: `alertState${expected.label}Firing`,
+      surface: `alertState${expected.label}Active`,
       query: `${latest('criblapm__home_alerts')} | where toreal(_time) >= ${since} and ${signal} | project alert_status`,
       assertion: 'fieldMatches',
       field: 'alert_status',

@@ -31,9 +31,15 @@ export function printReport(result: RunResult): void {
   const line = '═'.repeat(width + 36);
   console.log(`\n${line}`);
   console.log(
-    ` Eval run ${result.runId}  Commit: ${result.commitSha.slice(0, 7)}  Pack: ${result.packVersion}`,
+    ` Eval run ${result.runId}  Commit: ${result.commitSha.slice(0, 7)}  Local package: ${result.packVersion}`,
   );
   console.log(` Duration: ${fmtDuration(result.durationMs)}`);
+  console.log(` Installed APM: ${result.installed ?? 'unverified'}`);
+  if (result.ui) {
+    console.log(` UI checks passed: ${result.ui.filter(s => s.detected).length}/${result.ui.length}`);
+    for (const item of result.ui.filter(s => !s.detected)) console.log(`  ✗ ${item.surface} — ${item.error}`);
+    if (!result.scenarios.length && !result.unscored.length) return;
+  }
   console.log(line);
   console.log('');
   console.log(
@@ -49,6 +55,13 @@ export function printReport(result: RunResult): void {
     );
   }
 
+  for (const scenario of result.scenarios) {
+    for (const check of scenario.surfaces) {
+      if (check.lateAfterMs) console.log(
+        ` Late detection — ${scenario.name} / ${check.surface} missed initially, verified ${fmtDuration(check.lateAfterMs)} after activation`,
+      );
+    }
+  }
   for (const skipped of result.unscored) console.log(` Unscored — ${skipped}`);
   if (!result.scenarios.length) {
     console.log(' No eligible scenarios. No score.');
@@ -76,7 +89,7 @@ export function printReport(result: RunResult): void {
       }
       if (s.investigator && !s.investigator.mentionsRootCause) {
         console.log(
-          `    ✗ investigator — ${s.investigator.completed ? 'conclusion did not match the expected pattern' : 'no conclusion'}`,
+          `    ✗ investigator — ${s.investigator.completed ? 'conclusion did not match the expected pattern' : s.investigator.failure ?? 'no conclusion'}`,
         );
       }
       console.log('');

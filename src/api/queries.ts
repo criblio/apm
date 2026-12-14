@@ -487,19 +487,29 @@ export function serviceSummary(service?: string, opts?: QueryOpts): string {
     | sort by requests desc`;
 }
 
-// Share the denominator, duration cap and actionable-error population across
-// both alert windows. Filter idle streams before counting the numerator too.
-function alertWindow(): string {
-  const duration = `dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0`;
-  // The personal trace display toggle must not change shared alert definitions.
-  const cap = streamFilterSpanKqlClause(true);
+// The personal trace display toggle must not change shared alert definitions.
+const alertDuration = `dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0`;
+const alertSpanCap = streamFilterSpanKqlClause(true);
+
+// Presence, including the fleet outage guard, must use the same eligible
+// spans as the evaluator. Otherwise a service emitting only idle streams
+// falls out of both the request counts and the missing-service rows.
+function alertPresence(): string {
   return `${spansBase()}
-    | extend svc=tostring(resource.attributes['service.name']), ${duration},
+            | extend svc=tostring(resource.attributes['service.name']), ${alertDuration}
+            ${alertSpanCap}
+            | summarize n=count() by svc`;
+}
+
+// Filter idle streams before counting both requests and actionable errors.
+function alertWindow(): string {
+  return `${spansBase()}
+    | extend svc=tostring(resource.attributes['service.name']), ${alertDuration},
              is_error=(tostring(status.code)=="2")
-    ${cap}
+    ${alertSpanCap}
     | summarize samples=count(), raw_errors=countif(is_error), window_p95=percentile(dur_us, 95) by svc
     | join kind=leftouter (
-        ${filteredErrorsBranch(`| extend ${duration} ${cap}`)}
+        ${filteredErrorsBranch(`| extend ${alertDuration} ${alertSpanCap}`)}
       ) on svc
     | extend actionable=coalesce(filtered_errors, tolong(0))`;
 }
@@ -642,9 +652,7 @@ export function alertEvaluator(): string {
           ) on jobId
         | extend svc=tostring(svc)
         | join kind=leftanti (
-            ${spansBase()}
-            | extend svc=tostring(resource.attributes['service.name'])
-            | summarize n=count() by svc
+            ${alertPresence()}
           ) on svc
         | summarize n_rows=count() by svc
         | extend jkey=1
@@ -664,9 +672,7 @@ export function alertEvaluator(): string {
             | summarize baseline_n=dcount(tostring(svc)) by jkey
           ) on jkey
         | join kind=inner (
-            ${spansBase()}
-            | extend svc=tostring(resource.attributes['service.name'])
-            | summarize n=count() by svc
+            ${alertPresence()}
             | extend jkey=1
             | summarize current_n=dcount(svc) by jkey
           ) on jkey
@@ -820,6 +826,9 @@ export function alertEvaluator(): string {
               fire_count, consecutive_bad, consecutive_good
     | export tee=true to search "${quoteDataset()}"`;
 }
+
+/** Reaching this cap can leave newer transitions out of the seven-day rollup. */
+export const ALERT_HISTORY_ROLLUP_LIMIT = 2000;
 
 /** Transition history, deduplicated by stable event ID with legacy dual-read. */
 export function alertHistory(
@@ -1725,7 +1734,7 @@ export function rawSlowestTraces(limit: number = 500): string {
  * (not per span), bounded by the time window — small enough to dodge
  * the Cribl KQL join-truncation behavior we hit during Phase 0.
  */
-export function rawRecentErrorSpans(limit: number = 300, opts?: QueryOpts): string {
+export function rawRecentErrorSpans(limit: number = 300, opts?: QueryOpts, service?: string): string {
   const safeLimit = kqlInteger(limit, { min: 1, max: 10_000 });
   // Predicate pushed BEFORE the extend block — the accelerated
   // `status_code` column filters out ~99% of spans before any
@@ -1738,7 +1747,7 @@ export function rawRecentErrorSpans(limit: number = 300, opts?: QueryOpts): stri
              msg=tostring(status.message),
              http_status=${HTTP_STATUS},
              grpc_status=toint(attributes['rpc.grpc.status_code']),
-             sid=tostring(span_id)
+             sid=tostring(span_id)${service ? `\n    | where svc == ${kqlStringLiteral(service)}` : ''}
     | sort by _time desc
     | limit ${safeLimit}
     | project _time, svc, name, span_kind, http_status, grpc_status, msg, trace_id, sid

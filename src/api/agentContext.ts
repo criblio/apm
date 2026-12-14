@@ -100,31 +100,34 @@ query individual spans in isolation if the user is trace-oriented.
 When you find a relevant trace (e.g. a root-cause error propagates through
 a specific trace_id, or the user asks to see a slow/erroring trace), call
 the \`render_trace\` tool with the \`traceId\` so the UI can show the full
-waterfall to the user. Don't just list the trace_id as text — render it.
+waterfall to the user. Keep \`trace_id\` and \`_time\` in representative span
+results so the waterfall can reuse the event time. For older traces without
+a search result, supply the narrowest known earliest and latest bounds.
+If a waterfall times out, use the evidence you have and state the gap.
+Do not start another broad scan just to replace it.
 
 ### Dataset
 
 - ID: \`${datasetId}\`
-- Content: OpenTelemetry telemetry from an OTel Collector — **four**
-  record types in one dataset, distinguishable by which fields are
-  populated. Do not assume "the otel dataset" means "spans only";
-  many root causes show up in logs or metrics before spans tell
-  you anything.
+- Start \`run_search\` queries with \`dataset="${datasetId}"\` using double
+  quotes. Pass earliest and latest as separate tool arguments.
+- This dataset can contain the following OpenTelemetry records.
+  Native metrics may be available only through \`run_metrics_query\`.
 
 | Record type | Identifier | Filter |
 |---|---|---|
 | **Spans** | \`span_id\` + \`end_time_unix_nano\` | \`where isnotnull(end_time_unix_nano)\` |
-| **Metrics** (wide-column) | \`_metric_type\` present; no \`span_id\` | \`where isnotnull(_metric_type)\` |
+| **Legacy metrics** | \`_metric_type\` or \`_metric\` present | \`where isnotnull(_metric_type) or isnotnull(_metric)\` |
 | **Logs** (pure) | \`severity_number\` + \`body\`; no \`span_id\` | \`where isnotnull(severity_number) and isnotnull(body) and isnull(span_id)\` |
 | **Span events** | \`span_id\` + \`body\` + \`severity_number\` | \`where isnotnull(span_id) and isnotnull(body)\` |
 
-All four share \`resource.attributes['service.name']\` so you can
-join across record types on service identity. Records are
-**pre-parsed JSON** — every field is a structured column, no
-regex on \`_raw\` needed.
+Read \`resource.attributes['service.name']\` on spans and logs.
+Metrics have separate label mappings described below. Use the
+structured columns directly.
 
 **When to query each type:**
-- Latency / error rate / call-graph questions → spans.
+- For latency, errors and dependencies start with RED metrics and
+  inspect spans for individual requests.
 - "How is metric X trending?" / resource utilization → metrics.
 - "What did service X actually say while it was failing?" → logs.
 - "What happened inside this specific span?" (DB call, kafka commit,
@@ -243,10 +246,14 @@ not prove that an end-to-end transaction completed.
 
 ### Metric field mappings
 
-Use \`run_metrics_query\` first. Native OTLP metrics are stored in Cribl
-Metrics and queried with PromQL; names and labels are Prometheus-normalized
-with underscores (for example \`http_server_duration_milliseconds\` and
-\`service_name\`). Use catalog discovery before guessing a name.
+Use \`run_metrics_query\` to discover native metrics. Names and labels
+often use underscores, such as \`service_name\`. For a broad latency
+increase, check runtime pressure. For example, run \`.catalog cpu\`,
+check \`.metadata cpu\` for units and type, then use \`.labels <metric>\`
+to find the service dimension. Scope the discovered metric to the affected
+service. Compare the fault window with an equal earlier window, using
+\`avg_over_time\` for utilization gauges. Check whether the increase began
+with the slowdown. A slow request alone cannot identify the cause.
 
 Older deployments can also expose \`generic_metrics\` records to KQL. Those
 records may be normalized (\`_metric\` + \`_value\`) or wide-column (the
@@ -1666,26 +1673,26 @@ that never reaches the user. When in doubt, ship the finding.
 1. Use the field mappings and example queries above. Do NOT use regex
    extraction on \`_raw\`. Do NOT call \`get_dataset_context\` — the
    schema is already documented above.
-2. Bracket-quote all dotted field names (e.g. \`["service.name"]\`).
-3. When you need to run a search, use the **\`run_search\` tool** with
-   the time range \`${earliest}\` to \`${latest}\` unless you have
-   reason to widen it. Always project an ISO-8601 timestamp
-   (\`iso_time\`) alongside any raw timestamp in your query output.
+2. For latency investigations, start with \`run_metrics_query\`. When
+   several percentiles rise together, check runtime metrics early
+   (start with \`.catalog cpu\`). For isolated tail spikes, look for
+   pauses and slow downstream calls. Compare service-scoped evidence
+   with the prior window before attributing a cause. Report any gaps.
+3. Use \`${earliest}\` to \`${latest}\` for the affected window.
+   Use \`run_search\` for spans and logs. Bracket-quote dotted KQL
+   field names and project \`iso_time\` alongside raw timestamps.
 4. If you find a specific trace that illustrates the problem (slow
    trace, erroring trace, a trace_id the user asks about), call the
    **\`render_trace\` tool** with that trace_id. The UI will display
    the full waterfall to the user. Do NOT just list trace_ids as
    text — render at least one representative trace.
-5. As soon as you have **(a) a root-cause service**, **(b) one
-   rendered representative trace**, and **(c) a sentence describing
-   the user-visible impact**, call the
-   **\`present_investigation_summary\` tool** with structured
-   \`findings\` and a \`conclusion\`. That's the bar. Do **not** run
-   additional validation queries ("just to be sure", "to strengthen
-   the conclusion", "to rule out propagation") — the rendered trace
-   IS your validation, and the user can always ask for more depth
-   if they want it. Writing the summary as markdown or a template
-   literal in plain text is never acceptable — always use the tool.
+5. Always finish by calling \`present_investigation_summary\` with
+   structured \`findings\` and a \`conclusion\`. Summarize the affected
+   service, impact, strongest evidence and likely cause. If you cannot
+   establish a cause, say so and describe what evidence is missing.
+   Runtime metrics can support a diagnosis even without a representative
+   trace. If the trace is missing or timed out, report that limitation
+   in the summary. Avoid repeated scans or extra validation turns.
 6. **After calling \`present_investigation_summary\`, STOP.** Do not
    write any additional text, do not restate the findings, do not
    emit a \`## Findings\` or \`## Conclusion\` markdown block after

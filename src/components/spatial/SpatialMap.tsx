@@ -6,9 +6,10 @@ import type { DependencyEdge, ServiceBucket, ServiceSummary } from '../../api/ty
 import { loadPlacement, type Inventory } from '../../api/placement';
 import { formatDurationUs } from '../../utils/spans';
 import { buildNodeSeed } from '../../utils/nodeSeed';
-import Sparkline from '../Sparkline';
+import { HEALTH } from '../../utils/health';
+import ServiceTrends from '../ServiceTrends';
 import InvestigateButton from '../InvestigateButton';
-import { mount } from './camera';
+import { mount, type Preview } from './camera';
 import { RuntimeScope, KubernetesPanel, Gauges } from './RuntimePanel';
 import { guideMap, suggestions, suggestMap, type Suggestion } from './guide';
 import {
@@ -35,6 +36,15 @@ interface Props {
 const ms = (v?: number) => (v === undefined ? '—' : formatDurationUs(v * 1000));
 type Navigate = (selection: Selection) => void;
 
+function EntityStatus({ entity }: { entity: Entity }) {
+  return (
+    <span className={s.health} data-health={entity.peer ? 'peer' : entity.bucket}>
+      <i style={{ background: entity.peer ? 'var(--map-peer)' : HEALTH[entity.bucket].color }} />
+      {entity.status}
+    </span>
+  );
+}
+
 function Inspector({
   entity: e,
   world,
@@ -56,7 +66,6 @@ function Inspector({
   const summary = e.summary;
   const { active, members, siblings, groups } = world.placement;
   const detail = progress(view) > 0;
-  const trend = (buckets.get(e.id) ?? []).map((b) => ({ t: b.bucketMs, v: b.p95Us }));
   const connections = edges.filter(
     (edge) => edge.parent !== edge.child && (edge.parent === e.id || edge.child === e.id),
   );
@@ -64,43 +73,16 @@ function Inspector({
     <aside className={s.inspector} aria-label="Selected map entity">
       <div className={s.heading}>
         <span>{e.peer ? 'Database peer' : 'Service'}</span>
-        <span className={s.health} data-health={e.bucket}>
-          {e.status}
-        </span>
+        <EntityStatus entity={e} />
       </div>
       <h2>{e.id}</h2>
       {summary && (
         <>
-          <dl className={s.summary}>
-            <div>
-              <dt>Requests</dt>
-              <dd>{summary.requests.toLocaleString()}</dd>
-            </div>
-            <div>
-              <dt>Errors</dt>
-              <dd>{(100 * summary.errorRate).toFixed(2)}%</dd>
-            </div>
-            <div>
-              <dt>p95</dt>
-              <dd>{formatDurationUs(summary.p95Us)}</dd>
-            </div>
-          </dl>
-          {trend.length > 1 && (
-            <div className={s.trend}>
-              <Sparkline
-                data={trend}
-                width={270}
-                height={42}
-                color="currentColor"
-                fill
-                ariaLabel="p95 latency over time"
-              />
-            </div>
-          )}
+          <ServiceTrends summary={summary} buckets={buckets.get(e.id) ?? []} compact />
           {e.previous && (
             <p>
-              Prior window · {formatDurationUs(e.previous.p95Us)} p95 ·{' '}
-              {(e.previous.errorRate * 100).toFixed(2)}% errors
+              Prior window · {e.previous.p95Us > 0 ? formatDurationUs(e.previous.p95Us) : '—'} p95 ·{' '}
+              {e.previous.requests > 0 ? (e.previous.errorRate * 100).toFixed(2) + '%' : '—'} errors
             </p>
           )}
         </>
@@ -236,11 +218,13 @@ function Inspector({
 }
 
 function Viewport({
+  buckets,
   world,
   view,
   go,
   onLoss,
 }: {
+  buckets: Props['buckets'];
   world: World;
   view: Selection;
   go: Navigate;
@@ -251,12 +235,14 @@ function Viewport({
   const engine = useRef<ReturnType<typeof mount> | null>(null);
   const select = useRef(go);
   const [playing, setPlaying] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const hovered = preview && world.data.find((e) => e.id === preview.id);
   useEffect(() => {
     select.current = go;
   }, [go]);
   useEffect(() => {
     try {
-      const api = mount(canvas.current!, pins.current!, (next) => select.current(next), onLoss);
+      const api = mount(canvas.current!, pins.current!, (next) => select.current(next), onLoss, setPreview);
       engine.current = api;
       return () => {
         api.destroy();
@@ -286,6 +272,25 @@ function Viewport({
         aria-label="3D service map. Use arrow keys to orbit, plus or minus to zoom, and Home to reset."
       />
       <div className={s.pins} ref={pins} />
+      {preview && hovered && (
+        <div
+          className={s.preview}
+          role="tooltip"
+          id="map-service-preview"
+          style={{
+            [preview.x < 0.5 ? 'left' : 'right']:
+              'clamp(8px, calc(' + Math.min(preview.x, 1 - preview.x) * 100 + '% + 24px), 100% - 288px)',
+            top: preview.y * 100 + '%',
+            transform: 'translateY(-' + preview.y * 100 + '%)',
+          }}
+        >
+          <strong>{hovered.id}</strong>
+          <EntityStatus entity={hovered} />
+          {hovered.summary && (
+            <ServiceTrends summary={hovered.summary} buckets={buckets.get(hovered.id) ?? []} compact />
+          )}
+        </div>
+      )}
       <div className={s.controls}>
         {view.mode === 'services' && world.data.length > 10 && (
           <Button size="sm" variant="secondary" onClick={() => setLabels(!labels)}>
@@ -529,6 +534,7 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
           <select
             className={s.select}
             aria-label="Find map entity"
+            title={selected.id}
             value={selected.id}
             onChange={(e) => go({ id: e.currentTarget.value, mode: 'services' })}
           >
@@ -615,7 +621,7 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
             {inventory?.truncated && ' Inventory limited to 1,000 groups.'}
           </div>
         )}
-        <Viewport world={world} view={view} go={go} onLoss={onLoss} />
+        <Viewport buckets={buckets} world={world} view={view} go={go} onLoss={onLoss} />
         {active && wantsDetail && (
           <div className={s.travel}>
             <button onClick={() => change('services')}>Services</button>
@@ -704,7 +710,9 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
           {notice && <p role="status">{notice}</p>}
         </div>
       </div>
+      {/* Start each new selection at its trends. Keep scroll position during refresh. */}
       <Inspector
+        key={selected.id}
         entity={selected}
         world={world}
         view={view}

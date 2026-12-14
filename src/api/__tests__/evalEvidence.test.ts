@@ -1,12 +1,59 @@
 import { setCurrentDataset } from '@criblio/app-utils/backend-state';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { nativeMetrics, type nodeCatalog } from '../../../eval/nativeMetrics';
 import { risingTrend } from '../../../eval/scenarios/leakFingerprint';
 import { incidentKqlChecks } from '../../../eval/incidentChecks';
 import payment from '../../../eval/scenarios/paymentUnreachable';
+import { lateAlertChecks } from '../../../eval/engine';
+import type { ScenarioDeclaration } from '../../../eval/types';
+
+it('rejects an Investigator conclusion that simply repeats the scenario prompt', () => {
+  const cases = import.meta.glob<{ default: ScenarioDeclaration }>('../../../eval/scenarios/*.ts', { eager: true });
+  expect(Object.keys(cases).length).toBeGreaterThan(0);
+  for (const { default: { name, investigator } } of Object.values(cases)) {
+    if (!investigator) continue;
+    expect(investigator.prompt, name).not.toMatch(new RegExp(investigator.expectedRootCausePattern, 'i'));
+  }
+});
+
+it('rechecks only early alert misses once the matching transition exists', () => {
+  const misses = payment.surfaceChecks.map(({ surface }) => ({ surface, detected: false, latencyMs: 30 }));
+  expect(lateAlertChecks(payment, misses)).toEqual([]);
+  const results = [...misses, { surface: 'alertHistorypaymentFired', detected: true, latencyMs: 50 }];
+  expect(lateAlertChecks(payment, results).map(c => c.page).sort()).toEqual(['alerts', 'overview', 'serviceDetail']);
+  expect(lateAlertChecks(payment, results.map(r => ({ ...r, error: 'navigation failed' })))).toEqual([]);
+  expect(lateAlertChecks(payment, results.map(r => ({ ...r, detected: true })))).toEqual([]);
+});
+
+it('revisits a missing incident row only after a fresh firing, incident event and fold row', () => {
+  const proof = ['alertHistorypaymentFired', 'incidentEvents_payment', 'incidentFoldRow_payment']
+    .map(surface => ({ surface, detected: true, latencyMs: 10 }));
+  const miss = { surface: 'incidentListed_payment', detected: false, latencyMs: 20 };
+  for (const item of proof) {
+    expect(lateAlertChecks(payment, [miss, ...proof.filter(row => row !== item)])).toEqual([]);
+  }
+  expect(lateAlertChecks(payment, [...proof, miss]).map(c => c.surface)).toEqual([miss.surface]);
+  expect(lateAlertChecks(payment, [...proof, { ...miss, detected: true }])).toEqual([]);
+  expect(lateAlertChecks(payment, [...proof, { ...miss, error: 'navigation failed' }])).toEqual([]);
+});
+
+it('includes active and idle metric names once and never interprets a failed catalog as empty', async () => {
+  const metadata = vi.fn().mockResolvedValue([{ name: 'both' }, { name: 'idle' }]);
+  const summary = vi.fn().mockResolvedValue({ rows: [{ name: 'both' }, { name: 'active' }] });
+  const catalog = { metadata, summary } as unknown as ReturnType<typeof nodeCatalog>;
+  expect(await nativeMetrics(catalog)).toEqual(['both', 'idle', 'active']);
+  metadata.mockRejectedValue(new Error('denied'));
+  expect(await nativeMetrics(catalog)).toEqual(['both', 'active']);
+  summary.mockRejectedValue(new Error('failed'));
+  await expect(nativeMetrics(catalog)).rejects.toThrow('denied');
+});
 
 it('requires fresh, signal-specific evidence for each injection', () => {
   setCurrentDataset('other_data');
   const checks = incidentKqlChecks('payment', payment.expectsIncident!, 1234567);
+  expect(checks[0].surface).toBe('alertStatepaymentActive');
+  expect('pending').toMatch(new RegExp(checks[0].pattern!));
+  expect(checks[1].query).toContain('event_type == "firing"');
   for (const { query } of checks) expect(query).toContain('>= 1234.567');
   for (const { query } of checks.slice(0, 2)) {
     expect(query).toContain('signal_type in ("silent", "traffic_drop")');

@@ -20,7 +20,7 @@ export interface HealthInfo {
   label: string;
 }
 
-const HEALTH: Record<HealthBucket, { color: string; label: string }> = {
+export const HEALTH: Readonly<Record<HealthBucket, { color: string; label: string }>> = {
   healthy: { color: '#10b981', label: 'Healthy (0 errors)' },
   watch: { color: '#eab308', label: 'Errors observed' },
   warn: { color: '#f59e0b', label: 'Elevated error rate' },

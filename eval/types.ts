@@ -2,8 +2,10 @@ export interface SurfaceCheck {
   surface: string;
   /** `incident` navigates Alerts → the incident row containing the
    * scenario's expectedService → its drill-in page (P4.4). */
-  page: 'home' | 'overview' | 'services' | 'serviceDetail' | 'systemArch' | 'metrics' | 'alerts' | 'errors' | 'incident';
+  page: 'home' | 'overview' | 'services' | 'serviceDetail' | 'serviceErrors' | 'serviceTraces' | 'systemArch' | 'metrics' | 'alerts' | 'errors' | 'incident';
   locator: string;
+  /** Native label to select before evaluating the returned series. */
+  groupBy?: string;
   assertion: 'visible' | 'countGt0' | 'textMatches';
   pattern?: string;
   timeoutMs: number;
@@ -64,6 +66,8 @@ export interface SurfaceResult {
   surface: string;
   detected: boolean;
   latencyMs: number;
+  /** First pass missed. The same check passed after verified firing or metric recovery. */
+  lateAfterMs?: number;
   error?: string;
 }
 
@@ -71,6 +75,8 @@ export interface InvestigatorResult {
   completed: boolean;
   mentionsRootCause: boolean;
   score: number;
+  /** Fixed categories only. The transcript and raw errors may contain private data. */
+  failure?: 'AI session expired' | 'Investigator error' | 'missing summary' | 'timeout' | 'unavailable' | 'read failed';
 }
 
 export interface ScenarioResult {
@@ -85,7 +91,9 @@ export interface RunResult {
   runId: string;
   commitSha: string;
   packVersion: string;
+  installed?: string;
   scenarios: ScenarioResult[];
+  ui?: SurfaceResult[];
   meanScore: number;
   unscored: string[];
   durationMs: number;

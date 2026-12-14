@@ -1,4 +1,4 @@
-import { percentOrMore, serviceCell } from '../serviceCells.js';
+import { activeAlertFor, issueFor, percentOrMore, serviceCell, serviceChart } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -14,7 +14,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'overviewDetectedIssuesPayment',
       page: 'overview',
-      locator: 'a:has-text("payment")',
+      locator: issueFor('payment'),
       assertion: 'countGt0',
       timeoutMs: 30_000,
     },
@@ -31,15 +31,15 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'errorsPagePayment',
       page: 'errors',
-      locator: 'table tr:has-text("payment")',
+      locator: 'table tbody tr td a:text-is("payment")',
       assertion: 'countGt0',
       timeoutMs: 30_000,
     },
     // Alerts page — payment firing
     {
-      surface: 'alertsPagePaymentFiring',
+      surface: 'alertsPagePaymentActive',
       page: 'alerts',
-      locator: 'table tr:has-text("payment"):is(:has-text("Firing"), :has-text("Pending"))',
+      locator: activeAlertFor('payment'),
       assertion: 'countGt0',
       timeoutMs: 120_000,
     },
@@ -47,7 +47,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'svcDetailErrorsChart',
       page: 'serviceDetail',
-      locator: 'text=Errors',
+      locator: serviceChart('Error rate'),
       assertion: 'visible',
       timeoutMs: 30_000,
     },
@@ -62,7 +62,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Why are there payment service errors in the last 15 minutes? Summarise root cause.',
-    expectedRootCausePattern: 'payment.*error|charge.*fail|invalid.*token',
+    expectedRootCausePattern: /\bcharge\b|invalid.*token|paymentFailure/i.source,
     waitMs: 9 * 60_000,
   },
 };
