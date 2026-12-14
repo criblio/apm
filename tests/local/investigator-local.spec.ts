@@ -88,6 +88,21 @@ test('Copilot keeps the waterfall and retries only a disconnected reply', async 
   await composer.press('Enter');
   await expect(page.getByText('The evidence is intact.')).toBeVisible();
   await expect(page.getByText('GET orders', { exact: true })).toBeVisible();
+  await expect(page.getByText('dataset="otel" | project trace_id, iso_time', { exact: true })).toBeVisible();
+  await expect(page.getByText(/-1h to now · 1 row ·/)).toBeVisible();
+  const axis = page.getByRole('group', { name: 'Elapsed time' });
+  const ticks = await axis.locator(':scope > :visible').evaluateAll(labels =>
+    labels.map(label => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const { left, right } = range.getBoundingClientRect();
+      return { left, right, lines: range.getClientRects().length };
+    }));
+  expect(ticks.length).toBeGreaterThanOrEqual(2);
+  for (const [index, tick] of ticks.entries()) {
+    expect(tick.lines).toBe(1);
+    if (index > 0) expect(tick.left).toBeGreaterThan(ticks[index - 1].right);
+  }
   await expect(page.getByText(/query must use an explicit|network error|Failed to fetch/)).toHaveCount(0);
   expect(requests).toHaveLength(4);
   expect(requests[2]).toContain('Spans: 1');

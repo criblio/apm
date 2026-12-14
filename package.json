@@ -1,7 +1,7 @@
 {
   "name": "apm",
   "private": true,
-  "version": "0.20.3",
+  "version": "0.20.4",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -29,7 +29,7 @@
     "@capra/core": "^1.24.1",
     "@capra/icons": "^1.11.2",
     "@capra/theme": "^2.0.2",
-    "@criblio/app-utils": "^0.13.5",
+    "@criblio/app-utils": "^0.13.6",
     "d3-array": "^3.2.4",
     "d3-force": "^3.0.0",
     "d3-scale": "^4.0.2",
