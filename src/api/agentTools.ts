@@ -19,11 +19,12 @@ import {
   createRunMetricsQueryTool,
   executeCommonToolCall,
   parseArgs,
+  type RunSearchUi,
   type ToolCallInvocation,
   type ToolExecutionResult,
 } from '@criblio/app-utils/agent-tools';
 import type { MetricsTransport } from '@criblio/app-utils/metrics';
-import { assertReadOnlyKql } from './kqlSafety';
+import { assertReadOnlyKql, kqlTime, kqlTraceId } from './kqlSafety';
 import { getTrace } from './search';
 import { browserSearchClient, type SearchClient } from './searchClient';
 import type { JaegerTrace } from './types';
@@ -51,6 +52,36 @@ export type RenderTraceUi = {
 interface RenderTraceArgs {
   traceId: string;
   description?: string;
+  earliest?: string | number;
+  latest?: string | number;
+}
+
+type TraceWindow = Pick<RunSearchUi, 'earliest' | 'latest'> & { sampled?: boolean };
+const TRACE_MARGIN_MS = 5 * 60_000;
+
+function sampleTimeMs(row: Record<string, unknown>): number {
+  const time = Number(row._time);
+  if (time > 0) return time < 1e11 ? time * 1000 : time;
+  const iso = row.iso_time ?? row.start_iso;
+  if (typeof iso === 'string') return Date.parse(iso);
+  return Number(row.start_time_unix_nano) / 1e6;
+}
+
+// Leave room for parents and children on either side of the sampled
+// span. A fixed timestamp also avoids a moving relative window losing
+// the trace while the agent reasons about earlier results.
+function traceWindow(row: Record<string, unknown>, search: RunSearchUi, previous?: TraceWindow): TraceWindow {
+  const ms = sampleTimeMs(row);
+  if (Number.isFinite(ms) && ms >= 1e12 && ms < 1e13) {
+    const start = Math.floor(ms) - TRACE_MARGIN_MS;
+    const end = Math.ceil(ms) + TRACE_MARGIN_MS;
+    return {
+      earliest: String(previous?.sampled ? Math.min(Number(previous.earliest), start) : start),
+      latest: String(previous?.sampled ? Math.max(Number(previous.latest), end) : end),
+      sampled: true,
+    };
+  }
+  return previous ?? { earliest: search.earliest, latest: search.latest };
 }
 
 /**
@@ -109,9 +140,11 @@ export function requiresApproval(): boolean {
 async function renderTraceTool(
   args: RenderTraceArgs,
   client: SearchClient,
+  hint: TraceWindow | undefined,
+  signal?: AbortSignal,
 ): Promise<{ content: string; ui: RenderTraceUi }> {
-  const traceId = (args.traceId || '').trim();
-  const description = args.description ?? '';
+  const traceId = typeof args.traceId === 'string' ? args.traceId.trim() : '';
+  const description = typeof args.description === 'string' ? args.description : '';
   if (!traceId) {
     const ui: RenderTraceUi = {
       kind: 'trace',
@@ -126,19 +159,19 @@ async function renderTraceTool(
   }
 
   try {
-    // Widen to -24h here — traces can extend beyond the caller's
-    // investigation window, and the trace lookup is cheap enough
-    // to make the wider scan worth it for a single trace.
-    const trace = await getTrace(traceId, '-24h', 'now', client);
+    const bounds = args.earliest != null || args.latest != null ? args : hint;
+    const earliest = kqlTime(bounds?.earliest ?? '-1h');
+    const latest = kqlTime(bounds?.latest ?? 'now');
+    const trace = await getTrace(kqlTraceId(traceId), earliest, latest, client, signal);
     if (!trace) {
       const ui: RenderTraceUi = {
         kind: 'trace',
         traceId,
         description,
-        error: 'Trace not found',
+        error: `Trace not found between ${earliest} and ${latest}`,
       };
       return {
-        content: `Trace ${traceId} was not found in the last 24 hours. It may have expired from the dataset retention window, or the id may be wrong.`,
+        content: `Trace ${traceId} was not found between ${earliest} and ${latest}. Check the ID and event time before retrying with explicit bounds.`,
         ui,
       };
     }
@@ -177,7 +210,7 @@ async function renderTraceTool(
       error: msg,
     };
     return {
-      content: `render_trace failed for ${traceId}: ${msg}`,
+      content: `render_trace failed for ${traceId}: ${msg}. Continue with existing evidence and explain the missing waterfall.`,
       ui,
     };
   }
@@ -197,9 +230,12 @@ async function renderTraceTool(
 export function createApmToolExecutors(deps: ApmToolExecutorDeps = {}): ApmToolExecutors {
   const client = deps.client ?? browserSearchClient;
   const dataset = deps.dataset ?? (() => getCurrentDataset());
+  // The shared loop owns a unique signal for each investigation. Never
+  // reuse hints across runs or datasets, or retain the response rows.
+  const windows = new WeakMap<AbortSignal, Map<string, TraceWindow>>();
 
   const runSearchTool = createRunSearchTool({
-    runQuery: (kql, earliest, latest, limit) => client.runQuery(kql, earliest, latest, limit),
+    runQuery: (...args) => client.runQuery(...args),
     assertSafe: (query, allowedDatasets) => assertReadOnlyKql(query, allowedDatasets),
     datasetId: dataset,
   });
@@ -219,15 +255,30 @@ export function createApmToolExecutors(deps: ApmToolExecutorDeps = {}): ApmToolE
     signal?: AbortSignal,
   ): Promise<ToolExecutionResult> {
     switch (call.name) {
-      case 'run_search':
-        return runSearchTool(call, signal);
+      case 'run_search': {
+        const scope = dataset();
+        const result = await runSearchTool(call, signal);
+        if (signal && !signal.aborted && result.ui?.kind === 'search') {
+          const search = result.ui as RunSearchUi;
+          const hints = windows.get(signal) ?? new Map<string, TraceWindow>();
+          for (const row of search.rows) {
+            if (typeof row.trace_id !== 'string') continue;
+            const key = scope + ':' + row.trace_id.toLowerCase();
+            hints.set(key, traceWindow(row, search, hints.get(key)));
+          }
+          windows.set(signal, hints);
+        }
+        return result;
+      }
 
       case 'run_metrics_query':
         return runMetricsQueryTool(call, signal);
 
       case 'render_trace': {
         const args = parseArgs<RenderTraceArgs>(call.arguments);
-        const { content, ui } = await renderTraceTool(args, client);
+        const id = typeof args.traceId === 'string' ? args.traceId.trim().toLowerCase() : '';
+        const hint = signal && windows.get(signal)?.get(dataset() + ':' + id);
+        const { content, ui } = await renderTraceTool(args, client, hint, signal);
         return { id: call.id, name: call.name, content, ui };
       }
 

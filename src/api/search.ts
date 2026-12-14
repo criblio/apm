@@ -129,13 +129,17 @@ export async function getTrace(
   earliest = '-1h',
   latest = 'now',
   client: SearchClient = browserSearchClient,
+  signal?: AbortSignal,
 ): Promise<JaegerTrace | null> {
+  signal?.throwIfAborted();
   const flatFields = await client.flatFields();
+  signal?.throwIfAborted();
   const rows = await client.runQuery(
     Q.traceSpans([traceId], { flatFields }),
     earliest,
     latest,
     10000,
+    signal,
   );
   const traces = toJaegerTraces(rows);
   return traces[0] ?? null;

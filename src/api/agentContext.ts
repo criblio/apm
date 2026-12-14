@@ -100,11 +100,17 @@ query individual spans in isolation if the user is trace-oriented.
 When you find a relevant trace (e.g. a root-cause error propagates through
 a specific trace_id, or the user asks to see a slow/erroring trace), call
 the \`render_trace\` tool with the \`traceId\` so the UI can show the full
-waterfall to the user. Don't just list the trace_id as text — render it.
+waterfall to the user. Keep \`trace_id\` and \`_time\` in representative span
+results so the waterfall can reuse the event time. For older traces without
+a search result, supply the narrowest known earliest and latest bounds.
+If a waterfall times out, use the evidence you have and state the gap.
+Do not start another broad scan just to replace it.
 
 ### Dataset
 
 - ID: \`${datasetId}\`
+- Start \`run_search\` queries with \`dataset="${datasetId}"\` using double
+  quotes. Pass earliest and latest as separate tool arguments.
 - Content: OpenTelemetry telemetry from an OTel Collector — **four**
   record types in one dataset, distinguishable by which fields are
   populated. Do not assume "the otel dataset" means "spans only";

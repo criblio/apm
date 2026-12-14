@@ -19,6 +19,7 @@
  * the optional trailing `client` parameters.
  */
 import { runQuery } from './cribl';
+import { currentQuerySignal } from './queryGeneration';
 import { flatFieldsAvailable } from './featureDetect';
 import { listServiceSummariesViaMetrics } from './metricsPanels';
 import { getMetricsRead } from './metricsRead';
@@ -31,6 +32,7 @@ export interface SearchClient {
     earliest: string,
     latest: string,
     limit?: number,
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>[]>;
 
   /** Whether the dataset's flattened acceleration fields
@@ -56,7 +58,11 @@ export interface SearchClient {
 /** The browser implementation: the iframe-proxied query runner and
  *  the existing session-scoped probes/flags, unchanged. */
 export const browserSearchClient: SearchClient = {
-  runQuery,
+  // The framework defaults to the navigation signal only when no signal
+  // was passed. A tool should stop on either navigation or an explicit Stop.
+  runQuery: (kql, earliest, latest, limit, signal) =>
+    runQuery(kql, earliest, latest, limit,
+      signal ? AbortSignal.any([currentQuerySignal(), signal]) : undefined),
   flatFields: () => flatFieldsAvailable(),
   serviceSummariesViaMetrics: (earliest, latest, service) =>
     listServiceSummariesViaMetrics(earliest, latest, undefined, service),
