@@ -3,7 +3,7 @@
   flex-direction: column;
   /* Larger gap than the in-section gap so sections read as distinct
      "chapters" rather than a flat stack of cards. */
-  gap: var(--cds-space-xl);
+  gap: var(--cds-space-lg);
 }
 
 .crumbs {
@@ -26,7 +26,7 @@
 
 .hero {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--cds-space-lg);
   align-items: center;
   background: var(--cds-color-bg);
@@ -37,9 +37,9 @@
 }
 
 .heroSwatch {
-  width: 56px;
-  height: 56px;
-  border-radius: 12px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
   flex-shrink: 0;
 }
 
@@ -48,6 +48,8 @@
 }
 
 .heroName {
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
   font: var(--cds2-typography-heading-xl);
   color: var(--cds2-color-foreground-default);
   margin: 0;
@@ -74,16 +76,20 @@
 }
 
 .heroStats {
-  display: flex;
-  gap: var(--cds-space-xl);
-  align-items: center;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--cds-color-border-subtle);
+  padding-top: var(--cds-space-lg);
 }
-
 .stat {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  gap: 6px;
+}
+.stat + .stat {
+  border-left: 1px solid var(--cds-color-border-subtle);
+  padding-left: var(--cds-space-lg);
 }
 
 .statLabel {
@@ -95,6 +101,7 @@
 }
 
 .statValue {
+  flex-wrap: wrap;
   display: inline-flex;
   align-items: center;
   gap: var(--cds-space-sm);
@@ -109,6 +116,8 @@
 
 /* Tab bar */
 .tabBar {
+  flex-wrap: wrap;
+  align-items: center;
   display: flex;
   gap: 0;
   border-bottom: 2px solid var(--cds-color-border-subtle);
@@ -131,36 +140,35 @@
   font-weight: var(--cds-font-weight-semibold);
   border-bottom-color: var(--cds-color-accent);
 }
-.tabContent {
-  min-height: 200px;
-}
-.tabPlaceholder {
-  padding: var(--cds-space-xxl);
-  text-align: center;
-  color: var(--cds-color-fg-muted);
-}
-.tabLink {
-  color: var(--cds-color-accent);
-  text-decoration: none;
-  font-weight: var(--cds-font-weight-medium);
-}
-.tabLink:hover { text-decoration: underline; }
-
-.heroControls {
+.actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--cds-space-md);
+  font-size: var(--cds-font-size-sm);
+}
+.actions select {
+  padding: 6px 10px;
+  color: var(--cds-color-fg);
+  background: var(--cds-color-bg);
+  border: 1px solid var(--cds-color-border);
+  border-radius: var(--cds-radius-md);
+}
+.actions a, .dataCard a, .metricsLink { color: var(--cds-color-accent); text-decoration: none; }
+.actions a:hover, .dataCard a:hover, .metricsLink:hover { text-decoration: underline; }
+.metricsLink { margin-left: auto; font-size: var(--cds-font-size-sm); padding: 8px; }
+.logBody { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 220px; font-family: var(--cds-font-mono); }
+.dataCard td:not(.logBody) { white-space: nowrap; }
+.sectionHeader { flex-wrap: wrap; }
+@media (max-width: 860px) {
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .heroStats { grid-template-columns: repeat(2,minmax(0,1fr)); row-gap: var(--cds-space-lg); }
+  .stat:nth-child(odd) { border: 0; padding-left: 0; }
+  .tab { padding-inline: var(--cds-space-sm); }
 }
 
-/* -------- Sections (named groups under h2 headings) --------
- *
- * Each section wraps a content cluster (Health, Operations,
- * Dependencies, Instances, Infrastructure, Alerts) with a small
- * heading row + the cards inside it. The page's top-level gap
- * (set on .page) gives breathing room between sections; inside a
- * section the header sits one md-step above its cards.
- */
 .section {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--cds-space-md);
@@ -190,10 +198,10 @@
 
 .charts {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--cds-space-lg);
 }
-@media (max-width: 1100px) {
+@media (max-width: 980px) {
   .charts {
     grid-template-columns: 1fr;
   }
@@ -216,7 +224,7 @@
  */
 .metricCards {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--cds-space-lg);
   align-items: start;
 }
@@ -231,34 +239,14 @@
   }
 }
 
-/* -------- Operations + Dependencies 2-col layout --------
- *
- * Used inside the "Operations" section: operations table at 2/3
- * width, dependency summary at 1/3. (Dependencies has its own
- * "Upstream / Downstream" two-list shape that compresses well into
- * the narrower column.)
- */
-.grid {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: var(--cds-space-lg);
-  align-items: start;
-}
-@media (max-width: 1100px) {
-  .grid {
-    grid-template-columns: 1fr;
-  }
-}
-
+.dataCard,
 .opsCard,
-.errCard,
-.depsCard,
 .instancesCard {
   background: var(--cds-color-bg);
   border: 1px solid var(--cds-color-border-subtle);
   border-radius: var(--cds-radius-lg);
   box-shadow: var(--cds-shadow-sm);
-  overflow: hidden;
+  overflow-x: auto;
 }
 
 .cardHeader {
@@ -338,75 +326,6 @@
   color: var(--cds-color-fg-subtle);
 }
 
-.sideCol {
-  display: flex;
-  flex-direction: column;
-  gap: var(--cds-space-lg);
-}
-
-.depsList {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  max-height: 260px;
-  overflow-y: auto;
-}
-
-.depsItem {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--cds-space-sm) var(--cds-space-lg);
-  border-bottom: 1px solid var(--cds-color-border-subtle);
-  text-decoration: none;
-  color: inherit;
-  transition: background var(--cds-transition-fast);
-}
-.depsItem:hover {
-  background: var(--cds-color-bg-subtle);
-  text-decoration: none;
-}
-.depsItem:last-child {
-  border-bottom: none;
-}
-
-.depsLeft {
-  display: flex;
-  align-items: center;
-  gap: var(--cds-space-sm);
-  min-width: 0;
-}
-
-.depsSvcDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.depsSvc {
-  font-weight: var(--cds-font-weight-medium);
-  color: var(--cds-color-fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.depsCount {
-  font-size: var(--cds-font-size-xs);
-  color: var(--cds-color-fg-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.depsEmpty {
-  padding: var(--cds-space-lg);
-  text-align: center;
-  color: var(--cds-color-fg-subtle);
-  font-style: italic;
-  font-size: var(--cds-font-size-sm);
-}
-
 .emptyState {
   padding: var(--cds-space-xl);
   text-align: center;
@@ -435,15 +354,12 @@
   100% { background-position: -200% 0; }
 }
 
-.notFound {
-  padding: var(--cds-space-xxl);
-  text-align: center;
-  background: var(--cds-color-bg);
-  border: 1px solid var(--cds-color-border-subtle);
-  border-radius: var(--cds-radius-lg);
-  box-shadow: var(--cds-shadow-sm);
-  color: var(--cds-color-fg-muted);
+.opsTable th button {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
-.notFound strong {
-  color: var(--cds-color-fg);
-}
+.opsTable th button:hover { color: var(--cds-color-accent); }

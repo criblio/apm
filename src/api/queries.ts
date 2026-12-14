@@ -1725,7 +1725,7 @@ export function rawSlowestTraces(limit: number = 500): string {
  * (not per span), bounded by the time window — small enough to dodge
  * the Cribl KQL join-truncation behavior we hit during Phase 0.
  */
-export function rawRecentErrorSpans(limit: number = 300, opts?: QueryOpts): string {
+export function rawRecentErrorSpans(limit: number = 300, opts?: QueryOpts, service?: string): string {
   const safeLimit = kqlInteger(limit, { min: 1, max: 10_000 });
   // Predicate pushed BEFORE the extend block — the accelerated
   // `status_code` column filters out ~99% of spans before any
@@ -1738,7 +1738,7 @@ export function rawRecentErrorSpans(limit: number = 300, opts?: QueryOpts): stri
              msg=tostring(status.message),
              http_status=${HTTP_STATUS},
              grpc_status=toint(attributes['rpc.grpc.status_code']),
-             sid=tostring(span_id)
+             sid=tostring(span_id)${service ? `\n    | where svc == ${kqlStringLiteral(service)}` : ''}
     | sort by _time desc
     | limit ${safeLimit}
     | project _time, svc, name, span_kind, http_status, grpc_status, msg, trace_id, sid

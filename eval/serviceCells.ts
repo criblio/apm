@@ -3,7 +3,7 @@
 // its nested sort indicator. A missing header must not select the first cell.
 export function serviceCell(service: string, column: 'Rate' | 'Errors' | 'p95' | 'p99'): string {
   if (!/^[\w.-]+$/.test(service)) throw new Error('Unexpected scenario service');
-  const header = `thead/tr/th[normalize-space(text()[1])="${column}"]`;
+  const header = `thead/tr/th[normalize-space(text()[1])="${column}" or button[normalize-space(text()[1])="${column}"]]`;
   return `xpath=//table[${header}]/tbody/tr[td[1]/a/span[normalize-space(.)="${service}"]]` +
     `/td[position()=count(ancestor::table[1]/${header}/preceding-sibling::th)+1]`;
 }

@@ -5,7 +5,7 @@
 // telemetry to flow through the OTel Collector → Cribl → the pack, and
 // then exercises every surface the scenario is supposed to light up:
 //
-//   1. Home catalog          — payment row's Errors column shows a
+//   1. Services              — payment row's Errors column shows a
 //                              non-zero percentage (e.g. "25.00%")
 //   2. Service Detail        — /service/payment Errors chart +
 //                              Recent errors panel with at least one trace
@@ -33,7 +33,8 @@ import { test, expect } from '@playwright/test';
 import { configureEvaluation, planScenario, preflight } from '../../eval/inventory';
 import payment from '../../eval/scenarios/paymentFailure';
 import { beginFault } from '../helpers/flagd';
-import { installApmHostGlobals, gotoApm, investigationPrompt } from '../helpers/apmApp';
+import { serviceCell } from '../../eval/serviceCells';
+import { apmFrame, installApmHostGlobals, gotoApm, investigationPrompt } from '../helpers/apmApp';
 
 const TEST_TIMEOUT_MS = 12 * 60 * 1000;
 const TELEMETRY_WAIT_MS = 3 * 60 * 1000;
@@ -46,7 +47,7 @@ function parseErrorPct(text: string): number {
   return m ? Number.parseFloat(m[1]) : Number.NaN;
 }
 
-test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigator', async ({
+test('scenario 1 · paymentFailure surfaces in Services, Service Detail, Investigator', async ({
   page,
 }) => {
   test.setTimeout(TEST_TIMEOUT_MS);
@@ -55,6 +56,7 @@ test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigato
   const plan = planScenario(payment, flags, services);
   test.skip(!!plan.reason, plan.reason);
   await installApmHostGlobals(page);
+  const app = apmFrame(page);
 
   let restore: (() => Promise<void>) | undefined;
   try {
@@ -65,27 +67,26 @@ test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigato
       restore = await beginFault(payment.flag!, plan.variant!);
     });
 
-    // 2. Poll Home until the payment row's Errors column shows a
+    // 2. Poll Services until the payment row's Errors column shows a
     //    non-zero percentage. Hard-assert here because nothing
     //    downstream makes sense if the UI never picked up the
     //    regression — that would be a data or pipeline problem, not
     //    a UI bug we want to surface on the rest of the surfaces.
-    await test.step('home · payment row shows non-zero error rate', async () => {
+    await test.step('services · payment row shows non-zero error rate', async () => {
       const deadline = Date.now() + TELEMETRY_WAIT_MS;
       let seen = false;
       let lastErrorText = '(never polled)';
       while (Date.now() < deadline) {
-        await gotoApm(page, '/?range=-15m');
-        const paymentRow = page.getByRole('row', { name: /^payment\s/ });
+        await gotoApm(page, '/services?range=-15m');
+        const paymentRow = app.getByRole('row', { name: /^payment\s/ });
         const visible = await paymentRow
           .waitFor({ state: 'visible', timeout: 15_000 })
           .then(() => true)
           .catch(() => false);
         if (!visible) {
-          lastErrorText = 'payment row not visible on Home';
+          lastErrorText = 'payment row not visible in Services';
         } else {
-          // Errors column is the 3rd <td> (Service=0, Rate=1, Errors=2).
-          const errorsCell = paymentRow.locator('td').nth(2);
+          const errorsCell = app.locator(serviceCell('payment', 'Errors'));
           const text = (await errorsCell.innerText().catch(() => '')).trim();
           lastErrorText = text;
           const pct = parseErrorPct(text);
@@ -102,41 +103,27 @@ test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigato
       ).toBe(true);
     });
 
-    // 3. Home surface — propagated checkout error + Error classes panel.
+    // 3. Services surface — propagated checkout error + Error classes panel.
     //    The previous step polled at -15m because the short window
     //    crosses the ">1% error rate" threshold quickly: a ~3-minute
     //    flag flip dilutes to ~0.1% inside a 1h window, so -15m is the
     //    right lens for confirming the flag propagated. Switch to -1h
     //    here because the Home panel cache-fast path only activates at
     //    the default -1h range — the cache-miss → live fallback in
-    //    HomePage.tsx only runs against a cached-panels response, and
+    //    ServicesListPage.tsx only runs against a cached-panels response, and
     //    this step is the one that exercises it. Without the switch,
     //    the whole Error classes check would run through the live-only
     //    branch and never exercise the fix.
-    await test.step('home · propagated checkout error + Error classes panel', async () => {
-      await gotoApm(page, '/?range=-1h');
-      // Wait for the service catalog to finish its initial load.
-      // At -1h the cache-fast path does a batched $vt_results read
-      // over four scheduled-search outputs, which can take
-      // 15-45s on a busy cluster before the first setSummaries
-      // call lands. "Services (N)" only renders when
-      // loadingSummaries has flipped to false, so it is a clean
-      // "rows are present" signal. Budget matches the cache-read
-      // tail — if we hit it, the cluster is genuinely stuck, not
-      // the UI.
-      await page
-        .getByText(/^Services \(\d+\)/)
-        .waitFor({ state: 'visible', timeout: 90_000 });
-      // Payment row should be in the rendered table at this point;
-      // a short wait guards against race between "Services (N)"
-      // becoming visible and the table body rendering.
-      await page
+    await test.step('services · propagated checkout error + Error classes panel', async () => {
+      await gotoApm(page, '/services?range=-1h');
+      await app.getByRole('table', { name: 'Service health' }).waitFor({ timeout: 90_000 });
+      await app
         .getByRole('row', { name: /^payment\s/ })
         .waitFor({ state: 'visible', timeout: 15_000 });
 
-      const checkoutRow = page.getByRole('row', { name: /^checkout\s/ });
+      const checkoutRow = app.getByRole('row', { name: /^checkout\s/ });
       if (await checkoutRow.isVisible().catch(() => false)) {
-        const checkoutCell = checkoutRow.locator('td').nth(2);
+        const checkoutCell = app.locator(serviceCell('checkout', 'Errors'));
         const text = (await checkoutCell.innerText().catch(() => '')).trim();
         const pct = parseErrorPct(text);
         await expect
@@ -150,9 +137,9 @@ test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigato
       // TraceClassList renders the title as "Error classes (N)" in a
       // single span so we can't use an exact match. Anchor a regex at
       // the start of the span text instead.
-      const errorClassesHeading = page.getByText(/^Error classes\s/);
+      const errorClassesHeading = app.getByText(/^Error classes\s/);
       await expect
-        .soft(errorClassesHeading, 'Home should render an "Error classes" panel')
+        .soft(errorClassesHeading, 'Services should render an "Error classes" panel')
         .toBeVisible({ timeout: 5_000 });
 
       if (await errorClassesHeading.isVisible().catch(() => false)) {
@@ -176,21 +163,18 @@ test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigato
     //    paths like /app-ui/apm/service/payment 404 with a JSON error.
     //    Click the payment row's link to drive React Router instead.
     await test.step('service detail · /service/payment', async () => {
-      const paymentRow = page.getByRole('row', { name: /^payment\s/ });
+      const paymentRow = app.getByRole('row', { name: /^payment\s/ });
       await paymentRow.waitFor({ state: 'visible', timeout: 15_000 });
       // The service-name cell wraps a <Link> to /service/:serviceName.
       await paymentRow.getByRole('link', { name: /\bpayment\b/ }).first().click();
-      await page.waitForURL(/\/service\/payment/, { timeout: 15_000 });
-      await page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => {});
-
-      const errorsTitle = page.getByText('Errors', { exact: true }).first();
-      await expect
-        .soft(errorsTitle, 'Service Detail should render an Errors chart')
-        .toBeVisible({ timeout: 20_000 });
+      await expect.soft(app.getByRole('group', { name: 'Error rate', exact: true })
+        .locator('svg:has(path[d])').first()).toBeVisible({ timeout: 20_000 });
+      await app.getByRole('navigation', { name: 'Service views' })
+        .getByRole('button', { name: 'Errors' }).click();
 
       // TraceBriefList renders "Recent errors (N)" inside the title
       // span — anchor a regex instead of using exact match.
-      const recentErrorsTitle = page.getByText(/^Recent errors\s/).first();
+      const recentErrorsTitle = app.getByText(/^Recent errors\s/).first();
       await expect
         .soft(recentErrorsTitle, 'Service Detail should render a Recent errors panel')
         .toBeVisible({ timeout: 10_000 });
@@ -234,11 +218,9 @@ test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigato
     }
 
     await test.step('investigator · summarises the payment regression', async () => {
-      await page.getByRole('link', { name: 'Investigate', exact: true }).click();
-      await page.waitForURL(/\/investigate/, { timeout: 15_000 });
-      await page.waitForLoadState('domcontentloaded');
+      await app.getByRole('navigation', { name: 'Cribl product navigation' }).getByText('Investigate', { exact: true }).click();
 
-      const composer = investigationPrompt(page);
+      const composer = investigationPrompt(app);
       await expect
         .soft(composer, 'Investigator should render a composer')
         .toBeVisible({ timeout: 15_000 });
@@ -250,7 +232,7 @@ test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigato
       );
       await composer.press('Enter');
 
-      const summaryTitle = page.getByText('📋 Investigation summary').first();
+      const summaryTitle = app.getByText('📋 Investigation summary').first();
       const arrived = await summaryTitle
         .waitFor({ state: 'visible', timeout: INVESTIGATOR_WAIT_MS })
         .then(() => true)
@@ -262,7 +244,7 @@ test('scenario 1 · paymentFailure surfaces in Home, Service Detail, Investigato
       // Capture the transcript either way — we want to see what the
       // agent said even on success so we can judge quality, not just
       // pass/fail.
-      const transcriptText = await page
+      const transcriptText = await app
         .locator('[class*="transcript" i]')
         .first()
         .innerText()

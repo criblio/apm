@@ -101,8 +101,8 @@ async function navigateToPage(
     if (!metric) return false;
     await gotoApm(page, '/');
     await navItem(apm, 'Metrics').click();
-    await apm.getByPlaceholder('filter metric names…').fill(metric);
-    await apm.getByText(metric, { exact: true }).first().click();
+    await apm.getByLabel('Filter metric names').fill(metric);
+    await apm.getByLabel('Metric catalog').getByText(metric, { exact: true }).click();
     return true;
   } else if (pageName === 'overview') {
     await gotoApm(page, '/?range=-15m');
@@ -115,11 +115,9 @@ async function navigateToPage(
     await gotoApm(page, '/');
     await page.waitForTimeout(1000);
     await navItem(apm, 'Services').click();
-    await apm.getByText(/^Services \(\d+\)/).waitFor({
-      state: 'visible',
-      timeout: 60_000,
-    }).catch(() => {});
-    return true;
+    return apm.getByRole('table', { name: 'Service health' }).waitFor({
+      state: 'visible', timeout: 60_000,
+    }).then(() => true).catch(() => false);
   } else if (pageName === 'errors') {
     await gotoApm(page, '/');
     await page.waitForTimeout(1000);
@@ -130,7 +128,7 @@ async function navigateToPage(
     await gotoApm(page, '/');
     await page.waitForTimeout(1000);
     await navItem(apm, 'Services').click();
-    const tableLoaded = await apm.getByText(/^Services \(\d+\)/).waitFor({
+    const tableLoaded = await apm.getByRole('table', { name: 'Service health' }).waitFor({
       state: 'visible',
       timeout: 60_000,
     }).then(() => true).catch(() => false);
@@ -145,7 +143,7 @@ async function navigateToPage(
     await svcLink.click();
     // Inner-frame URL change isn't observable via page.waitForURL —
     // wait on the page-detail content instead.
-    await apm.getByText(/^Top operations/).waitFor({
+    await apm.getByRole('heading', { name: 'Operations', exact: true }).waitFor({
       state: 'visible',
       timeout: 60_000,
     }).catch(() => {});

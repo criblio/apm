@@ -30,7 +30,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'svcDetailErrorsChart',
       page: 'serviceDetail',
-      locator: 'text=Errors',
+      locator: '[role="group"][aria-label="Error rate"] svg:has(path[d])',
       assertion: 'visible',
       timeoutMs: 30_000,
     },

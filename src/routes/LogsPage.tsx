@@ -1,3 +1,4 @@
+import { useQueryParam, useRangeParam } from '@criblio/app-utils/url-state';
 /**
  * Log Explorer tab — standalone log search not tied to a trace ID.
  *
@@ -43,8 +44,8 @@ const TIER_MIN_SEVERITY: Record<SeverityTier, number | undefined> = {
 };
 
 export default function LogsPage() {
-  const [range, setRange] = useState(DEFAULT_RANGE);
-  const [service, setService] = useState<string>('');
+  const [range, setRange] = useRangeParam(DEFAULT_RANGE, { legacy: ['lookback'] });
+  const [service, setService] = useQueryParam('service', '');
   const [severity, setSeverity] = useState<SeverityTier>('any');
   const [bodyQuery, setBodyQuery] = useState('');
   const [limit, setLimit] = useState(DEFAULT_LIMIT);
@@ -141,6 +142,7 @@ export default function LogsPage() {
               onChange={(e) => setService(e.target.value)}
             >
               <option value="">All services</option>
+              {service && !services.includes(service) && <option value={service}>{service}</option>}
               {services.map((svc) => (
                 <option key={svc} value={svc}>
                   {svc}

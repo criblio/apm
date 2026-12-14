@@ -76,8 +76,10 @@ the unit you drill into from the Alerts page.
 
 - **Overview** — system health at a glance: detected issues, golden
   signals, services needing attention.
-- **Services / Service Detail** — the health catalog and per-service
-  RED charts, top operations, instances, and spotlight diffs.
+- **Services** puts regressions first and separates them from other observed
+  errors. Search by name or select a health filter. Open a service to compare
+  request rate, errors and latency, sort operations, inspect instances and
+  explore traces, logs, error groups and dependencies for the same time range.
 - **Service Map** shows parent/child calls, messaging edges and database
   peers observed on client spans. Peer latency is measured at the caller.
   The default **3D** view spreads call stages horizontally and separates
@@ -97,8 +99,11 @@ the unit you drill into from the Alerts page.
     Both forms of navigation support Undo.
 - **Traces** supports attribute filters, session grouping, waterfall details
   and structural comparison between traces.
-- **Logs / Metrics** supports service-scoped log search and metric discovery
-  across native and dataset-backed metrics.
+- **Logs** supports service-scoped log search with severity and text filters.
+- **Metrics** opens the native Cribl Metrics catalog. Choose **Search dataset**
+  to explore older metric rows. Filter by service, group by a discovered
+  label and compare the latest, minimum, mean and maximum values. A link
+  to a configured chart retains its source, metric, time range and filters.
 - **Alerts & Incidents** — server-evaluated alerts (error rate,
   latency regression, traffic drop, silent service) rolling up into
   incidents; each incident has a warroom page with the summary

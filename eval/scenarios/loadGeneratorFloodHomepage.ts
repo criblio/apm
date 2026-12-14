@@ -19,7 +19,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'svcDetailRateChart',
       page: 'serviceDetail',
-      locator: 'text=Rate',
+      locator: '[role="group"][aria-label="Request rate"] svg:has(path[d])',
       assertion: 'visible',
       timeoutMs: 30_000,
     },

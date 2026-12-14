@@ -37,7 +37,7 @@ test('Service Detail initial load stays within a KQL job budget', async ({ page 
   await dismissHostAnnouncements(page);
 
   await apm.getByText('Services', { exact: true }).first().click();
-  await apm.getByText(/^Services \(\d+\)/).first().waitFor({ state: 'visible', timeout: 60_000 });
+  await apm.getByRole('table', { name: 'Service health' }).first().waitFor({ state: 'visible', timeout: 60_000 });
 
   // Open the first service. Time-to-first-content should be metric-fast.
   const t0 = Date.now();
@@ -45,7 +45,7 @@ test('Service Detail initial load stays within a KQL job budget', async ({ page 
   await apm.locator('table tbody tr a, table tbody tr [role="link"]').first().click().catch(async () => {
     await apm.locator('table tbody tr td').first().click();
   });
-  const firstContentMs = await apm.getByText(/^Top operations/).first()
+  const firstContentMs = await apm.getByRole('heading', { name: 'Operations', exact: true }).first()
     .waitFor({ state: 'visible', timeout: 60_000 }).then(() => Date.now() - t0).catch(() => -1);
 
   // Let the initial (pre-scroll) fan-out settle: pending <=2 for 800ms.
@@ -61,6 +61,7 @@ test('Service Detail initial load stays within a KQL job budget', async ({ page 
   console.log(`Service Detail: firstContentMs=${firstContentMs} initialKqlJobs=${initialJobs}`);
 
   // First content comes from the fast metric store — must be quick.
+  expect(firstContentMs, 'first content loaded').toBeGreaterThanOrEqual(0);
   expect(firstContentMs, 'first content is metric-backed').toBeLessThan(3000);
   // Below-the-fold Spotlight (~9-27 jobs) and metric cards (~20 jobs) must
   // NOT fire until scrolled into view. Budget covers the legitimately-KQL

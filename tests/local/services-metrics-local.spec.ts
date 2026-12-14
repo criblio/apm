@@ -1,0 +1,236 @@
+import { test, expect, type Page } from '@playwright/test';
+import { serviceCell } from '../../eval/serviceCells';
+
+const trace = 'b'.repeat(32);
+async function fixture(page: Page) {
+  await page.addInitScript(() => {
+    window.CRIBL_BASE_PATH = '/';
+    window.CRIBL_API_URL = location.origin + '/api/v1';
+  });
+  const queries: string[] = [];
+  const jobs = new Map<string,string>();
+  const mode = { denied: false, empty: false };
+  const now = Math.floor(Date.now() / 1000);
+  const result = (rows: object[]) => ({
+    contentType: 'application/x-ndjson',
+    body: [{ isFinished: true, totalEventCount: rows.length }, ...rows].map(row => JSON.stringify(row)).join('\n') + '\n',
+  });
+  const metrics = [
+    { name: 'criblapm_requests_total', type: 'counter', activeSeriesCount: 15, samplesPerMinute: 32 },
+    { name: 'rpc_duration_seconds', type: 'hist_default', activeSeriesCount: 8, samplesPerMinute: 10 },
+    { name: 'memory_bytes', type: 'gauge', activeSeriesCount: 3, samplesPerMinute: 9 },
+  ];
+  await page.route('**/api/v1/**', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    if (path.endsWith('/local_search/engines')) {
+      return route.fulfill({ json: { items: [{ id: 'test', metricsDatasetId: 'metrics', status: 'ready' }] } });
+    }
+    if (path.endsWith('/metrics/summary')) return route.fulfill({ json: { rows: metrics } });
+    if (path.endsWith('/prom/api/v1/metadata')) return route.fulfill({ json: {
+      status: 'success', data: {
+        rpc_duration_seconds: [{ type: 'hist_default', unit: 's', help: 'Duration of a remote call' }],
+        retired_metric: [{ type: 'gauge', help: 'Previously active' }],
+      },
+    } });
+    if (path.endsWith('/prom/api/v1/series')) {
+      return route.fulfill({ json: { status: 'success', data: url.searchParams.get('match[]')?.includes('requests')
+        ? [{ svc: 'checkout', outcome: 'ok' }, { svc: 'storefront', outcome: 'error' }]
+        : [{ service_name: 'checkout', zone: 'west' }] } });
+    }
+    if (path.endsWith('/search/query')) {
+      const q = url.searchParams.get('query') || '';
+      queries.push(q);
+      if (mode.denied) return route.fulfill({ status: 403, json: { message: 'Forbidden' } });
+      if (mode.empty) return route.fulfill(result([]));
+      const current = url.searchParams.get('latest') === 'now';
+      const sample = (_value: number, labels: object, _time = now) => ({ _kind: 'sample', _value, _time, ...labels });
+      const latency = q.includes('quantile="p99"') ? 90 : q.includes('quantile="p95"') ? 60 : 24;
+      if (url.searchParams.has('step')) {
+        const data = Array.from({ length: 20 }, (_,i) => {
+          const t = now - 60 * (20-i);
+          const v = 20 + i + 6 * Math.sin(i);
+          if (q.includes('criblapm_request_latency_ms')) {
+            const value = latency * (1 + Math.sin(i) / 5 + (i > 13 ? 0.2 : 0));
+            return q.includes('svc="') ? [sample(value, {}, t)] :
+              ['checkout', 'storefront', 'inventory'].map(svc => sample(value, { svc }, t));
+          }
+          if (q.includes('rpc_duration_seconds')) return [sample(0.25, { zone: 'west' }, t)];
+          if (q.includes('by (outcome)')) return [sample(v, { outcome: 'ok' }, t),sample(v/5, { outcome: 'error' }, t)];
+          if (q.includes('by (svc, outcome)')) return ['checkout','storefront'].map(svc => sample(v, { svc, outcome: 'ok' },t));
+          return [sample(v, {}, t)];
+        });
+        return route.fulfill(result(data.flat()));
+      }
+      if (q.includes('criblapm_request_latency_ms')) return route.fulfill(result(
+        q.includes('svc="') ? [sample(latency, {})] :
+          ['checkout', 'storefront', 'inventory'].map((svc, i) => sample(latency * (1 - i / 4), { svc })),
+      ));
+      if (q.includes('criblapm_edge_calls_total')) return route.fulfill(result([
+        sample(760, { parent: 'storefront', child: 'checkout', outcome: 'ok' }),
+        sample(47, { parent: 'checkout', child: 'billing', outcome: 'error' }),
+        sample(20, { parent: 'unrelated', child: 'elsewhere', outcome: 'ok' }),
+      ]));
+      if (q.includes('criblapm_requests_total{svc="checkout"}')) return route.fulfill(result([
+        sample(current ? 700 : 800, { outcome: 'ok' }), sample(current ? 100 : 0, { outcome: 'error' }),
+      ]));
+      if (q.includes('criblapm_requests_total')) return route.fulfill(result([
+        sample(current ? 700 : 800, { svc: 'checkout', outcome: 'ok' }),
+        sample(current ? 100 : 0, { svc: 'checkout', outcome: 'error' }),
+        sample(1800, { svc: 'storefront', outcome: 'ok' }),
+        sample(200, { svc: 'storefront', outcome: 'error' }),
+        sample(1200, { svc: 'inventory', outcome: 'ok' }),
+      ]));
+      return route.fulfill(result([]));
+    }
+    if (path.endsWith('/search/jobs') && req.method() === 'POST') {
+      const q = String(req.postDataJSON().query);
+      const id = String(jobs.size + 1);
+      jobs.set(id, q);
+      if (mode.denied) return route.fulfill({ status: 403, json: { message: 'Forbidden' } });
+      return route.fulfill({ json: { items: [{ id, status: 'completed' }] } });
+    }
+    if (path.endsWith('/results')) {
+      const q = jobs.get(path.split('/').at(-2)!) || '';
+      const row = { trace_id: trace, service_name: 'checkout', name: 'POST /purchase', _time: now };
+      if (mode.empty) return route.fulfill(result([]));
+      let rows: object[] = [];
+      if (q.includes('code_line=attributes')) {
+        rows = [{ ...row, body: 'Example declined request', severity_text: 'ERROR', severity_number: 17 }];
+      } else if (q.includes('first_seen=max(_time)')) {
+        rows = [{ ...row, first_seen: now, error_count: 2 }];
+      } else if (q.includes('trace_id in (')) {
+        rows = [{ ...row, span_id: 'b'.repeat(16), start_time_unix_nano: 1000, end_time_unix_nano: 9000 }];
+      } else if (q.includes('trace_start_ns')) rows = [row];
+      else if (q.includes('generic_metrics') && q.includes('metric_type')) {
+        rows = [{ name: 'rpc_duration_seconds', metric_type: 'gauge', samples: 47, services: 1 }];
+      } else if (q.includes('generic_metrics') && q.includes('bucket')) {
+        rows = [{ bucket: now, val: 7 }];
+      } else if (q.includes('generic_metrics') && q.includes('summarize by svc')) {
+        rows = [{ svc: 'checkout' }];
+      } else if (q.includes('generic_metrics')) {
+        rows = [{ _metric_type: 'gauge', 'service.name': 'checkout', 'rpc.system': 'grpc' }];
+      }
+      return route.fulfill(result(rows));
+    }
+    return route.fulfill({ json: {} });
+  });
+  return { mode, queries, jobs };
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test('native metrics, histogram units, labels and URL state in ' + colorScheme, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    const { queries, jobs } = await fixture(page);
+    await page.goto('/metrics');
+    const panel = page.getByLabel('Metric details');
+    await expect(panel.getByRole('table')).toBeVisible();
+    await expect(panel.getByText('15 active series')).toBeVisible();
+    await page.getByRole('combobox', { name: 'Service', exact: true }).selectOption('checkout');
+    await page.getByLabel('Group by').selectOption('outcome');
+    await expect(panel.locator('tbody tr')).toHaveCount(2);
+    expect(queries.at(-1)).toContain('svc="checkout"');
+    await page.getByLabel('Filter metric names').fill('rpc');
+    await page.getByLabel('Filter metric names').press('Enter');
+    await expect(panel.getByRole('heading', { name: 'rpc_duration_seconds' })).toBeVisible();
+    await expect(panel.getByText('Duration of a remote call')).toBeVisible();
+    await expect(panel.getByRole('table')).toContainText('250 ms');
+    expect(queries.at(-1)).toContain('histogram_quantile(0.95');
+    expect(queries.at(-1)).toContain('service_name="checkout"');
+    expect([...jobs.values()].some(q => q.includes('generic_metrics'))).toBe(false);
+    await page.reload();
+    await expect(panel.getByRole('table')).toContainText('250 ms');
+    await page.setViewportSize({ width: 680, height: 820 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
+test('native empty and denied queries never switch sources, refresh keeps data and retry recovers', async ({ page }) => {
+  const { mode, jobs } = await fixture(page);
+  await page.goto('/metrics');
+  const panel = page.getByLabel('Metric details');
+  await expect(panel.getByRole('table')).toBeVisible();
+  mode.denied = true;
+  await page.getByRole('button', { name: 'Refresh now' }).click();
+  await expect(panel.getByText(/Refresh failed/)).toBeVisible();
+  await expect(panel.getByRole('table')).toBeVisible();
+  mode.denied = false;
+  mode.empty = true;
+  await panel.getByRole('button', { name: 'Retry' }).click();
+  await expect(panel.getByText(/No samples in this range/)).toBeVisible();
+  expect([...jobs.values()].some(q => q.includes('generic_metrics'))).toBe(false);
+});
+
+test('service triage separates regressions from background and loads scoped evidence', async ({ page }) => {
+  const { jobs } = await fixture(page);
+  await page.goto('/services?range=-15m');
+  await expect(page.locator(serviceCell('checkout', 'Errors'))).toContainText('12.50%');
+  await expect(page.getByRole('table', { name: 'Service health' }).locator('tbody tr')).toHaveCount(3);
+  await expect(page.locator(serviceCell('checkout', 'p95'))).toContainText('60.0 ms');
+  const filter = page.getByRole('button', { name: /Regressions/ });
+  await expect(filter).toContainText('1');
+  await filter.press('Enter');
+  await expect(page.getByRole('link', { name: 'storefront', exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: 'checkout', exact: true }).click();
+  const nav = page.getByRole('navigation', { name: 'Service views' });
+  await expect(page.getByRole('group', { name: 'Error rate', exact: true }).locator('svg:has(path[d])').first()).toBeVisible();
+  await expect(page.getByText('800 requests', { exact: false })).toBeVisible();
+  await expect(page.getByText('60.0 ms', { exact: true })).toBeVisible();
+  await nav.getByRole('button', { name: 'Dependencies' }).click();
+  const peers = page.getByRole('region', { name: 'dependencies' });
+  await expect(peers.getByText('storefront')).toBeVisible();
+  await expect(peers.getByText('billing')).toBeVisible();
+  await expect(peers.getByText('unrelated')).toHaveCount(0);
+  await nav.getByRole('button', { name: 'Logs' }).press('Enter');
+  await expect(page.getByText('Example declined request')).toBeVisible();
+  await page.getByLabel('Minimum severity').selectOption('17');
+  await expect.poll(() => [...jobs.values()].some(q => q.includes('checkout') && q.includes('severity_number >= 17'))).toBe(true);
+  await nav.getByRole('button', { name: 'Traces' }).click();
+  await expect(page.getByText('POST /purchase', { exact: false })).toBeVisible();
+  await nav.getByRole('button', { name: 'Errors' }).click();
+  await expect(page.locator('a[href="/trace/' + trace + '"]')).toBeVisible();
+  expect([...jobs.values()].some(q => q.includes('where svc == "checkout"') && q.includes('limit 300'))).toBe(true);
+  await nav.getByRole('link', { name: /Explore metrics/ }).click();
+  await expect(page.getByRole('combobox', { name: 'Service', exact: true })).toHaveValue('checkout');
+  await expect(page.getByLabel('Group by')).toHaveValue('outcome');
+  await expect(page).toHaveURL(/range=-15m/);
+});
+
+test('catalog includes idle metrics and the legacy source can chart a same-name gauge', async ({ page }) => {
+  const { queries, jobs } = await fixture(page);
+  await page.goto('/metrics?range=-15m&metric=rpc_duration_seconds');
+  const panel = page.getByLabel('Metric details');
+  await expect(panel.getByRole('table')).toContainText('250 ms');
+  await expect(page.getByRole('button', { name: /retired_metric/ })).toBeVisible();
+  const nativeReads = queries.filter(q => q.includes('rpc_duration_seconds')).length;
+  await page.getByRole('button', { name: 'Search dataset' }).click();
+  await expect(panel.getByText('47 samples')).toBeVisible();
+  await expect(panel.getByRole('table')).toContainText('7 s');
+  await expect(panel.getByRole('combobox', { name: 'Aggregation', exact: true })).toHaveValue('avg');
+  await page.getByRole('combobox', { name: 'Service', exact: true }).selectOption('checkout');
+  await expect.poll(() => [...jobs.values()].some(q =>
+    q.includes('generic_metrics') && q.includes('bucket') && q.includes('where svc == "checkout"'))).toBe(true);
+  expect(queries.filter(q => q.includes('rpc_duration_seconds'))).toHaveLength(nativeReads);
+});
+
+test('service logs remain usable without request metrics, with an explicit denied state and retry', async ({ page }) => {
+  const { mode } = await fixture(page);
+  await page.goto('/services?range=-15m');
+  const link = page.getByRole('link', { name: 'checkout', exact: true });
+  await expect(link).toBeVisible();
+  mode.empty = true;
+  await link.click();
+  await expect(page.getByText(/No request samples for this range/)).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Service views' });
+  await nav.getByRole('button', { name: 'Logs' }).click();
+  const logs = page.getByRole('region', { name: 'logs' });
+  await expect(logs.getByText(/No matching logs/)).toBeVisible();
+  mode.empty = false;
+  mode.denied = true;
+  await logs.getByRole('button', { name: 'Refresh logs' }).click();
+  await expect(logs.getByText(/Access denied/)).toBeVisible();
+  mode.denied = false;
+  await logs.getByRole('button', { name: 'Refresh logs' }).click();
+  await expect(logs.getByText('Example declined request')).toBeVisible();
+});
