@@ -89,7 +89,7 @@ export function printReport(result: RunResult): void {
       }
       if (s.investigator && !s.investigator.mentionsRootCause) {
         console.log(
-          `    ✗ investigator — ${s.investigator.completed ? 'conclusion did not match the expected pattern' : 'no conclusion'}`,
+          `    ✗ investigator — ${s.investigator.completed ? 'conclusion did not match the expected pattern' : s.investigator.failure ?? 'no conclusion'}`,
         );
       }
       console.log('');

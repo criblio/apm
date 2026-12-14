@@ -1,4 +1,4 @@
-import { serviceDelta, serviceChart, serviceClass } from '../serviceCells.js';
+import { serviceDelta, serviceChart, traceParticipant } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -17,11 +17,11 @@ const scenario: ScenarioDeclaration = {
       timeoutMs: 30_000,
     },
     {
-      surface: 'homeSlowestTraceClasses',
-      page: 'services',
-      locator: serviceClass('ad', 'slow'),
-      assertion: 'countGt0',
-      timeoutMs: 60_000,
+      surface: 'adDetailP99Increase',
+      page: 'serviceDetail',
+      locator: 'span:text-is("p99") + span [aria-label^="vs previous window: +"]',
+      assertion: 'visible',
+      timeoutMs: 30_000,
     },
     {
       surface: 'svcDetailDurationChart',
@@ -30,11 +30,18 @@ const scenario: ScenarioDeclaration = {
       assertion: 'visible',
       timeoutMs: 30_000,
     },
+    {
+      surface: 'adTraceParticipant',
+      page: 'serviceTraces',
+      locator: traceParticipant('ad'),
+      assertion: 'visible',
+      timeoutMs: 15_000,
+    },
   ],
   investigator: {
     prompt:
-      'The ad service has high p99 latency but normal p50. What is causing intermittent slowness in the last 15 minutes?',
-    expectedRootCausePattern: 'gc|garbage.collect|pause|bimodal|jvm|intermittent|spike|p99.*spike|latency.*ad|ad.*latency|sawtooth',
+      'The ad service has high p99 latency. What is causing the slowness in the last 15 minutes?',
+    expectedRootCausePattern: /\bgc\b|garbage.collect|stop.the.world|jvm.*paus/i.source,
     waitMs: 9 * 60_000,
   },
 };

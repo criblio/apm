@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { serviceCell, serviceClass, serviceDelta, positiveErrorRate, percentOrMore } from '../../eval/serviceCells';
 import cpu from '../../eval/scenarios/adHighCpu';
+import gc from '../../eval/scenarios/adManualGc';
 import { additionalScenarios } from '../../eval/demoScenarios';
 
 test('a latency restatement alone cannot satisfy the CPU diagnosis', () => {
@@ -8,6 +9,26 @@ test('a latency restatement alone cannot satisfy the CPU diagnosis', () => {
   expect(cpu.investigator!.prompt).not.toMatch(expected);
   expect('A broad shift increased p95 and p99 for both operations').not.toMatch(expected);
   expect('The JVM showed high CPU utilization at the onset').toMatch(expected);
+});
+
+test('paused downstream services can be identified in traces rooted elsewhere', async ({ page }) => {
+  const participant = gc.surfaceChecks.find(item => item.page === 'serviceTraces')!;
+  const detail = gc.surfaceChecks.find(item => item.surface === 'adDetailP99Increase')!;
+  await page.setContent(`
+    <span>p95</span><span>1 ms <span aria-label="vs previous window: +100%">▲</span></span>
+    <section aria-label="traces"><table><tbody>
+      <tr><td>load-generator</td><td title="load-generator, address, frontend">3</td></tr>
+    </tbody></table></section>`);
+  await expect(page.locator(detail.locator)).toHaveCount(0);
+  await page.locator('body > span').first().evaluate(el => { el.textContent = 'p99'; });
+  await expect(page.locator(detail.locator)).toBeVisible();
+  const member = page.locator(participant.locator);
+  await expect(member).toHaveCount(0);
+  for (const title of ['ad, frontend', 'load-generator, ad, frontend', 'frontend, ad', 'ad']) {
+    await page.locator('td[title]').evaluate((el, value) => el.setAttribute('title', value), title);
+    await expect(member).toBeVisible();
+  }
+  expect(gc.investigator!.prompt).not.toMatch(new RegExp(gc.investigator!.expectedRootCausePattern, 'i'));
 });
 
 test('a percentile label, an unrelated service or an empty series cannot pass a scenario', async ({ page }) => {

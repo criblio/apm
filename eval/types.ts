@@ -2,7 +2,7 @@ export interface SurfaceCheck {
   surface: string;
   /** `incident` navigates Alerts → the incident row containing the
    * scenario's expectedService → its drill-in page (P4.4). */
-  page: 'home' | 'overview' | 'services' | 'serviceDetail' | 'serviceErrors' | 'systemArch' | 'metrics' | 'alerts' | 'errors' | 'incident';
+  page: 'home' | 'overview' | 'services' | 'serviceDetail' | 'serviceErrors' | 'serviceTraces' | 'systemArch' | 'metrics' | 'alerts' | 'errors' | 'incident';
   locator: string;
   /** Native label to select before evaluating the returned series. */
   groupBy?: string;
@@ -75,6 +75,8 @@ export interface InvestigatorResult {
   completed: boolean;
   mentionsRootCause: boolean;
   score: number;
+  /** Fixed categories only. The transcript and raw errors may contain private data. */
+  failure?: 'AI session expired' | 'Investigator error' | 'timeout' | 'unavailable' | 'read failed';
 }
 
 export interface ScenarioResult {

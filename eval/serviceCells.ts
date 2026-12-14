@@ -15,6 +15,14 @@ export function serviceDelta(service: string, column: 'Rate' | 'p95' | 'p99', di
   return serviceCell(service, column) + `//*[starts-with(@aria-label,"vs previous window: ${sign}")]`;
 }
 
+// A downstream service can slow a request without owning the root span.
+// TraceTable exposes the full list of participating services in the count cell.
+export function traceParticipant(service: string) {
+  if (!/^[\w.-]+$/.test(service)) throw new Error('Unexpected scenario service');
+  return '[aria-label="traces"] table tbody tr td:is(' +
+    `[title="${service}"],[title^="${service}, "],[title$=", ${service}"],[title*=", ${service}, "])`;
+}
+
 // These assert what the chip renders. A nonzero value alone does not
 // establish a new incident. The alert/event checks cover that separately.
 export const positiveErrorRate = /^(?:[1-9]\d*\.\d+|0\.\d*[1-9]\d*)%/.source;

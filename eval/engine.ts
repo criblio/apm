@@ -108,14 +108,14 @@ async function navigateToPage(
     });
     await selectFaultWindow(apm);
     return true;
-  } else if (pageName === 'serviceErrors') {
+  } else if (pageName === 'serviceErrors' || pageName === 'serviceTraces') {
     // The runner visits the detail page first when both checks are present.
     if (!await apm.getByRole('navigation', { name: 'Breadcrumb' }).getByText(serviceName, { exact: true }).isVisible()) {
       await gotoApm(page, '/');
       await servicesTable(apm, true);
       await openService(apm, serviceName);
     }
-    await checkEvidence(apm, 'Errors');
+    await checkEvidence(apm, pageName === 'serviceErrors' ? 'Errors' : 'Traces');
     return true;
   } else if (pageName === 'home' || pageName === 'services' || pageName === 'serviceDetail') {
     await gotoApm(page, '/');
@@ -305,6 +305,7 @@ async function runInvestigator(
         completed: false,
         mentionsRootCause: false,
         score: 0,
+        failure: 'unavailable',
       };
     }
 
@@ -313,7 +314,7 @@ async function runInvestigator(
       apm, () => composer.press('Enter'), config.expectedRootCausePattern, config.waitMs,
     );
   } catch {
-    return { completed: false, mentionsRootCause: false, score: 0 };
+    return { completed: false, mentionsRootCause: false, score: 0, failure: 'read failed' };
   }
 }
 
@@ -451,7 +452,7 @@ export async function runScenario(
       );
       const mark = investigator.mentionsRootCause ? '✓' : '✗';
       console.log(
-        `  [${scenario.name}]   ${mark} investigator (score=${investigator.score})`,
+        `  [${scenario.name}]   ${mark} investigator (score=${investigator.score})${investigator.failure ? ' ' + investigator.failure : ''}`,
       );
     }
   } finally {
