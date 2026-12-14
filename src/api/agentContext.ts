@@ -111,26 +111,23 @@ Do not start another broad scan just to replace it.
 - ID: \`${datasetId}\`
 - Start \`run_search\` queries with \`dataset="${datasetId}"\` using double
   quotes. Pass earliest and latest as separate tool arguments.
-- Content: OpenTelemetry telemetry from an OTel Collector — **four**
-  record types in one dataset, distinguishable by which fields are
-  populated. Do not assume "the otel dataset" means "spans only";
-  many root causes show up in logs or metrics before spans tell
-  you anything.
+- This dataset can contain the following OpenTelemetry records.
+  Native metrics may be available only through \`run_metrics_query\`.
 
 | Record type | Identifier | Filter |
 |---|---|---|
 | **Spans** | \`span_id\` + \`end_time_unix_nano\` | \`where isnotnull(end_time_unix_nano)\` |
-| **Metrics** (wide-column) | \`_metric_type\` present; no \`span_id\` | \`where isnotnull(_metric_type)\` |
+| **Legacy metrics** | \`_metric_type\` or \`_metric\` present | \`where isnotnull(_metric_type) or isnotnull(_metric)\` |
 | **Logs** (pure) | \`severity_number\` + \`body\`; no \`span_id\` | \`where isnotnull(severity_number) and isnotnull(body) and isnull(span_id)\` |
 | **Span events** | \`span_id\` + \`body\` + \`severity_number\` | \`where isnotnull(span_id) and isnotnull(body)\` |
 
-All four share \`resource.attributes['service.name']\` so you can
-join across record types on service identity. Records are
-**pre-parsed JSON** — every field is a structured column, no
-regex on \`_raw\` needed.
+Read \`resource.attributes['service.name']\` on spans and logs.
+Metrics have separate label mappings described below. Use the
+structured columns directly.
 
 **When to query each type:**
-- Latency / error rate / call-graph questions → spans.
+- For latency, errors and dependencies start with RED metrics and
+  inspect spans for individual requests.
 - "How is metric X trending?" / resource utilization → metrics.
 - "What did service X actually say while it was failing?" → logs.
 - "What happened inside this specific span?" (DB call, kafka commit,
@@ -249,10 +246,14 @@ not prove that an end-to-end transaction completed.
 
 ### Metric field mappings
 
-Use \`run_metrics_query\` first. Native OTLP metrics are stored in Cribl
-Metrics and queried with PromQL; names and labels are Prometheus-normalized
-with underscores (for example \`http_server_duration_milliseconds\` and
-\`service_name\`). Use catalog discovery before guessing a name.
+Use \`run_metrics_query\` to discover native metrics. Names and labels
+often use underscores, such as \`service_name\`. For a broad latency
+increase, check runtime pressure. For example, run \`.catalog cpu\`,
+check \`.metadata cpu\` for units and type, then use \`.labels <metric>\`
+to find the service dimension. Scope the discovered metric to the affected
+service. Compare the fault window with an equal earlier window, using
+\`avg_over_time\` for utilization gauges. Check whether the increase began
+with the slowdown. A slow request alone cannot identify the cause.
 
 Older deployments can also expose \`generic_metrics\` records to KQL. Those
 records may be normalized (\`_metric\` + \`_value\`) or wide-column (the
@@ -1672,11 +1673,14 @@ that never reaches the user. When in doubt, ship the finding.
 1. Use the field mappings and example queries above. Do NOT use regex
    extraction on \`_raw\`. Do NOT call \`get_dataset_context\` — the
    schema is already documented above.
-2. Bracket-quote all dotted field names (e.g. \`["service.name"]\`).
-3. When you need to run a search, use the **\`run_search\` tool** with
-   the time range \`${earliest}\` to \`${latest}\` unless you have
-   reason to widen it. Always project an ISO-8601 timestamp
-   (\`iso_time\`) alongside any raw timestamp in your query output.
+2. For latency investigations, start with \`run_metrics_query\`. When
+   several percentiles rise together, check runtime metrics early
+   (start with \`.catalog cpu\`). For isolated tail spikes, look for
+   pauses and slow downstream calls. Compare service-scoped evidence
+   with the prior window before attributing a cause. Report any gaps.
+3. Use \`${earliest}\` to \`${latest}\` for the affected window.
+   Use \`run_search\` for spans and logs. Bracket-quote dotted KQL
+   field names and project \`iso_time\` alongside raw timestamps.
 4. If you find a specific trace that illustrates the problem (slow
    trace, erroring trace, a trace_id the user asks about), call the
    **\`render_trace\` tool** with that trace_id. The UI will display

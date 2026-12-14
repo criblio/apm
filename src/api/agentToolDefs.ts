@@ -27,7 +27,7 @@ export const APM_TOOL_DEFINITIONS: AgentToolDefinition[] = [
       'criblapm_requests_total{svc,operation,outcome} — DELTA counter, read with sum_over_time (NOT rate/increase), e.g. sum(sum_over_time(criblapm_requests_total[15m])) by (svc); error rate is the outcome="error" slice over the total. ' +
       'criblapm_request_latency_ms{svc,quantile} and criblapm_op_latency_ms{svc,operation,quantile} — precomputed latency GAUGES in ms labelled quantile=p50|p95|p99, read with avg_over_time, e.g. avg(avg_over_time(criblapm_request_latency_ms{svc="frontend",quantile="p95"}[15m])). ' +
       'criblapm_edge_calls_total{parent,child,outcome} + criblapm_edge_latency_ms{parent,child,quantile} for service→service RPC edges; criblapm_messaging_total + criblapm_msg_latency_ms for messaging; criblapm_status_class_total{svc,status_class} for HTTP/gRPC status mix. ' +
-      'Raw OTel metrics (dotted names like process.runtime.go.goroutines, postgresql.backends) are also present — reach them with {__name__="the.dotted.name"}.',
+      'For native runtime metrics, discover the exact name and service label with .catalog and .labels. Prometheus-normalized names and service_name are common. Use a dotted name only when discovery returns it.',
   }),
   {
     id: 'render_trace',

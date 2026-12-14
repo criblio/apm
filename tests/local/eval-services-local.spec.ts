@@ -3,6 +3,13 @@ import { serviceCell, serviceClass, serviceDelta, positiveErrorRate, percentOrMo
 import cpu from '../../eval/scenarios/adHighCpu';
 import { additionalScenarios } from '../../eval/demoScenarios';
 
+test('a latency restatement alone cannot satisfy the CPU diagnosis', () => {
+  const expected = new RegExp(cpu.investigator!.expectedRootCausePattern, 'i');
+  expect(cpu.investigator!.prompt).not.toMatch(expected);
+  expect('A broad shift increased p95 and p99 for both operations').not.toMatch(expected);
+  expect('The JVM showed high CPU utilization at the onset').toMatch(expected);
+});
+
 test('a percentile label, an unrelated service or an empty series cannot pass a scenario', async ({ page }) => {
   await page.setContent(`
     <div class="wrap"><span>Error classes</span><ul>
@@ -35,14 +42,27 @@ test('service checks bind to the named header and exact service even when reorde
       <tr><td><a><span>ad</span></a></td><td></td><td>21.6 ms<span aria-label="vs previous window: +43%">▲ +43%</span></td><td>7.5 ms</td><td>0.00%</td></tr>
     </tbody></table>`);
   const [p95, p99] = cpu.surfaceChecks;
-  await expect(page.locator(p95.locator)).toHaveText('7.5 ms');
-  await expect(page.locator(p99.locator)).toHaveText(/^21\.6 ms/);
-  await expect(page.locator(serviceDelta('ad', 'p99'))).toHaveCount(1);
+  await expect(page.locator(serviceCell('ad', 'p95'))).toHaveText('7.5 ms');
+  await expect(page.locator(serviceCell('ad', 'p99'))).toHaveText(/^21\.6 ms/);
+  await expect(page.locator(p99.locator)).toHaveCount(1);
   await expect(page.locator(serviceDelta('ad', 'p99', 'down'))).toHaveCount(0);
-  await expect(page.locator(serviceDelta('ad', 'p95'))).toHaveCount(0);
+  await expect(page.locator(p95.locator)).toHaveCount(0);
   await expect(page.locator(serviceCell('ad', 'Rate'))).toHaveCount(0);
-  expect(new RegExp(p95.pattern!).test('1.5 ms')).toBe(false);
-  expect(new RegExp(p99.pattern!).test('3.0 ms')).toBe(true);
+});
+
+test('CPU pressure needs two rising percentiles, even on a fast service', async ({ page }) => {
+  const [p95, p99] = cpu.surfaceChecks;
+  await page.setContent(`<table>
+    <thead><tr><th>Service</th><th>p95</th><th>p99</th></tr></thead>
+    <tbody><tr><td><a><span>ad</span></a></td>
+      <td>1.8 ms <span aria-label="vs previous window: +115%">▲ +115%</span></td>
+      <td>2.4 ms <span aria-label="vs previous window: +182%">▲ +182%</span></td>
+    </tr></tbody></table>`);
+  await expect(page.locator(p95.locator)).toBeVisible();
+  await expect(page.locator(p99.locator)).toBeVisible();
+  await page.locator('td:last-child span').evaluate(el => el.setAttribute('aria-label', 'vs previous window: -42%'));
+  await expect(page.locator(p99.locator)).toHaveCount(0);
+  await expect(page.locator(p95.locator)).toBeVisible();
 });
 
 test('a zero rate or a percentage delta never passes as errors', () => {

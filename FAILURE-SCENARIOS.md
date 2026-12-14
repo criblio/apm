@@ -434,17 +434,15 @@ scripts/flagd-set.sh adHighCpu on
 
 Variants: `off`, `on`.
 
-**Signal shape.** Unlike `adManualGc` which causes intermittent spikes,
-this keeps the ad service at high CPU continuously. The latency
-distribution **shifts right broadly** — p50, p95, and p99 all move up
-together (not bimodal).
+This flag consumes CPU continuously. Check the service's runtime CPU
+metrics against the preceding window. Available headroom affects how
+much latency changes.
 
-**Where it shows up:**
-- Home catalog: `ad` — chips on **all three** of rate / p95 / p99
-  (rate stays the same or slightly drops, p95 and p99 rise).
-- Service Detail: all three Duration lines (p50 / p95 / p99) rise
-  roughly in parallel — distinguishes this from `adManualGc` which
-  only moves p99.
+- Services must show **both p95 and p99 increases** on the `ad` row.
+  The checks use the product's comparison with the previous window.
+  A fast service can double its latency and still be under 3 ms.
+- Service details must plot request duration. Inspect p50 as well as
+  the tail to distinguish a broad slowdown from intermittent pauses.
 
 ---
 
