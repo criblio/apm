@@ -51,6 +51,13 @@ checks run one at a time on a shared clock so a single missed alert cannot
 extend a live fault by the sum of all four polling windows. Each projection
 receives at least one read.
 
+The Alerts page and latest state checks count Pending or Firing as active.
+Only a fresh firing event can pass the alert history check. A transient
+Pending followed by recovery can therefore pass the active check and
+fail the firing and incident checks. Investigator uses a pattern match
+on the final conclusion. Treat this as a screening check and verify the
+cause against the underlying telemetry.
+
 The first UI sample can precede a scheduled evaluation. After a matching
 post-activation firing event, the runner revisits a missed issue, active
 alert or service badge once. The report identifies late detections and

@@ -41,7 +41,7 @@ const scenario: ScenarioDeclaration = {
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPageproductreviewsFiring',
+      surface: 'alertsPageproductreviewsActive',
       page: 'alerts',
       locator: activeAlertFor('product-reviews'),
       assertion: 'countGt0',
@@ -59,7 +59,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Why are there product-reviews errors in the last 15 minutes? Summarise root cause.',
-    expectedRootCausePattern: 'product.reviews|rate.limit|llm|429|throttl',
+    expectedRootCausePattern: /rate.limit|429|throttl|quota/i.source,
     waitMs: 9 * 60_000,
   },
 };

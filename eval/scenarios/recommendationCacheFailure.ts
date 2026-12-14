@@ -42,7 +42,7 @@ const scenario: ScenarioDeclaration = {
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPagerecommendationFiring',
+      surface: 'alertsPagerecommendationActive',
       page: 'alerts',
       locator: activeAlertFor('recommendation'),
       assertion: 'countGt0',

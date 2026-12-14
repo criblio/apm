@@ -36,7 +36,7 @@ const scenario: ScenarioDeclaration = {
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPageadFiring',
+      surface: 'alertsPageadActive',
       page: 'alerts',
       locator: activeAlertFor('ad'),
       assertion: 'countGt0',
@@ -54,7 +54,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Are there any ad service errors in the last 15 minutes? Summarise root cause.',
-    expectedRootCausePattern: 'ad.*error|GetAds|UNAVAILABLE|adservice',
+    expectedRootCausePattern: /GetAds|UNAVAILABLE|adFailure/i.source,
     waitMs: 9 * 60_000,
   },
 };

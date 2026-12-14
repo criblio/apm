@@ -43,7 +43,7 @@ const scenario: ScenarioDeclaration = {
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPagecartFiring',
+      surface: 'alertsPagecartActive',
       page: 'alerts',
       locator: activeAlertFor('cart'),
       assertion: 'countGt0',
@@ -61,7 +61,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Why are there cart service errors in the last 15 minutes? Summarise root cause.',
-    expectedRootCausePattern: 'cart.*error|redis|valkey|emptyCart|getCart',
+    expectedRootCausePattern: /redis|valkey|emptyCart|getCart|addItem|cartFailure/i.source,
     waitMs: 9 * 60_000,
   },
 };

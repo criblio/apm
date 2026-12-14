@@ -5,6 +5,16 @@ import { risingTrend } from '../../../eval/scenarios/leakFingerprint';
 import { incidentKqlChecks } from '../../../eval/incidentChecks';
 import payment from '../../../eval/scenarios/paymentUnreachable';
 import { lateAlertChecks } from '../../../eval/engine';
+import type { ScenarioDeclaration } from '../../../eval/types';
+
+it('rejects an Investigator conclusion that simply repeats the scenario prompt', () => {
+  const cases = import.meta.glob<{ default: ScenarioDeclaration }>('../../../eval/scenarios/*.ts', { eager: true });
+  expect(Object.keys(cases).length).toBeGreaterThan(0);
+  for (const { default: { name, investigator } } of Object.values(cases)) {
+    if (!investigator) continue;
+    expect(investigator.prompt, name).not.toMatch(new RegExp(investigator.expectedRootCausePattern, 'i'));
+  }
+});
 
 it('rechecks only early alert misses once the matching transition exists', () => {
   const misses = payment.surfaceChecks.map(({ surface }) => ({ surface, detected: false, latencyMs: 30 }));
@@ -29,6 +39,9 @@ it('includes active and idle metric names once and never interprets a failed cat
 it('requires fresh, signal-specific evidence for each injection', () => {
   setCurrentDataset('other_data');
   const checks = incidentKqlChecks('payment', payment.expectsIncident!, 1234567);
+  expect(checks[0].surface).toBe('alertStatepaymentActive');
+  expect('pending').toMatch(new RegExp(checks[0].pattern!));
+  expect(checks[1].query).toContain('event_type == "firing"');
   for (const { query } of checks) expect(query).toContain('>= 1234.567');
   for (const { query } of checks.slice(0, 2)) {
     expect(query).toContain('signal_type in ("silent", "traffic_drop")');

@@ -35,7 +35,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Why is the fraud-detection service showing high p99 latency in the last 15 minutes? Summarise root cause.',
-    expectedRootCausePattern: 'kafka|consumer|lag|queue|accounting|fraud',
+    expectedRootCausePattern: /kafka|consumer|\blag\b|queue|backlog/i.source,
     waitMs: 9 * 60_000,
   },
 };

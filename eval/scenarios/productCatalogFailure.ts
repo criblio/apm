@@ -36,7 +36,7 @@ const scenario: ScenarioDeclaration = {
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPageproductcatalogFiring',
+      surface: 'alertsPageproductcatalogActive',
       page: 'alerts',
       locator: activeAlertFor('product-catalog'),
       assertion: 'countGt0',

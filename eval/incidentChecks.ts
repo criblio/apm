@@ -72,7 +72,7 @@ export function incidentKqlChecks(
   return [
     {
       ...polling,
-      surface: `alertState${expected.label}Firing`,
+      surface: `alertState${expected.label}Active`,
       query: `${latest('criblapm__home_alerts')} | where toreal(_time) >= ${since} and ${signal} | project alert_status`,
       assertion: 'fieldMatches',
       field: 'alert_status',

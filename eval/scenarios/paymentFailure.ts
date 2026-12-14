@@ -37,7 +37,7 @@ const scenario: ScenarioDeclaration = {
     },
     // Alerts page — payment firing
     {
-      surface: 'alertsPagePaymentFiring',
+      surface: 'alertsPagePaymentActive',
       page: 'alerts',
       locator: activeAlertFor('payment'),
       assertion: 'countGt0',
@@ -62,7 +62,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Why are there payment service errors in the last 15 minutes? Summarise root cause.',
-    expectedRootCausePattern: 'payment.*error|charge.*fail|invalid.*token',
+    expectedRootCausePattern: /\bcharge\b|invalid.*token|paymentFailure/i.source,
     waitMs: 9 * 60_000,
   },
 };

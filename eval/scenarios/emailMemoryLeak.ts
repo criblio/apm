@@ -35,7 +35,7 @@ const scenario: ScenarioDeclaration = {
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPageemailFiring',
+      surface: 'alertsPageemailActive',
       page: 'alerts',
       locator: activeAlertFor('email'),
       assertion: 'countGt0',
@@ -53,7 +53,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'The email service latency is increasing over time. What could be causing gradual performance degradation?',
-    expectedRootCausePattern: 'email.*latency|memory|leak|gradual|drift|increasing',
+    expectedRootCausePattern: /memory|leak|heap|\boom(?:killed)?\b|resident set/i.source,
     // 10m — gradual-drift playbooks need multiple queries (uptime,
     // memory metric, latency slope) and don't complete in 5m. The
     // 2026-05-30 eval saw this scenario time out.

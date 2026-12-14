@@ -39,7 +39,7 @@ const scenario: ScenarioDeclaration = {
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPagecheckoutFiring',
+      surface: 'alertsPagecheckoutActive',
       page: 'alerts',
       locator: activeAlertFor('checkout'),
       assertion: 'countGt0',
@@ -57,7 +57,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Checkout is experiencing errors calling the cart service. Is cart having availability issues in the last 15 minutes?',
-    expectedRootCausePattern: 'cart.*error|connection.*refused|unavailable|readiness|pod|restart|cart.*down|cart.*unreachable',
+    expectedRootCausePattern: /connection.*refused|unavailable|readiness|restart|cart.*unreachable|no healthy upstream/i.source,
     waitMs: 9 * 60_000,
   },
 };

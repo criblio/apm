@@ -48,7 +48,7 @@ const scenario: ScenarioDeclaration = {
       timeoutMs: 60_000,
     },
     {
-      surface: 'alertsPagepaymentFiring',
+      surface: 'alertsPagepaymentActive',
       page: 'alerts',
       locator: activeAlertFor('payment'),
       assertion: 'countGt0',
@@ -66,8 +66,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'The payment service appears unreachable. What is causing checkout failures in the last 15 minutes? Summarise root cause.',
-    expectedRootCausePattern:
-      'payment.*unreachable|unavailable|connection.*refused|payment.*down',
+    expectedRootCausePattern: /unavailable|connection.*(?:refused|reset)|no healthy upstream|(?:drop|loss) (?:in|of) (?:requests|traffic)|paymentUnreachable/i.source,
     waitMs: 9 * 60_000,
   },
 };
