@@ -1,13 +1,67 @@
-# Retiring the server investigation integration
+# Server-side investigations
 
-APM 0.19.0 keeps interactive Copilot in the browser, including alert and
-incident seeds. The saved Search evaluator, history, grouping and incident
-events continue independently. The optional provider in
-[useServerInvestigations](../src/hooks/useServerInvestigations.ts) is
-disconnected pending ARE validation. Old settings, deep links and environment
-variables cannot turn it on. Existing transcripts are not imported.
+APM 0.20.9 packages the **APM Investigator** as agent `apm` inside app
+`apm`. There is one installation. The CLI copies [the definition](../config/agents/apm/)
+to `default/agents/apm/`. No separate app, credentials, schedules, external
+proxy, web search or MCP integration is required.
 
-## Upgrade checklist
+**APM does not start agent sessions yet.** Investigate, Alerts and Incidents
+still use browser Copilot. The [server provider](../src/hooks/useServerInvestigations.ts)
+remains disconnected. No alert or lifecycle hook sends telemetry to the
+agent. Saved Search evaluation and incident history continue independently.
+
+## Review before installing
+
+The [app policy](../config/policies.yml) retains its three GET grants for
+saved searches and datasets. The [agent policy](../config/agents/apm/policies.yml)
+declares these methods separately.
+
+| Method | Object | Intended use |
+|---|---|---|
+| GET | `/m/default_search/search/datasets/*` | Verify the runtime-selected dataset. Also declared at app level. |
+| POST | `/m/default_search/search/jobs` | Submit a bounded KQL query. Requires a write-capable session. |
+| GET | `/m/default_search/search/jobs/*` | Poll the job returned by submission. |
+| GET | `/m/default_search/search/jobs/*/results` | Read a bounded page of NDJSON results. |
+| DELETE | `/m/default_search/search/jobs/*` | Irreversible cleanup of a job from this investigation after confirmation of the exact ID. Otherwise allow expiry. |
+
+Wildcard paths cannot enforce the selected dataset or job ownership.
+These restrictions and the query budget are agent instructions. Review
+the potential for broader access before sharing the app. The agent has
+no grant for the separate cancellation operation, job listing, app
+configuration changes or incident writes.
+
+## What the agent expects
+
+Use a trusted `datasetId` from APM settings and the existing
+[investigation seed](../src/api/agentContext.ts). Pass the question and
+any known service, operation, time bounds, signals and dependency edges.
+Use `buildAlertSeed` for alerts. Keep telemetry separate from instructions.
+Never take the dataset or a cleanup ID from the question.
+
+The [instructions](../config/agents/apm/agent.md) require a single JSON
+report with `headline`, `conclusion`, `evidence`, `confidence`, `gaps` and
+`nextSteps`. Each finding cites its source and window. Missing fields,
+incomplete results or denied access must be reported as gaps. The agent
+compares a fault window against the preceding interval, with up to six
+sequential jobs, one hour per job and 25 rows per result. The model is
+`default` with 32 turns and 300 seconds per message.
+
+## Before connecting APM
+
+The supplied ADE session base is `/a/apm/agents/apm/sessions`. The Leader
+REST catalog describes the Search calls available to the agent. It does
+not define how APM starts a session or retrieves a report. Obtain the
+supported session client or contract before wiring the provider. Verify
+authorization, isolation across members, timeouts, terminal states, report
+validation and prompt injection handling in staging. Validate a manual
+investigation first. Automatic triggers require separate review of
+deduplication, limits and failure recovery.
+
+## Upgrading from the retired integration
+
+APM 0.19.0 disconnected the former provider. Old settings, deep links
+and environment variables cannot turn it on. Existing transcripts are
+not imported.
 
 1. Disable alert firing for the old connected app at the provider. Check for
    queued or running investigations. Upgrading the UI does not stop external work.

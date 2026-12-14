@@ -22,6 +22,11 @@ including query text. These grants apply to the UI and every backend function.
 The lifecycle preview reports counts only. Provisioning changes still
 require the permissions of the person or CLI applying them.
 
+The [embedded ADE Investigator](docs/server-side-investigations.md) has
+separate grants to read datasets, submit Search jobs, read their results
+and delete jobs. Wildcard paths cannot restrict access to the selected
+dataset or jobs the agent created. Review these grants before installing.
+
 ## Getting started
 
 Four steps from install to your services on screen.
@@ -153,9 +158,10 @@ scheduled searches, lookups, dataset configuration and any enabled
 notifications. If a request returns 403, ask an administrator to check
 product permissions and the installed app’s Strict mode setting.
 
-Autonomous investigations are disabled. APM declares no external proxy
-destinations. See [upgrade and cleanup](docs/server-side-investigations.md)
-for workspaces that used the former integration.
+Investigate still opens browser Copilot. APM starts no agent sessions or
+automatic investigations and declares no external proxy destinations.
+See [upgrade and cleanup](docs/server-side-investigations.md) for workspaces
+that used the former integration.
 
 Share links under `/apps/a/apm/` with members who have access. Safari
 opens the app entry screen when following a shared link.

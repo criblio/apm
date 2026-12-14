@@ -1,0 +1,5 @@
+description: Investigate APM alerts, incidents and questions using scoped telemetry and return an evidence-based JSON diagnosis.
+model: default
+limits:
+  maxTurnsPerMessage: 32
+  maxMessageSeconds: 300
