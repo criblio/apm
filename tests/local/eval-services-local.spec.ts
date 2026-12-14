@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { serviceCell, serviceClass, serviceDelta, positiveErrorRate, percentOrMore } from '../../eval/serviceCells';
 import cpu from '../../eval/scenarios/adHighCpu';
 import gc from '../../eval/scenarios/adManualGc';
+import cache from '../../eval/scenarios/recommendationCacheFailure';
 import { additionalScenarios } from '../../eval/demoScenarios';
 
 test('a latency restatement alone cannot satisfy the CPU diagnosis', () => {
@@ -93,4 +94,36 @@ test('a zero rate or a percentage delta never passes as errors', () => {
   }
   expect(new RegExp(positiveErrorRate).test('0.01%')).toBe(true);
   expect(new RegExp(percentOrMore).test('0.01%')).toBe(false);
+});
+
+test('cache pressure needs a change on the affected service and a measured map latency', async ({ page }) => {
+  const [change] = cache.surfaceChecks;
+  await page.setContent(`<table>
+    <thead><tr><th>Service</th><th>Errors</th><th>Rate</th><th>p95</th></tr></thead>
+    <tbody>
+      <tr><td><a><span>recommendation-api</span></a></td>
+        <td><span aria-label="vs previous window: +5 pp">5%</span></td><td></td><td></td></tr>
+      <tr><td><a><span>recommendation</span></a></td>
+        <td><span>0.00%</span></td><td><span aria-label="vs previous window: +50%">40/min</span></td>
+        <td><span aria-label="vs previous window: -50%">10 ms</span></td></tr>
+    </tbody></table>
+    <aside aria-label="Selected map entity"><dl><dt>p95 latency</dt><dd>—</dd></dl></aside>`);
+  const chip = page.locator(change.locator);
+  await expect(chip).toHaveCount(0);
+  const latency = page.locator(serviceCell('recommendation', 'p95')).locator('span');
+  await latency.evaluate(el => el.setAttribute('aria-label', 'vs previous window: +100%'));
+  await expect(chip).toHaveText('10 ms');
+  await latency.evaluate(el => el.removeAttribute('aria-label'));
+  await page.locator(serviceCell('recommendation', 'Errors')).locator('span').evaluate(el => {
+    el.textContent = '2.00%';
+    el.setAttribute('aria-label', 'vs previous window: +2.00 pp');
+  });
+  await expect(chip).toHaveText('2.00%');
+  const map = cache.surfaceChecks.find(check => check.page === 'systemArch')!;
+  const value = page.locator(map.locator);
+  await expect(value).toHaveText('—');
+  const measured = new RegExp(map.pattern!);
+  for (const text of ['—', '0.00 ms', '0 μs', '0.15%']) expect(text).not.toMatch(measured);
+  for (const text of ['600 μs', '63.91 ms', '1.08 s']) expect(text).toMatch(measured);
+  expect(cache.investigator!.prompt).not.toMatch(new RegExp(cache.investigator!.expectedRootCausePattern, 'i'));
 });

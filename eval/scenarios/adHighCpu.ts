@@ -1,4 +1,4 @@
-import { serviceDelta, serviceChart } from '../serviceCells.js';
+import { mapLatency, serviceDelta, serviceChart } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -33,6 +33,7 @@ const scenario: ScenarioDeclaration = {
       assertion: 'visible',
       timeoutMs: 30_000,
     },
+    mapLatency,
   ],
   investigator: {
     prompt:

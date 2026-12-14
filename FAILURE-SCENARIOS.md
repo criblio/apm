@@ -384,7 +384,7 @@ product's share of traffic.
 
 ---
 
-### 8. `recommendationCacheFailure` — cache layer error
+### 8. `recommendationCacheFailure` — cache growth
 
 ```bash
 scripts/flagd-set.sh recommendationCacheFailure on
@@ -392,14 +392,14 @@ scripts/flagd-set.sh recommendationCacheFailure on
 
 Variants: `off`, `on`.
 
-**Signal shape.** The cache inside `recommendation` fails, forcing
-recomputation. Errors are intermittent; latency also creeps up because
-every request misses the cache.
-
-**Where it shows up:**
-- Home catalog: recommendation row — error chip **and** p95 latency
-  chip may both fire.
-- Service Detail: Errors and Duration charts both show regression.
+The [demo describes this flag](https://opentelemetry.io/docs/demo/feature-flags/)
+as exponential cache growth. Requests can slow down while continuing to
+succeed. Compare the recommendation row in Services with the previous
+15 minutes. The harness samples after 12 minutes, before the comparison
+window contains the fault. It requires an increase in p95 or error rate,
+both plots on Service Detail, and a measured p95 in the 3D map. A rising
+comparison chip alone does not establish an alert. Check the firing event
+and the incident separately.
 
 ---
 

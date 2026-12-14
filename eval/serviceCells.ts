@@ -3,17 +3,35 @@ import type { SurfaceCheck } from './types.js';
 // The Services table can be sorted and columns move. Match the exact service
 // name (ad also occurs in load-generator) and the header's own text, ignoring
 // its nested sort indicator. A missing header must not select the first cell.
-export function serviceCell(service: string, column: 'Rate' | 'Errors' | 'p95' | 'p99'): string {
+type Column = 'Rate' | 'Errors' | 'p95' | 'p99';
+
+function cellPath(service: string, column: Column): string {
   if (!/^[\w.-]+$/.test(service)) throw new Error('Unexpected scenario service');
   const header = `thead/tr/th[normalize-space(text()[1])="${column}" or button[normalize-space(text()[1])="${column}"]]`;
-  return `xpath=//table[${header}]/tbody/tr[td[1]/a/span[normalize-space(.)="${service}"]]` +
+  return `//table[${header}]/tbody/tr[td[1]/a/span[normalize-space(.)="${service}"]]` +
     `/td[position()=count(ancestor::table[1]/${header}/preceding-sibling::th)+1]`;
 }
 
-export function serviceDelta(service: string, column: 'Rate' | 'p95' | 'p99', direction: 'up' | 'down' = 'up'): string {
-  const sign = direction === 'up' ? '+' : '-';
-  return serviceCell(service, column) + `//*[starts-with(@aria-label,"vs previous window: ${sign}")]`;
+export function serviceCell(service: string, column: Column): string {
+  return 'xpath=' + cellPath(service, column);
 }
+
+export function serviceDelta(service: string, column: Column | Column[], direction: 'up' | 'down' = 'up'): string {
+  const sign = direction === 'up' ? '+' : '-';
+  const paths = (Array.isArray(column) ? column : [column]).map(name => cellPath(service, name));
+  return `xpath=(${paths.join(' | ')})//*[starts-with(@aria-label,"vs previous window: ${sign}")]`;
+}
+
+// checkMap already verifies the selected service and both sets of plots.
+// Require a measured p95 in the pinned inspector as well.
+export const mapLatency: SurfaceCheck = {
+  surface: 'mapP95Latency',
+  page: 'systemArch',
+  locator: '[aria-label="Selected map entity"] dt:text-is("p95 latency") + dd',
+  assertion: 'textMatches',
+  pattern: /^(?=[\d.]*[1-9])\d+(?:\.\d+)? (?:μs|ms|s)$/.source,
+  timeoutMs: 15_000,
+};
 
 // A downstream service can slow a request without owning the root span.
 // TraceTable exposes the full list of participating services in the count cell.

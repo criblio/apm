@@ -1,4 +1,4 @@
-import { activeAlertFor, issueFor, percentOrMore, serviceCell, serviceChart } from '../serviceCells.js';
+import { activeAlertFor, issueFor, mapLatency, serviceDelta, serviceChart } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -7,15 +7,23 @@ const scenario: ScenarioDeclaration = {
   variant: 'on',
   expectedService: 'recommendation',
   expectsIncident: { label: 'recommendation', signals: ['latency', 'error_rate'], timeoutMinutes: 15 },
-  telemetryWaitMs: 22 * 60_000,
+  // The comparison window should still precede the fault when measuring
+  // the change. Alert evaluation and incident folding have their own waits.
+  telemetryWaitMs: 12 * 60_000,
   cooldownMs: 10 * 60_000,
   surfaceChecks: [
     {
-      surface: 'homeRecommendationErrorChip',
+      surface: 'recommendationRegression',
       page: 'services',
-      locator: serviceCell('recommendation', 'Errors'),
-      assertion: 'textMatches',
-      pattern: percentOrMore,
+      locator: serviceDelta('recommendation', ['p95', 'Errors']),
+      assertion: 'visible',
+      timeoutMs: 30_000,
+    },
+    {
+      surface: 'svcDetailDurationChart',
+      page: 'serviceDetail',
+      locator: serviceChart('Request duration'),
+      assertion: 'visible',
       timeoutMs: 30_000,
     },
     {
@@ -25,7 +33,7 @@ const scenario: ScenarioDeclaration = {
       assertion: 'visible',
       timeoutMs: 30_000,
     },
-  
+    mapLatency,
     {
       surface: 'overviewDetectedIssuesrecommendation',
       page: 'overview',
@@ -52,7 +60,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Why is the recommendation service slow right now? Its p95 latency has regressed sharply. Summarise root cause.',
-    expectedRootCausePattern: 'cache|cached_ids|recommendation.*(latency|slow|leak)|get_product_list',
+    expectedRootCausePattern: /cache|cached_ids|memory (?:leak|growth|pressure)|out.of.memory|\boom(?:killed)?\b/i.source,
     // 10m — intermittent cache-miss patterns need multiple queries
     // to surface; 5m timed out in the 2026-05-30 eval.
     waitMs: 10 * 60_000,
