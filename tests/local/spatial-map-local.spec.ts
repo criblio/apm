@@ -175,6 +175,59 @@ test('3D eval rejects a request count without a plotted latency series', async (
   await expect(checkMap(page, 'frontend')).rejects.toThrow('3D inspector did not plot p95');
 });
 
+test('clicking a 3D service keeps all three trends on the right even when hovering another service', async ({
+  page,
+}) => {
+  const counts = await mapFixture(page, 'health');
+  const map = page.locator('#map-panel');
+  const inspector = map.getByLabel('Selected map entity');
+  const preview = map.getByRole('tooltip');
+  const pins = map.locator('button[data-kind=service]');
+  await expect(map).toHaveAttribute('aria-busy', 'false');
+  const shipping = pins.filter({ hasText: 'shipping' });
+  await expect(shipping).toBeVisible();
+  const reads = counts.queries;
+  const box = (await shipping.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y - 30);
+  await page.mouse.move(0, 0);
+  await expect(preview).toHaveCount(0);
+  await expect(inspector.getByRole('heading', { name: 'shipping', exact: true })).toBeVisible();
+  const canvas = (await map.locator('canvas').boundingBox())!;
+  expect((await inspector.boundingBox())!.x).toBeGreaterThanOrEqual(canvas.x + canvas.width);
+
+  const checkSelection = async () => {
+    await expect(inspector.getByText('2.00%', { exact: true })).toBeVisible();
+    await expect(inspector.getByText('45.00 ms', { exact: true })).toBeVisible();
+    for (const name of ['request rate', 'error rate', 'p95']) {
+      const chart = inspector.getByRole('img', { name: 'shipping ' + name + ' sparkline', exact: true });
+      await expect(chart).toBeInViewport({ ratio: 0.95 });
+      await expect(chart.locator('path[fill=none]')).toHaveAttribute('d', /^M.+/);
+    }
+  };
+  await checkSelection();
+  await pins.filter({ hasText: 'frontend' }).hover();
+  await expect(preview.getByText('frontend', { exact: true })).toBeVisible();
+  await checkSelection();
+  expect(counts.queries).toBe(reads);
+  expect(counts.guide).toBe(0);
+});
+
+test('changing the selected service resets a scrolled 3D inspector to its trends', async ({ page }) => {
+  await page.setViewportSize({ width: 740, height: 900 });
+  await mapFixture(page, 'health');
+  const inspector = page.getByLabel('Selected map entity');
+  await expect(page.locator('#map-panel')).toHaveAttribute('aria-busy', 'false');
+  await expect(inspector.getByRole('heading', { name: 'frontend', exact: true })).toBeVisible();
+  const scroll = await inspector.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop;
+  });
+  expect(scroll).toBeGreaterThan(0);
+  await page.getByLabel('Find map entity').selectOption('shipping');
+  await expect(inspector.getByRole('heading', { name: 'shipping', exact: true })).toBeVisible();
+  expect(await inspector.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
 test('3D service previews reuse the three chart series and watch color from the other views', async ({
   page,
 }) => {

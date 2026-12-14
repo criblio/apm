@@ -132,16 +132,19 @@ export async function checkMap(app: App, service?: string) {
   await expect(map).toHaveAttribute('aria-busy', 'false', { timeout: 60_000 });
   const pin = map.locator('button[data-kind="service"][data-active="true"]');
   const preview = map.getByRole('tooltip');
-  for (const [surface, panel] of [['inspector', inspector], ['preview', preview]] as const) {
-    if (surface === 'preview') await pin.hover();
+  const checkTrends = async (surface: string, panel: typeof inspector) => {
     for (const name of ['request rate', 'error rate', 'p95']) {
       const chart = panel.getByRole('img', { name: selected + ' ' + name + ' sparkline', exact: true });
       await expect(chart.and(panel.locator(plottedLine)), '3D ' + surface + ' did not plot ' + name)
         .toBeVisible({ timeout: 4_000 });
     }
-  }
+  };
+  await checkTrends('inspector', inspector);
+  await pin.hover();
+  await checkTrends('preview', preview);
   await pin.press('Escape');
   await expect(preview).toHaveCount(0);
+  await checkTrends('inspector', inspector);
   const guide = app.getByRole('region', { name: 'Map guide' });
   await expect(guide.getByLabel('Map question')).toBeVisible();
   await app.getByLabel('Explore service').getByText('Callers', { exact: true }).click();

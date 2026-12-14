@@ -709,7 +709,9 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
           {notice && <p role="status">{notice}</p>}
         </div>
       </div>
+      {/* Start each new selection at its trends. Keep scroll position during refresh. */}
       <Inspector
+        key={selected.id}
         entity={selected}
         world={world}
         view={view}
