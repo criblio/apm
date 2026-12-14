@@ -14,8 +14,7 @@ import {
   getDependencies,
 } from '../api/search';
 import { listCachedHomePanels } from '../api/panelCache';
-import { runQuery } from '../api/cribl';
-import * as Q from '../api/queries';
+import { useAlertHistory } from '../hooks/useAlertHistory';
 import { entityColor } from '@criblio/app-utils/viz';
 import { serviceHealth, healthRowBg, needsAttention } from '../utils/health';
 import { buildDetectedIssues, buildDetectedIssuesFromCache } from '../utils/detectedIssues';
@@ -63,28 +62,17 @@ function fmtRate(rpm: number): string {
   return `${rpm.toFixed(1)}/min`;
 }
 
-interface AlertEvent {
-  time: number;
-  eventType: string;
-  service: string;
-  signalType: string;
-}
-
 export default function OverviewPage() {
   const [range, setRange] = useRangeParam(DEFAULT_RANGE);
   const [summaries, setSummaries] = useState<ServiceSummary[]>([]);
   const [prevSummaries, setPrevSummaries] = useState<ServiceSummary[]>([]);
   const [edges, setEdges] = useState<DependencyEdge[]>([]);
   const [anomalies, setAnomalies] = useState<OperationAnomaly[]>([]);
-  const [recentAlerts, setRecentAlerts] = useState<AlertEvent[]>([]);
+  const history = useAlertHistory('-24h', 5);
+  const recentAlerts = history.events ?? [];
   const [cachedIssues, setCachedIssues] = useState<import('../api/types').DetectedIssue[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const streamFilterEnabled = useStreamFilterEnabled();
-
-  // Alert history panel — same query in the fast (cache-hit) and
-  // slow (live) branches below. Built once per call so we pick up
-  // the current dataset even if the user just changed it in Settings.
-  const recentAlertsQuery = () => Q.alertHistory(5);
 
   // usePageLoad owns the generation (newQueryGeneration + stale-write
   // guard), the first-load vs refresh phase, and the per-panel failures.
@@ -156,20 +144,8 @@ export default function OverviewPage() {
         setError(e instanceof Error ? e.message : String(e));
         // Keep the last successful pair visible alongside the error.
       });
-    if (!isCurrent()) return;
-
-    // Recent alert history — the only live-KQL job on this page. Fire it
-    // AFTER the primary metric counts resolve so its search-job POST
-    // doesn't contend with the fast metric reads during first paint.
-    runQuery(recentAlertsQuery(), '-24h', 'now', 5)
-      .then((rows) => { if (isCurrent()) setRecentAlerts(rows.map((r) => ({
-        time: Number(r._time) * 1000,
-        eventType: String(r.event_type ?? ''),
-        service: String(r.svc ?? ''),
-        signalType: String(r.signal_type ?? ''),
-      }))); })
-      .catch((e: unknown) => fail('Recent alert history', e));
   }, [range, streamFilterEnabled]);
+  const refresh = () => { retry(); history.refresh(); };
   const loading = phase === 'initial';
   const refreshing = phase !== 'idle';
 
@@ -231,7 +207,7 @@ export default function OverviewPage() {
         </div>
         <div className={s.controls}>
           <TimeRangePicker value={range} onChange={setRange} />
-          <Button variant="secondary" size="sm" pending={refreshing} onClick={retry}>
+          <Button variant="secondary" size="sm" pending={refreshing} onClick={refresh}>
             {refreshing ? 'Refreshing...' : 'Refresh'}
           </Button>
         </div>
@@ -239,7 +215,7 @@ export default function OverviewPage() {
 
       {refreshing && <div className={s.refreshBar} />}
       {error && <StatusBanner kind="error">{error}</StatusBanner>}
-      <PartialFailureBanner failures={failures} onRetry={retry} />
+      <PartialFailureBanner failures={history.error ? { ...failures, 'Recent alert history': history.error } : failures} onRetry={refresh} />
 
       <ResilienceBoundary title="Detected Issues panel is unavailable">
         <DetectedIssuesPanel
@@ -325,6 +301,7 @@ export default function OverviewPage() {
       )}
 
       {/* Recent alert events */}
+      {history.notice && <StatusBanner kind="info">{history.notice}</StatusBanner>}
       {recentAlerts.length > 0 && (
         <Card className={s.card}>
           <div className={s.cardHeader}>

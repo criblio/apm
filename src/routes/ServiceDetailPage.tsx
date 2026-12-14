@@ -30,7 +30,7 @@ import {
   getServiceMetricsBatch,
 } from '../api/search';
 import { runQuery } from '../api/cribl';
-import * as Q from '../api/queries';
+import { useAlertHistory } from '../hooks/useAlertHistory';
 import { kqlStringLiteral } from '../api/kqlSafety';
 import { entityColor } from '@criblio/app-utils/viz';
 import { useRangeParam } from '@criblio/app-utils/url-state';
@@ -52,13 +52,6 @@ import s from './ServiceDetailPage.module.css';
 const DEFAULT_RANGE = '-1h';
 /** Duration of DEFAULT_RANGE: the rate-normalization fallback when ?range= is unparseable. */
 const DEFAULT_RANGE_MS = 3_600_000;
-
-interface AlertHistoryEntry {
-  time: number;
-  eventType: string;
-  signalType: string;
-  detail: string;
-}
 
 const ALERT_STATUS_COLORS: Record<string, { bg: string; fg: string }> = {
   firing: { bg: 'color-mix(in srgb, var(--cds-color-danger) 12%, transparent)', fg: 'var(--cds-color-danger)' },
@@ -488,7 +481,8 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
   const [retryNonce, setRetryNonce] = useState(0);
   const [notFound, setNotFound] = useState(false);
   const [alertStatus, setAlertStatus] = useState<'ok' | 'pending' | 'firing' | 'resolving'>('ok');
-  const [alertHistory, setAlertHistory] = useState<AlertHistoryEntry[]>([]);
+  const history = useAlertHistory('-24h', 20, serviceName, retryNonce);
+  const alertHistory = history.events ?? [];
   // Catalog of metrics this service emits (by name). Used by the
   // Protocol / Runtime / Infrastructure cards to hide sections the
   // service doesn't actually have data for, and to pick between old
@@ -717,12 +711,8 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
     return () => { cancelled = true; };
   }, [deferredVisible, serviceName, range, retryNonce, report, token]);
 
-  // Alert queries — independent of the time range picker since they
-  // use fixed windows. Polled every 30s so the badge picks up a
-  // state transition while the user is on the page; without the
-  // poll, a service that became 'firing' after navigation never
-  // updates the badge until reload (item 1h, the 2026-05-31 eval
-  // saw svcDetailAlertBadge timeouts in 5+ scenarios as a result).
+  // The badge needs prompt updates. History follows its own saved-search
+  // cadence and never launches a raw search from this timer.
   useEffect(() => {
     if (!serviceName) return;
     const svcLiteral = kqlStringLiteral(serviceName);
@@ -731,7 +721,10 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
     // report. Its own `cancelled` flag guards it instead.
     let cancelled = false;
 
+    let pending = false;
     const refreshAlertStatus = () => {
+      if (pending || document.hidden) return;
+      pending = true;
       runQuery(
         `dataset="$vt_results" | where jobName == "criblapm__home_alerts" and svc == ${svcLiteral} | sort by _time desc | limit 1 | project alert_status`,
         '-1h', 'now', 1,
@@ -746,37 +739,12 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
         })
         .catch((err: unknown) => {
           if (!cancelled) report('Alert status', err);
-        });
-    };
-
-    const refreshAlertHistory = () => {
-      runQuery(
-        Q.alertHistory(20, serviceName),
-        '-24h', 'now', 20,
-      )
-        .then((rows) => {
-          if (cancelled) return;
-          setAlertHistory(rows.map((r) => ({
-            time: Number(r._time) * 1000,
-            eventType: String(r.event_type ?? ''),
-            signalType: String(r.signal_type ?? ''),
-            detail: r.curr_error_rate != null
-              ? `Error rate ${(Number(r.curr_error_rate) * 100).toFixed(1)}% (was ${(Number(r.prev_error_rate ?? 0) * 100).toFixed(1)}%)`
-              : '',
-          })));
-          report('Alert history', null);
         })
-        .catch((err: unknown) => {
-          if (!cancelled) report('Alert history', err);
-        });
+        .finally(() => { pending = false; });
     };
 
     refreshAlertStatus();
-    refreshAlertHistory();
-    const id = window.setInterval(() => {
-      refreshAlertStatus();
-      refreshAlertHistory();
-    }, 30_000);
+    const id = window.setInterval(refreshAlertStatus, 30_000);
     return () => {
       cancelled = true;
       window.clearInterval(id);
@@ -975,7 +943,7 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
 
       {error && <StatusBanner kind="error">Could not load request counts. {error} {summary && 'Showing previous counts.'} <button onClick={() => setRetryNonce(n => n + 1)}>Retry</button></StatusBanner>}
       <PartialFailureBanner
-        failures={partialFailures}
+        failures={history.error ? { ...partialFailures, 'Alert history': history.error } : partialFailures}
         onRetry={() => setRetryNonce((value) => value + 1)}
       />
 
@@ -1454,6 +1422,7 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
       </>
       )}
 
+      {activeTab === 'overview' && history.notice && <StatusBanner kind="info">{history.notice}</StatusBanner>}
       {activeTab === 'overview' && alertHistory.length > 0 && (
         <section className={s.section}>
           <div className={s.sectionHeader}>
@@ -1484,7 +1453,7 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
                         </span>
                       </td>
                       <td>{h.signalType}</td>
-                      <td>{h.detail}</td>
+                      <td>{h.hasRate && `Error rate ${(h.errorRate * 100).toFixed(1)}% (was ${(h.prevErrorRate * 100).toFixed(1)}%)`}</td>
                     </tr>
                   );
                 })}

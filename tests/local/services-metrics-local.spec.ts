@@ -11,6 +11,7 @@ async function fixture(page: Page) {
   const queries: string[] = [];
   const jobs = new Map<string,string>();
   const mode = { denied: false, empty: false };
+  const history = { denied: false, rows: [] as object[] };
   const now = Math.floor(Date.now() / 1000);
   const result = (rows: object[]) => ({
     contentType: 'application/x-ndjson',
@@ -92,13 +93,16 @@ async function fixture(page: Page) {
       const q = String(req.postDataJSON().query);
       const id = String(jobs.size + 1);
       jobs.set(id, q);
-      if (mode.denied) return route.fulfill({ status: 403, json: { message: 'Forbidden' } });
+      if (mode.denied || (history.denied && q.includes('criblapm__alert_history'))) {
+        return route.fulfill({ status: 403, json: { message: 'Forbidden' } });
+      }
       return route.fulfill({ json: { items: [{ id, status: 'completed' }] } });
     }
     if (path.endsWith('/results')) {
       const q = jobs.get(path.split('/').at(-2)!) || '';
       const row = { trace_id: trace, service_name: 'checkout', name: 'POST /purchase', _time: now };
       if (mode.empty) return route.fulfill(result([]));
+      if (q.includes('criblapm__alert_history')) return route.fulfill(result(history.rows));
       let rows: object[] = [];
       if (q.includes('code_line=attributes')) {
         rows = [{ ...row, body: 'Example declined request', severity_text: 'ERROR', severity_number: 17 }];
@@ -120,8 +124,105 @@ async function fixture(page: Page) {
     }
     return route.fulfill({ json: {} });
   });
-  return { mode, queries, jobs };
+  return { mode, queries, jobs, history };
 }
+
+function countHistory(jobs: Map<string, string>) {
+  const queries = [...jobs.values()];
+  return {
+    raw: queries.filter(q => q.includes('logical_event_id') && q.includes('curr_error_rate')).length,
+    cached: queries.filter(q => q.includes('criblapm__alert_history')).length,
+    badge: queries.filter(q => q.includes('criblapm__home_alerts') && q.includes('project alert_status')).length,
+  };
+}
+
+test('service badge polls independently of saved alert history and preserves rows on failure', async ({ page }) => {
+  await page.clock.install();
+  const { jobs, history } = await fixture(page);
+  const now = Date.now();
+  const row = {
+    jobName: 'criblapm__alert_history', jobId: (now - 60_000) + '.new', svc: 'checkout',
+    _time: Math.floor(now / 1000) - 120, event_type: 'firing', curr_error_rate: 0.11,
+  };
+  history.rows = [
+    { ...row, jobId: (now - 300_000) + '.old' },
+    { ...row, svc: 'storefront' },
+    { ...row, _time: row._time - 86400 },
+    { ...row, signal_type: 'older', _time: row._time - 120 },
+    { ...row, signal_type: 'newest' },
+  ];
+  await page.goto('/configuration');
+  await servicesTable(page);
+  await openService(page, 'checkout');
+  const rows = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Alert history' }) }).locator('tbody tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText('newest');
+  await expect(rows.first()).toContainText('Error rate 11.0%');
+  expect(countHistory(jobs)).toEqual({ raw: 0, cached: 1, badge: 1 });
+  await page.clock.fastForward(31_000);
+  await expect.poll(() => countHistory(jobs)).toEqual({ raw: 0, cached: 1, badge: 2 });
+  history.denied = true;
+  await page.clock.fastForward(301_000);
+  await expect(page.getByText(/Showing previous results/)).toBeVisible();
+  await expect(rows).toHaveCount(2);
+  expect(countHistory(jobs).raw).toBe(0);
+});
+
+test('slow history reads stay single-flight across refresh clicks and timer ticks', async ({ page }) => {
+  await page.clock.install();
+  const { jobs } = await fixture(page);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/search/jobs/*/results**', async route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    if (jobs.get(id)?.includes('criblapm__alert_history')) await gate;
+    await route.fallback();
+  });
+  try {
+    await page.goto('/alerts');
+    const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+    await expect(refresh).toBeEnabled();
+    await expect(page.getByText('Loading alert history…')).toBeVisible();
+    await refresh.click();
+    await page.clock.fastForward(301_000);
+    await expect(refresh).toBeEnabled();
+    expect(countHistory(jobs)).toMatchObject({ raw: 0, cached: 1 });
+  } finally {
+    release();
+  }
+  await expect(page.getByText(/No saved alert history/)).toBeVisible();
+  await page.clock.fastForward(301_000);
+  await expect.poll(() => countHistory(jobs).cached).toBe(2);
+});
+
+test('missing history never scans raw events and 30-day history is opt-in and one-shot', async ({ page }) => {
+  await page.clock.install();
+  const { jobs } = await fixture(page);
+  await page.goto('/alerts');
+  await expect(page.getByText(/No saved alert history/)).toBeVisible();
+  await page.clock.fastForward(31_000);
+  expect(countHistory(jobs)).toMatchObject({ raw: 0, cached: 1 });
+  await page.getByRole('button', { name: 'Last 24 hours' }).click();
+  await page.getByText('Last 30 days', { exact: true }).click();
+  await expect(page.getByText(/0 episodes in the selected range/)).toBeVisible();
+  await page.clock.fastForward(301_000);
+  await expect(page.getByText(/0 episodes in the selected range/)).toBeVisible();
+  expect(countHistory(jobs)).toMatchObject({ raw: 1, cached: 1 });
+});
+
+test('overview shows the newest five saved events and flags an old rollup', async ({ page }) => {
+  const { history, jobs } = await fixture(page);
+  const now = Date.now();
+  history.rows = Array.from({ length: 6 }, (_, i) => ({
+    jobName: 'criblapm__alert_history', jobId: (now - 1_800_000) + '.stale',
+    _time: Math.floor(now / 1000) - 2000 + i, svc: 'checkout', event_type: 'resolved', signal_type: 'signal-' + i,
+  }));
+  await page.goto('/');
+  await expect(page.getByText(/History may be stale/)).toBeVisible();
+  await expect(page.getByText('signal-5')).toBeVisible();
+  await expect(page.getByText(/^signal-/)).toHaveCount(5);
+  expect(countHistory(jobs)).toMatchObject({ raw: 0, cached: 1 });
+});
 
 test('eval follows scoped service evidence, accepts empty logs and verifies the plotted metric', async ({ page }) => {
   const { mode } = await fixture(page);

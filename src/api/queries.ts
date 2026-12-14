@@ -821,6 +821,9 @@ export function alertEvaluator(): string {
     | export tee=true to search "${quoteDataset()}"`;
 }
 
+/** Reaching this cap can leave newer transitions out of the seven-day rollup. */
+export const ALERT_HISTORY_ROLLUP_LIMIT = 2000;
+
 /** Transition history, deduplicated by stable event ID with legacy dual-read. */
 export function alertHistory(
   limit = 500,

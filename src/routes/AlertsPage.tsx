@@ -8,10 +8,10 @@ import InvestigateButton from '../components/InvestigateButton';
 import { buildAlertSeed } from '../api/agentContext';
 import { runQuery } from '../api/cribl';
 import { usePageLoad } from '@criblio/app-utils/page-load';
-import * as Q from '../api/queries';
+import { useAlertHistory } from '../hooks/useAlertHistory';
 import { entityColor } from '@criblio/app-utils/viz';
 import { latestRunRows } from '@criblio/app-utils/vt-results';
-import { listCachedIncidents, readCachedAlertHistory, type CachedAlertRow } from '../api/panelCache';
+import { listCachedIncidents, type CachedAlertRow } from '../api/panelCache';
 import IncidentsSection from '../components/IncidentsSection';
 import type { IncidentSummary } from '../api/types';
 import { useServerInvestigations } from '../hooks/useServerInvestigations';
@@ -20,7 +20,7 @@ import {
   badgeForIncident,
   type InvestigationEventRow,
 } from '../utils/investigationBadges';
-import { buildEpisodes, mapHistoryRow, type AlertEvent } from '../utils/alertEpisodes';
+import { buildEpisodes } from '../utils/alertEpisodes';
 import s from './AlertsPage.module.css';
 
 function toNum(v: unknown): number {
@@ -64,16 +64,6 @@ const SIGNAL_LABELS: Record<string, string> = {
   none: '—',
 };
 
-/** The `criblapm__alert_history` scheduled search materializes -7d; windows
- *  within that read the cache, wider ones (-30d) go live. */
-const CACHED_HISTORY_WINDOW_MS = 7 * 86_400_000;
-
-function historyCutoffMs(range: string): number {
-  const m = /^-(\d+)([hd])$/.exec(range);
-  if (!m) return 0;
-  return Date.now() - Number(m[1]) * (m[2] === 'h' ? 3_600_000 : 86_400_000);
-}
-
 function fmtDuration(ms: number): string {
   const sec = Math.round(ms / 1000);
   if (sec < 60) return `${sec}s`;
@@ -99,8 +89,8 @@ const HISTORY_RANGES = [
 export default function AlertsPage() {
   const [alerts, setAlerts] = useState<CachedAlertRow[]>([]);
   const [incidents, setIncidents] = useState<IncidentSummary[] | null>(null);
-  const [history, setHistory] = useState<AlertEvent[]>([]);
   const [historyRange, setHistoryRange] = useState('-24h');
+  const history = useAlertHistory(historyRange);
   const [timelineSelection, setTimelineSelection] = useState<[number, number] | null>(null);
   const [investigations, setInvestigations] = useState<InvestigationEventRow[]>([]);
   const serverInvestigations = useServerInvestigations();
@@ -133,32 +123,6 @@ export default function AlertsPage() {
       .then((incs) => { if (isCurrent()) setIncidents(incs ?? []); })
       .catch(() => { /* incidents are best-effort */ });
 
-    // SECONDARY: alert history (timeline + incidents). Read the panel
-    // cache (`criblapm__alert_history`, -7d) for windows it covers — no
-    // live search job on every load (P4.5) — and go live only for -30d
-    // or before the cache first populates.
-    const cutoff = historyCutoffMs(historyRange);
-    const cacheable = cutoff > 0 && Date.now() - cutoff <= CACHED_HISTORY_WINDOW_MS;
-    const applyHistory = (rows: Record<string, unknown>[]) => {
-      if (!isCurrent()) return;
-      setHistory(rows.map(mapHistoryRow).filter((e) => e.time >= cutoff));
-    };
-    const liveHistory = () =>
-      runQuery(Q.alertHistory(500, undefined, 'asc'), historyRange, 'now', 500)
-        .then(applyHistory)
-        .catch(() => { /* history is best-effort; primary already shown */ });
-    if (cacheable) {
-      readCachedAlertHistory()
-        .then((cached) => {
-          if (!isCurrent()) return;
-          if (cached) applyHistory(cached);
-          else void liveHistory();
-        })
-        .catch(() => void liveHistory());
-    } else {
-      void liveHistory();
-    }
-
     if (serverInvestigations) {
       serverInvestigations.listRecentInvestigations(500)
         .then((rows) => {
@@ -185,7 +149,7 @@ export default function AlertsPage() {
     } else {
       setInvestigations([]);
     }
-  }, [historyRange, serverInvestigations], { errorKey: ALERTS_ERROR_KEY, silentFailures: 'keep' });
+  }, [serverInvestigations], { errorKey: ALERTS_ERROR_KEY, silentFailures: 'keep' });
   const loading = phase !== 'idle';
   const error = failures[ALERTS_ERROR_KEY] ?? null;
 
@@ -196,7 +160,7 @@ export default function AlertsPage() {
 
   const nonOk = alerts.filter((a) => a.alertStatus !== 'ok' || a.isBad);
 
-  const episodes = useMemo(() => buildEpisodes(history), [history]);
+  const episodes = useMemo(() => buildEpisodes(history.events ?? []), [history.events]);
 
   const investigationsByAlert = useMemo(
     () => indexInvestigations(investigations),
@@ -232,7 +196,7 @@ export default function AlertsPage() {
             })()}
             {' · '}
             {nonOk.length > 0 ? `${nonOk.length} active alerts` : 'no active alerts'}
-            {' · '}{episodes.length} episodes in the selected range
+            {history.events && ` · ${episodes.length} episodes in the selected range`}
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -245,10 +209,10 @@ export default function AlertsPage() {
             }
           >
             {HISTORY_RANGES.map((r) => (
-              <Menu.Item key={r.value} label={r.label} onClick={() => setHistoryRange(r.value)} />
+              <Menu.Item key={r.value} label={r.label} onClick={() => { setTimelineSelection(null); setHistoryRange(r.value); }} />
             ))}
           </Menu>
-          <Button variant="secondary" size="sm" pending={loading} onClick={retry}>
+          <Button variant="secondary" size="sm" pending={loading} onClick={() => { retry(); history.refresh(); }}>
             {loading ? 'Loading...' : 'Refresh'}
           </Button>
         </div>
@@ -260,15 +224,19 @@ export default function AlertsPage() {
           Alerts stay the signal layer below (timeline + episodes). */}
       <IncidentsSection incidents={incidents} />
 
+      {history.error && <StatusBanner kind="error">Could not load alert history. {history.error}</StatusBanner>}
+      {history.notice && <StatusBanner kind="info">{history.notice}</StatusBanner>}
+      {history.loading && <div role="status">{history.events ? 'Refreshing' : 'Loading'} alert history…</div>}
+
       {/* Alert signal layer: episode timeline + tables */}
-      <AlertTimeline
+      {history.events && <AlertTimeline
         intervals={timelineIntervals}
         onRangeSelect={(start, end) => setTimelineSelection([start, end])}
         onRangeClear={() => setTimelineSelection(null)}
-      />
+      />}
 
       {/* Alert incidents — paired firing→resolved with duration */}
-      <Card className={s.card}>
+      {history.events && <Card className={s.card}>
         <h2 className={s.sectionTitle}>
           {timelineSelection
             ? `Episodes in selection (${filteredEpisodes.length})`
@@ -367,7 +335,7 @@ export default function AlertsPage() {
             </tbody>
           </table>
         )}
-      </Card>
+      </Card>}
 
       {/* Currently active alerts */}
       {nonOk.length > 0 && (
