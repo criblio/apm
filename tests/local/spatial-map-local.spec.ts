@@ -9,7 +9,7 @@ test.use({
 
 async function mapFixture(
   page: Page,
-  scenario: 'ok' | 'denied' | 'empty' | 'unplaced' | 'kube' | 'health' = 'ok',
+  scenario: 'ok' | 'denied' | 'empty' | 'unplaced' | 'kube' | 'health' | 'dense' = 'ok',
 ) {
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
@@ -18,6 +18,9 @@ async function mapFixture(
   const jobs = new Map<string, string>();
   const counts = { reads: 0, guide: 0, queries: 0 };
   const services = scenario === 'empty' ? [] : ['frontend', 'shipping'];
+  if (scenario === 'dense') {
+    services.push(...Array.from({ length: 18 }, (_, i) => 'downstream-worker-' + i));
+  }
   const rows = services.map((svc) => ({
     svc,
     instance_id: svc + '-a',
@@ -183,6 +186,23 @@ test('placement eval follows the selected service into its own pod', async ({ pa
 test('3D eval rejects a request count without a plotted latency series', async ({ page }) => {
   await mapFixture(page, 'health');
   await expect(checkMap(page, 'frontend')).rejects.toThrow('3D inspector did not plot p95');
+});
+
+test('a selected service in a crowded map retains a reachable label and preview', async ({ page }) => {
+  await page.setViewportSize({ width: 1170, height: 760 });
+  await mapFixture(page, 'dense');
+  const map = page.locator('#map-panel');
+  const pin = map.locator('button[data-kind="service"][data-active]');
+  await expect(map).toHaveAttribute('aria-busy', 'false');
+  for (const index of [0, 4, 8, 12, 16]) {
+    const name = 'downstream-worker-' + index;
+    await map.getByLabel('Find map entity').selectOption(name);
+    await expect(pin).toContainText(name);
+    await expect(pin).toBeVisible({ timeout: 1500 });
+    await pin.hover();
+    await expect(map.getByRole('tooltip').locator('strong')).toHaveText(name);
+    await pin.press('Escape');
+  }
 });
 
 test('clicking a 3D service keeps all three trends on the right even when hovering another service', async ({

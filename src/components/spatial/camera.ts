@@ -29,6 +29,13 @@ interface Label extends Pin {
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
+function connectLabel(line: HTMLElement, x: number, y: number, endX: number, endY: number) {
+  line.hidden = false;
+  line.style.width = Math.hypot(endX - x, endY - y) + 'px';
+  line.style.transform =
+    'translate(' + x + 'px,' + y + 'px) rotate(' + Math.atan2(endY - y, endX - x) + 'rad)';
+}
+
 // Fit the actual 3D extents, including perspective at the near end of a path.
 // The fit stays fixed during orbit so dragging never changes magnification.
 function framing(points: Vector3[], yaw: number, tilt: number) {
@@ -200,7 +207,7 @@ export function mount(
         continue;
       }
 
-      if (l.line && width >= 530) {
+      if (l.kind === 'resident' && width >= 530) {
         residents.push({ l, x, y });
         continue;
       }
@@ -224,20 +231,37 @@ export function mount(
                 y < height * 0.36)
             ? [above, bottom, right, leftOf]
             : [bottom, above, right, leftOf];
-      const [left, top] =
+      const minTop = width < 480 ? 56 : 40;
+      const fits = ([left, top]: number[]) =>
+        left > 3 &&
+        left + w < width - 3 &&
+        top > minTop &&
+        top + h < height - 26 &&
+        !boxes.some(
+          (o) => left < o.right + 3 && left + w > o.left - 3 && top < o.bottom + 3 && top + h > o.top - 3,
+        );
+      let [left, top] =
         candidates
           .map(([x, y]) => [width < 700 ? clamp(x, 5, width - w - 5) : x, y])
-          .find(
-            ([left, top]) =>
-              left > 3 &&
-              left + w < width - 3 &&
-              top > (width < 480 ? 56 : 40) &&
-              top + h < height - 26 &&
-              !boxes.some(
-                (o) =>
-                  left < o.right + 3 && left + w > o.left - 3 && top < o.bottom + 3 && top + h > o.top - 3,
-              ),
-          ) ?? [];
+          .find(fits) ?? [];
+      // A selected service still needs a hover and keyboard target when all
+      // four adjacent slots are crowded. Search a bounded grid for the nearest
+      // free slot for this one label, keeping the other cores unobstructed.
+      if (top === undefined && l.kind === 'service' && l.line) {
+        let nearest = Infinity;
+        for (let py = minTop + 1; py + h < height - 26; py += Math.max(8, height / 40)) {
+          for (let px = 4; px + w < width - 3; px += Math.max(8, width / 56)) {
+            const distance = (px + w / 2 - x) ** 2 + (py + h / 2 - y) ** 2;
+            if (distance >= nearest || !fits([px, py])) continue;
+            nearest = distance;
+            left = px;
+            top = py;
+          }
+        }
+        if (top !== undefined) {
+          connectLabel(l.line, x, y, clamp(x, left, left + w), clamp(y, top, top + h));
+        }
+      }
       l.button.hidden = top === undefined;
       if (top !== undefined) {
         l.button.style.transform = 'translate(' + Math.round(left) + 'px,' + Math.round(top) + 'px)';
@@ -257,11 +281,7 @@ export function mount(
         l.button.hidden = false;
         l.button.style.transform =
           'translate(' + Math.round(left) + 'px,' + Math.round(cy - l.height / 2) + 'px)';
-        const line = l.line!;
-        line.hidden = false;
-        line.style.width = Math.hypot(end - x, cy - y) + 'px';
-        line.style.transform =
-          'translate(' + x + 'px,' + y + 'px) rotate(' + Math.atan2(cy - y, end - x) + 'rad)';
+        connectLabel(l.line!, x, y, end, cy);
       });
     }
   }
@@ -508,7 +528,8 @@ export function mount(
       button.append(metric);
     }
     if (l.action) button.onclick = () => onSelect(l.action!);
-    const line = l.kind === 'resident' ? document.createElement('span') : undefined;
+    const linked = l.kind === 'resident' || (l.kind === 'service' && l.active);
+    const line = linked ? document.createElement('span') : undefined;
     if (line) {
       line.className = s.leader;
       overlay.append(line);
