@@ -66,6 +66,10 @@ before opening the drill-in. The report identifies late detections and
 the time from activation. Navigation failures and unrelated evidence
 remain failed. Interrupting a cooldown preserves completed checks after
 verified restoration. Wait for the remaining cooldown before resuming.
+If an instant query confirms metric overflow before the grouped histogram
+has a numeric row, the harness revisits that metric once after cooldown.
+It preserves the service and grouping, records the delay and never
+extends the injection for this check.
 
 ## Environment inventory
 
@@ -130,6 +134,16 @@ stops the run. These checks measure UI visibility after a specific signal.
 They do not assert that an incident should open or authorize closure.
 A broken checkout can leave order-dependent tests unscored. Ordinary
 background failures do not require an error-free baseline.
+
+For a missed comparison chip, inspect both 15-minute windows. A
+ten-minute cooldown can clear the fault but still leave a previous
+exercise in the comparison data. This also affects related services,
+for example when fewer checkout requests reach a consumer. For a
+seven-minute exercise, starting 23 minutes after the previous related
+fault ended puts that fault outside both windows at the time of the
+check. Keep the first result and report a separate repeat if needed.
+After stopping a consumer, check both resumed consumption and falling
+group lag. Turning off the flag alone cannot establish recovery.
 
 ## Prerequisites
 

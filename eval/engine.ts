@@ -209,7 +209,7 @@ async function evaluateCheck(
       while (Date.now() < deadline) {
         const text = await loc
           .first()
-          .innerText()
+          .innerText({ timeout: Math.max(1, deadline - Date.now()) })
           .catch(() => '');
         if (re.test(text)) {
           detected = true;
@@ -343,6 +343,25 @@ export async function runScenario(
   if (scenario.expectsIncident) surfaceChecks.push(...incidentSurfaceChecks(scenario.expectedService));
   let restore: (() => Promise<void>) | undefined;
   let activatedAt = 0;
+  let testedMetric: string | undefined;
+  const revisit = async (check: SurfaceCheck, stage: 'after firing' | 'after recovery') => {
+    const initial = surfaces.find(result => result.surface === check.surface);
+    if (!initial || initial.detected || initial.error) return;
+    const landed = await navigateToPage(
+      page, check.page, scenario.expectedService, gotoApm, testedMetric, check.groupBy,
+    ).catch(() => false);
+    if (!landed) {
+      initial.error = `could not reopen ${check.page} ${stage}`;
+      console.log(`  [${scenario.name}] ${stage}: ${check.surface} ${initial.error}`);
+      return;
+    }
+    const retry = await evaluateCheck(page, { ...check, timeoutMs: 15_000 });
+    if (retry.detected) {
+      initial.detected = true;
+      initial.lateAfterMs = Date.now() - activatedAt;
+    } else if (retry.error) initial.error = retry.error;
+    console.log(`  [${scenario.name}] ${stage}: ${check.surface} ${retry.detected ? 'detected late' : 'still missing'}`);
+  };
   const isolateIncidents = !scenario.exposure || !!scenario.expectsIncident;
   try {
     if (scenario.exposure) {
@@ -370,6 +389,7 @@ export async function runScenario(
 
     const evidence = await scenario.exposure?.(activatedAt);
     if (evidence?.reason) return { unscored: evidence.reason };
+    testedMetric = evidence?.metric;
 
     // Group checks by page so we navigate once per page, not per check
     const byPage = new Map<string, SurfaceCheck[]>();
@@ -386,7 +406,7 @@ export async function runScenario(
         pageName,
         scenario.expectedService,
         gotoApm,
-        evidence?.metric,
+        testedMetric,
         checks[0].groupBy,
       ).catch(err => {
         console.log(`  [${scenario.name}] ${pageName}: ${err instanceof Error ? err.message.split('\n')[0] : 'read failed'}`);
@@ -444,19 +464,7 @@ export async function runScenario(
     }
 
     for (const check of lateAlertChecks(scenario, surfaces)) {
-      const initial = surfaces.find(result => result.surface === check.surface)!;
-      const landed = await navigateToPage(page, check.page, scenario.expectedService, gotoApm).catch(() => false);
-      if (!landed) {
-        initial.error = `could not reopen ${check.page} after the alert fired`;
-        console.log(`  [${scenario.name}] after firing: ${check.surface} ${initial.error}`);
-        continue;
-      }
-      const retry = await evaluateCheck(page, { ...check, timeoutMs: 15_000 });
-      if (retry.detected) {
-        initial.detected = true;
-        initial.lateAfterMs = Date.now() - activatedAt;
-      } else if (retry.error) initial.error = retry.error;
-      console.log(`  [${scenario.name}] after firing: ${check.surface} ${retry.detected ? 'detected late' : 'still missing'}`);
+      await revisit(check, 'after firing');
     }
 
     const details = byPage.get('incident');
@@ -501,6 +509,14 @@ export async function runScenario(
         if (!options.stop?.aborted || !page.isClosed()) throw error;
         console.log(`  [${scenario.name}] cooldown interrupted after restoration, preserving results`);
       });
+    }
+  }
+
+  // Instant series discovery can precede the grouped histogram plot.
+  // Never keep a fault enabled while waiting for the additional samples.
+  if (testedMetric && activatedAt && !options.stop?.aborted && !page.isClosed()) {
+    for (const check of scenario.surfaceChecks) {
+      if (check.page === 'metrics') await revisit(check, 'after recovery');
     }
   }
 

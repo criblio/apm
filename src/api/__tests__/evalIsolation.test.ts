@@ -1,9 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { beginFault, currentVariant, setDemoFlag, type FlagConfig } from '../../../tests/helpers/flagd';
 import { approvedIncident, runScenario } from '../../../eval/engine';
-import { runQuery } from '../../../tests/helpers/apmApp';
+import { apmFrame, runQuery } from '../../../tests/helpers/apmApp';
+import { openMetric } from '../../../eval/surfaces';
 
-vi.mock('../../../tests/helpers/apmApp', () => ({ runQuery: vi.fn() }));
+vi.mock('../../../tests/helpers/apmApp', () => ({ runQuery: vi.fn(), apmFrame: vi.fn() }));
+vi.mock('../../../eval/surfaces', () => ({ openMetric: vi.fn() }));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -183,6 +185,29 @@ function exercise() {
   }, page, gotoApm, { isolation, skipInvestigator: true, stop });
   return { exposure, wait, gotoApm, isolation, run, write, config, page };
 }
+
+it('rechecks only a verified metric after restoration, keeping the same group and recording the delay', async () => {
+  const { page, wait, gotoApm, isolation, config, write } = exercise();
+  const states: unknown[] = [];
+  vi.mocked(openMetric).mockImplementation(async () => {
+    states.push(config.flags.target.defaultVariant);
+  });
+  const visible = vi.fn().mockRejectedValueOnce(new Error('missing')).mockResolvedValueOnce(undefined);
+  const app = { locator: () => ({ first: () => ({ waitFor: visible }) }) } as unknown as ReturnType<typeof apmFrame>;
+  vi.mocked(apmFrame).mockReturnValue(app);
+  const result = await runScenario({
+    name: 'target', flag: 'target', variant: 'on', expectedService: 'shop',
+    exposure: async start => start ? { metric: 'cart_latency' } : {},
+    telemetryWaitMs: 1, cooldownMs: 2,
+    surfaceChecks: [{ surface: 'overflow', page: 'metrics', groupBy: 'overflow',
+      locator: '.row', assertion: 'visible', timeoutMs: 10 }],
+  }, page, gotoApm, { isolation, skipInvestigator: true });
+  expect(states).toEqual(['on', 'off']);
+  expect(wait.mock.invocationCallOrder[1]).toBeLessThan(vi.mocked(openMetric).mock.invocationCallOrder[1]);
+  expect(openMetric).toHaveBeenLastCalledWith(app, 'cart_latency', 'shop', 'overflow');
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(result).toMatchObject({ surfaces: [{ detected: true, lateAfterMs: expect.any(Number) }] });
+});
 
 it('preserves a completed result only on deliberate interruption during cooldown', async () => {
   const { run, exposure, wait, config, page } = exercise();

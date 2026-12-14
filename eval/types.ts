@@ -66,7 +66,7 @@ export interface SurfaceResult {
   surface: string;
   detected: boolean;
   latencyMs: number;
-  /** First pass missed. The exact same assertion passed after a verified alert transition. */
+  /** First pass missed. The same check passed after verified firing or metric recovery. */
   lateAfterMs?: number;
   error?: string;
 }
