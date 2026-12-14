@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildSeedPrompt, buildTelemetryPreamble, eventWindow } from '../agentContext';
+import { setCurrentDataset } from '@criblio/app-utils/dataset';
 import { decideApproval, listSessions, parseReport, sessionResult, startSession, waitForReport } from '../serverInvestigator';
 
 const report = {
@@ -41,7 +43,25 @@ describe('manual APM server sessions', () => {
     expect(api).toHaveBeenLastCalledWith('/api/v1/agents/apm/sessions', expect.objectContaining({
       method: 'POST', body: JSON.stringify({ message: result.message }),
     }));
-    expect(JSON.parse(result.message!)).toEqual({ datasetId: 'my_spans', question, earliest: '-30m', latest: 'now' });
+    const message = JSON.parse(result.message!);
+    expect(message).toEqual({ datasetId: 'my_spans', preamble: buildTelemetryPreamble('my_spans'), question, earliest: '-30m', latest: 'now' });
+    setCurrentDataset('my_spans');
+    expect(buildSeedPrompt({ question })).toContain(message.preamble);
+    expect(message.preamble).toContain("tostring(resource.attributes['service.name'])");
+    expect(message.preamble).toContain('dataset="my_spans"');
+    expect(message.preamble).not.toMatch(/render_trace|run_metrics_query|present_investigation_summary/);
+  });
+
+  it('keeps both historical bounds and the observed edge even when the generated prompt says currently', async () => {
+    mockApi(Response.json({ dataset: 'my_spans', areInvestigations: true }),
+      Response.json({ items: [{ sessionId: 'first' }] }, { status: 202 }));
+    const question = 'What is currently wrong with this payment path?';
+    const seed = { question, service: 'pay', operation: 'charge', incidentId: 'incident',
+      topology: [{ parent: 'cart', child: 'pay' }], knownSignals: ['5 failed calls'],
+      ...eventWindow(1700000000123, 1700000300700) };
+    const result = await startSession('my_spans', question, new AbortController().signal, seed);
+    expect(JSON.parse(result.message!)).toMatchObject({ ...seed, earliest: '1700000000', latest: '1700000301' });
+    expect(eventWindow(1700000000123)).toEqual({ earliest: '1700000000', latest: 'now' });
   });
 
   it('does not send when dataset scope is invalid, stale or unreadable', async () => {
@@ -107,7 +127,7 @@ describe('ARE per-call decisions', () => {
   const read = (item = held()) => Response.json({ items: [item] });
   const saved = () => Response.json({ dataset: 'my_spans', areInvestigations: true });
 
-  it('requires an explicit decision, re-reads the exact request, and accepts a later answer to one user message', async () => {
+  it('re-reads the exact request, and accepts a later answer to one user message', async () => {
     expect(sessionResult(held(), prompt)?.approval).toEqual(shown);
     const api = mockApi(read(), saved(), Response.json({ items: [{ id: 'a1', status: 'approved', decision: { by: {}, at: '2026-12-14T10:00:00Z' } }] }));
     await decideApproval(selection, shown, 'approve', new AbortController().signal);
@@ -123,21 +143,55 @@ describe('ARE per-call decisions', () => {
       { ...final, transcript: [{ role: 'user', content: prompt }, ...final.transcript] }] })).toThrow(/multiple/);
   });
 
+  it('accepts the shared service discovery example and a second comparison job for the same question', async () => {
+    const query = buildTelemetryPreamble('my_spans').split('```kql')[1].split('```')[0].trim();
+    const firstJob = held(JSON.stringify({ ...search, query, earliest: '-15m', latest: 'now' }));
+    const nextJob = { ...held(), lastSettled: 3, approvals: [{ ...held().approvals[0], id: 'a2' }],
+      turns: [...firstJob.turns, { ...last, seq: 3, inboxProgress: { lastMessageSeq: 2, messageDone: true },
+        transcript: [{ kind: 'heldCall', approvalId: 'a2', toolCallId: 'other' }] }] };
+    const done = { ...nextJob, lastSettled: 4, approvals: [], turns: [...nextJob.turns, {
+      ...last, seq: 4, inboxProgress: { lastMessageSeq: 3, messageDone: true },
+    }] };
+    const ack = (id: string) => Response.json({ items: [{ id, status: 'approved' }] });
+    const api = mockApi(read(firstJob), read(firstJob), saved(), ack('a1'),
+      Response.json({ items: [nextJob] }), Response.json({ items: [nextJob] }), saved(), ack('a2'),
+      Response.json({ items: [done] }));
+    const activity = vi.fn();
+    const result = await waitForReport({ ...selection, sessionId: 'two' }, new AbortController().signal, activity);
+    expect(result.report).toEqual(report);
+    expect(activity).toHaveBeenCalledTimes(2);
+    expect(activity).toHaveBeenNthCalledWith(1, expect.objectContaining({ query }));
+    expect(activity).toHaveBeenNthCalledWith(2, shown.search);
+    expect(api).toHaveBeenCalledTimes(9);
+    expect(() => sessionResult({ ...nextJob, approvals: [...firstJob.approvals, ...nextJob.approvals] })).toThrow(/match/);
+  });
+
+  it('auto-approves a historical aggregate only once and never repeats a lost decision after an explicit reopen', async () => {
+    const item = held(JSON.stringify({ ...search, earliest: 1700000000, latest: '1700000301' }));
+    const api = mockApi(read(item), read(item), saved(), new Response(null, { status: 503 }),
+      read(item), read(item), saved());
+    const signal = new AbortController().signal;
+    const target = { ...selection, sessionId: 'reopen' };
+    await expect(waitForReport(target, signal)).rejects.toThrow(/may have completed/);
+    await expect(waitForReport(target, signal)).rejects.toThrow(/Already sent/);
+    expect(api).toHaveBeenCalledTimes(7);
+  });
+
   it('blocks unbounded, off-scope, hidden or destructive actions and permits explicit rejection', async () => {
     for (const input of [
       held(undefined, { method: 'DELETE' }), held(undefined, { path: '/other' }), held(undefined, { bodyBytes: 2 }),
       held('{"latest":"now",' + JSON.stringify(search).slice(1)), held('not JSON'),
       held(JSON.stringify({ ...search, earliest: '-2h' })), held(JSON.stringify({ ...search, extra: true })),
       ...['dataset="another" | limit 1', 'dataset="my_spans" | send x | limit 1',
-        'dataset="my_spans" | limit 26', 'dataset="my_spans" | count // | limit 2',
+        'dataset="my_spans" | unknown foo | limit 1', 'dataset="my_spans" | limit 26', 'dataset="my_spans" | count // | limit 2',
         'dataset="my_spans" | join (dataset="my_spans") | limit 1'].map(query => held(JSON.stringify({ ...search, query }))),
     ]) expect(sessionResult(input)?.approval?.search).toBeUndefined();
     const unsafe = held(undefined, { method: 'DELETE' });
     const api = mockApi(read(unsafe), read(unsafe), Response.json({ items: [{ id: 'a1', status: 'rejected', decision: { by: {}, at: '2026-12-14T10:00:00Z' } }] }));
     const signal = new AbortController().signal;
     await expect(decideApproval(selection, { id: 'a1' }, 'approve', signal)).rejects.toThrow(/verified/);
-    await decideApproval(selection, { id: 'a1' }, 'reject', signal);
-    expect(api).toHaveBeenLastCalledWith('/api/v1/agents/apm/sessions/own/approvals/a1',
+    await decideApproval({ ...selection, sessionId: 'unsafe' }, { id: 'a1' }, 'reject', signal);
+    expect(api).toHaveBeenLastCalledWith('/api/v1/agents/apm/sessions/unsafe/approvals/a1',
       expect.objectContaining({ body: '{"decision":"reject"}' }));
     expect(api).toHaveBeenCalledTimes(3);
   });
@@ -149,7 +203,7 @@ describe('ARE per-call decisions', () => {
       read(), Response.json({ dataset: 'other', areInvestigations: true }),
       read(), saved(), new Response(null, { status: 503 }));
     for (const reason of [/changed/, /disabled/, /dataset/, /may have completed/]) {
-      await expect(decideApproval(selection, shown, 'approve', signal)).rejects.toThrow(reason);
+      await expect(decideApproval({ ...selection, sessionId: 'failed' }, shown, 'approve', signal)).rejects.toThrow(reason);
     }
     expect(api).toHaveBeenCalledTimes(8);
     expect(() => sessionResult(held(undefined, { id: '../other' }))).toThrow(/approval/);

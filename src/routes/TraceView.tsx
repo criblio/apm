@@ -9,7 +9,7 @@ import { summarizeTrace } from '../api/transform';
 import { formatDurationUs } from '../utils/spans';
 import type { JaegerTrace, TraceLogEntry, TraceSummary } from '../api/types';
 import InvestigateButton from '../components/InvestigateButton';
-import type { InvestigationSeed } from '../api/agentContext';
+import { eventWindow, type InvestigationSeed } from '../api/agentContext';
 import s from './TraceView.module.css';
 
 /**
@@ -34,16 +34,16 @@ function buildTraceSeed(
 
   const question =
     summary.errorCount > 0
-      ? `Investigate trace ${trace.traceID}. It has ${summary.errorCount} error spans across ${summary.services.length} services. Start by rendering the trace, then identify where the failure originates and what the downstream/upstream effects are.`
-      : `Investigate trace ${trace.traceID}. The trace spans ${summary.services.length} services over ${(summary.duration / 1000).toFixed(1)}ms. Render it first, then explain what's happening in the trace and whether anything looks anomalous.`;
+      ? `Investigate trace ${trace.traceID}. It has ${summary.errorCount} error spans across ${summary.services.length} services. Follow the parent and child spans to identify where the failure originates and what the downstream/upstream effects are.`
+      : `Investigate trace ${trace.traceID}. The trace spans ${summary.services.length} services over ${(summary.duration / 1000).toFixed(1)}ms. Follow the span tree and explain what's happening in the trace and whether anything looks anomalous.`;
 
-  // Widen the range to -24h so run_search can look up related
-  // spans across the full trace lifetime.
+  // Include a minute on either side for clock skew and neighboring spans.
   return {
     question,
     knownSignals: signals,
-    earliest: '-24h',
-    latest: 'now',
+    service: summary.rootService,
+    operation: summary.rootOperation,
+    ...eventWindow(summary.startTime / 1000 - 60_000, (summary.startTime + summary.duration) / 1000 + 60_000),
   };
 }
 

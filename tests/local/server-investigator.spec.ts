@@ -65,7 +65,7 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
       return route.fulfill({ status: state.listStatus, json: { items, count: items.length } });
     }
     expect(path).toBe(list + '/one');
-    const body = JSON.stringify({ query, earliest: '-15m', latest: 'now' });
+    const body = JSON.stringify({ query, earliest: '-30m', latest: 'now' });
     const turns = [
       { seq: 1, inboxProgress: { lastMessageSeq: 1, messageDone: false },
         transcript: [{ role: 'user', content: posts[0] }, { role: 'tool', content: 'private result' }] },
@@ -110,7 +110,8 @@ for (const theme of ['light', 'dark'] as const) {
     await composer.fill(question);
     await composer.press('Enter');
     await expect(page.getByText(report.headline)).toBeVisible();
-    expect(JSON.parse(posts[0])).toEqual({ datasetId: 'my_spans', question, earliest: '-30m', latest: 'now' });
+    expect(JSON.parse(posts[0])).toMatchObject({ datasetId: 'my_spans', question, earliest: '-30m', latest: 'now' });
+    expect(JSON.parse(posts[0]).preamble).toContain("tostring(resource.attributes['service.name'])");
     await expect(page.getByText(report.evidence[0].finding)).toBeVisible();
     await expect(page.getByText(report.nextSteps[0])).toBeVisible();
     await workspace.screenshot({ path: test.info().outputPath('report.png') });
@@ -194,7 +195,7 @@ test('Configuration requires opt-in, confirms a shared change, preserves other s
   expect(state.writes).toBe(3);
 });
 
-test('left picker filters, collapses, pages and reopens a held Search without replaying the question', async ({ page }) => {
+test('left picker filters, collapses, pages and reopens an automatic Search without replaying either write', async ({ page }) => {
   const { state, posts } = await setup(page, true, true, 21);
   const sidebar = page.getByRole('complementary', { name: 'Recent sessions' });
   const main = page.getByRole('region', { name: 'Server investigation', exact: true });
@@ -208,38 +209,36 @@ test('left picker filters, collapses, pages and reopens a held Search without re
   const composer = page.getByLabel('Server investigation question');
   await composer.fill(question);
   await composer.press('Enter');
-  const approve = page.getByRole('button', { name: 'Approve once' });
-  await expect(approve).toBeVisible();
+  await expect(page.getByText(report.headline)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve once' })).toHaveCount(0);
+  expect(state.decisions).toEqual(['approve']);
+  await page.getByText('1 Search approved automatically').click();
   await expect(page.getByText(query)).toBeVisible();
   await expect(page.getByText('private result')).toHaveCount(0);
   await sidebar.getByLabel('Search sessions').fill('checkout');
   await expect(sidebar.locator('time')).toHaveCount(1);
+  await page.locator('main > div').filter({ has: sidebar }).screenshot({ path: test.info().outputPath('review.png') });
   await sidebar.getByRole('button', { name: 'New investigation' }).click();
   await sidebar.getByRole('button', { name: /checkout get slower/ }).click();
-  await expect(approve).toBeVisible();
-  expect(state.decisions).toHaveLength(0);
-  await sidebar.getByLabel('Search sessions').fill('');
-  await page.locator('main > div').filter({ has: sidebar }).screenshot({ path: test.info().outputPath('review.png') });
-  await approve.press('Enter');
   await expect(page.getByText(report.headline)).toBeVisible();
   expect(posts).toHaveLength(1);
   expect(state.decisions).toEqual(['approve']);
 });
 
 for (const mode of ['rejected', 'lost'] as const) {
-  test('a ' + mode + ' approval receives one explicit decision only', async ({ page }) => {
+  test('a ' + mode + ' approval receives one decision only', async ({ page }) => {
     const { state } = await setup(page, true, true);
     state.unsafe = mode === 'rejected';
     state.lostDecision = mode === 'lost';
     const composer = page.getByLabel('Server investigation question');
     await composer.fill(question);
     await composer.press('Enter');
-    await expect(page.getByRole('button', { name: 'Reject' })).toBeVisible();
     if (state.unsafe) {
+      await expect(page.getByRole('button', { name: 'Reject' })).toBeVisible();
+      expect(state.decisions).toHaveLength(0);
       await expect(page.getByRole('button', { name: 'Approve once' })).toHaveCount(0);
       await page.getByRole('button', { name: 'Reject' }).click();
     } else {
-      await page.getByRole('button', { name: 'Approve once' }).click();
       await page.getByRole('button', { name: 'Check again' }).click();
     }
     await expect(page.getByText(report.headline)).toBeVisible();
@@ -247,7 +246,7 @@ for (const mode of ['rejected', 'lost'] as const) {
   });
 }
 
-test('entering with an alert drafts the question and time window without starting a session or Copilot', async ({ page }) => {
+test('history state alone drafts the question and time window without starting a session or Copilot', async ({ page }) => {
   await page.addInitScript(() => {
     history.replaceState({ usr: { seed: { question: 'Investigate the alert', service: 'payments', earliest: '-45m' } } }, '');
   });

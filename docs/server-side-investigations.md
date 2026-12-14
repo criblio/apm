@@ -5,33 +5,38 @@ APM 0.20.9 packages the **APM Investigator** as agent `apm` inside app
 to `default/agents/apm/`. No separate app, credentials, schedules, external
 proxy, web search or MCP integration is required.
 
-## Run a server investigation in 0.20.11
+## Run a server investigation in 0.20.12
 
 1. Open **Configuration → Setup → Server-side investigations**. Use the
    switch and confirm **Enable server investigations**. This saves the
    installation-wide `areInvestigations` flag in `settings/app`. No
    re-provisioning is needed. The retired provider's setting is ignored.
-2. Open **Investigate**. With this flag on, Server opens first. Switch to
-   Copilot for a browser investigation at any time. An Investigate action
-   from an alert prepares an editable draft in Server mode. Only sending
-   the question starts a retained agent session. Keep secrets out of prompts.
-3. Check the dataset, type a question and press **Enter**. Try “Which
+2. Click **Investigate** on a service, dependency, operation, trace,
+   incident or alert to start one retained server session immediately.
+   APM carries over the question, selected dataset, time range and known
+   signals. An alert uses the timeline selection or its own episode.
+   A trace includes a minute on each side. Incidents use the observed
+   interval from opening through the last fire, or now if ongoing.
+3. To ask your own question, open **Investigate** in the navigation,
+   check the dataset, type a question and press **Enter**. Try “Which
    services have more errors than usual in the last 15 minutes?”
-4. Review the exact query and time window. **Approve once** permits that
-   Search job only. **Reject** declines it. The agent can request several
-   Searches for comparison. APM never approves a deletion or changes the
-   session's approval mode.
-5. Look for the conclusion, confidence, evidence, gaps and next steps.
-   Leaving stops browser polling. Work can continue until another approval
-   is needed. Open **Recent sessions** on the left to return. On narrow
-   screens, expand the picker above the report.
+   Keep secrets out of prompts. Switch to Copilot for browser investigations.
+4. Keep the session open. APM automatically approves up to six verified
+   Searches. Expand the Search count to inspect queries and windows
+   approved during this visit. Requests outside the checks stop here.
+   **Reject** tells the agent to continue without that action.
+5. Read the conclusion, confidence, evidence, gaps and next steps.
+   Leaving stops browser polling and approval. The server can continue
+   until it needs another decision. Select the session in **Recent sessions**
+   on the left to resume, including approval of eligible pending Searches.
+   On narrow screens, expand the picker above the report.
 
-A question from 0.20.10 with a pending approval can be reopened by
-timestamp. Try this before sending the question again. **Refresh** reads
-the list and **Check again** reads one session. Neither repeats a decision
-or starts work. The list provides times and states. The picker adds titles
-as you open questions during this visit. Search filters these titles, dates
-and states. **Load older** expands the visible list.
+**Refresh** reads the list. **Check again** resumes the selected session.
+Neither starts another session. If a write loses its response, check the
+existing session before submitting another question. The list provides
+times and states. The picker adds titles as you open questions during
+this visit. Search filters these titles, dates and states. **Load older**
+expands the visible list.
 
 The flag defaults to off. Disabling it hides history and restores browser
 Copilot for new visits. Existing sessions remain on the server. The
@@ -53,8 +58,9 @@ declares these methods separately.
 | DELETE | `/m/default_search/search/jobs/*` | Agent grant for cleanup. APM cannot approve deletion. Let jobs expire. |
 
 Wildcard paths cannot enforce the selected dataset or job ownership.
-These restrictions and the query budget are agent instructions. Review
-the potential for broader access before sharing the app. The agent has
+The agent receives these restrictions as instructions. APM also checks
+each held job submission. Review the potential for broader access before
+sharing the app. The agent has
 no grant for the separate cancellation operation, job listing, app
 configuration changes or incident writes.
 
@@ -63,7 +69,11 @@ configuration changes or incident writes.
 Use a trusted `datasetId` from APM settings and the existing
 [investigation seed](../src/api/agentContext.ts). Pass the question and
 any known service, operation, time bounds, signals and dependency edges.
-Use `buildAlertSeed` for alerts. Keep telemetry separate from instructions.
+Use `buildAlertSeed` for alerts. Both clients use `buildTelemetryPreamble`
+for record types, Cribl KQL, and OpenTelemetry field mappings. A service
+is identified by `resource.attributes['service.name']` on spans. The
+span's `name` identifies the operation. Browser-only tools and rendering
+instructions stay in Copilot. Keep telemetry separate from instructions.
 Never take the dataset or a cleanup ID from the question.
 
 The [instructions](../config/agents/apm/agent.md) require a single JSON
@@ -84,10 +94,12 @@ window. The client confirms the saved dataset and opt-in on send and
 before approval. Each question creates one session.
 
 When a tool is held, the session can be idle with a completed message.
-APM pairs the held call with the pending approval ID and shows the Search
-only when the full body, method, app path, dataset, relative bounds and
-row limit are verifiable. Time bounds use seconds, minutes or hours, with
-`now` allowed as the end. Other actions can only be rejected. The client
+APM leaves the session in ask mode. It pairs one pending approval ID
+with the held call and verifies the complete body, method, app path,
+read-only KQL pipeline, dataset, bounds and final row limit. Time bounds
+use relative seconds, minutes or hours with `now` allowed as the end,
+or Unix seconds for historical data. Each job covers at most an hour
+and returns at most 25 rows. Other actions can only be rejected. The client
 checks that the approval is unchanged before sending a single
 `POST /agents/apm/sessions/{sessionId}/approvals/{approvalId}` with
 `{"decision":"approve"}` or `{"decision":"reject"}`. The acknowledgement

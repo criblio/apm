@@ -428,3 +428,60 @@ test('service logs remain usable without request metrics, with an explicit denie
   await logs.getByRole('button', { name: 'Refresh logs' }).click();
   await expect(logs.getByText('Example declined request')).toBeVisible();
 });
+
+async function serverFixture(page: Page) {
+  const { history } = await fixture(page);
+  const posts: string[] = [];
+  await page.route('**/kvstore/settings/app', route =>
+    route.fulfill({ json: { dataset: 'otel', areInvestigations: true } }));
+  await page.route('**/agents/apm/sessions**', route => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      posts.push(req.postDataJSON().message);
+      return route.fulfill({ status: 202, json: { items: [{ sessionId: 'serviceinvestigation', state: 'working' }] } });
+    }
+    const detail = req.url().endsWith('/serviceinvestigation');
+    return route.fulfill({ json: { items: detail ? [{ state: 'working' }] : [] } });
+  });
+  return { posts, history };
+}
+
+test('Investigate uses the alert episode instead of a new relative lookback', async ({ page }) => {
+  const { posts, history } = await serverFixture(page);
+  const now = Date.now();
+  const start = Math.floor(now / 1000) - 7200;
+  const row = { jobName: 'criblapm__alert_history', jobId: (now - 60_000) + '.new',
+    svc: 'checkout', signal_type: 'error_rate', curr_error_rate: 0.11 };
+  history.rows = [
+    { ...row, _time: start + 300, event_type: 'resolved' },
+    { ...row, _time: start, event_type: 'firing' },
+  ];
+  await page.goto('/alerts');
+  await page.getByTitle('Investigate checkout', { exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Server investigation', exact: true })).toContainText('checkout');
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(posts[0])).toMatchObject({
+    service: 'checkout', question: expect.stringContaining('error_rate'),
+    earliest: String(start), latest: String(start + 301),
+  });
+});
+
+test('Investigate starts one server session for the clicked service and selected range', async ({ page }) => {
+  const { posts } = await serverFixture(page);
+  await page.goto('/services?range=-15m');
+  const table = page.getByRole('table', { name: 'Service health' });
+  await table.getByTitle('Investigate checkout', { exact: true }).press('Enter');
+  const main = page.getByRole('region', { name: 'Server investigation', exact: true });
+  await expect(main).toContainText('-15m to now');
+  expect(posts).toHaveLength(1);
+  const request = JSON.parse(posts[0]);
+  expect(request).toMatchObject({
+    service: 'checkout', question: expect.stringContaining('checkout'), datasetId: 'otel',
+    earliest: '-15m', latest: 'now', knownSignals: expect.any(Array),
+  });
+  expect(request.preamble).toContain("tostring(resource.attributes['service.name'])");
+  await expect(main).toContainText(request.question);
+  await page.reload();
+  await expect(page.getByLabel('Server investigation question', { exact: true })).toBeEditable();
+  expect(posts).toHaveLength(1);
+});

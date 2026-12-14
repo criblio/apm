@@ -125,8 +125,8 @@ the unit you drill into from the Alerts page.
   timeline humans annotate directly (notes, status, severity,
   close/reopen).
 - **Errors** — error-class rollup with noise filtering.
-- **Investigate** — open Copilot from an alert or incident, or ask a question
-  in your browser. Review the proposed queries and findings before acting.
+- **Investigate** — start from a service, alert, incident or trace, or ask a
+  question directly. Use browser Copilot or the optional server Investigator.
 
 ## Working across instrumentation changes
 
@@ -160,9 +160,11 @@ product permissions and the installed app’s Strict mode setting.
 
 For manual server investigations, open **Configuration → Setup → Server-side
 investigations** and confirm the switch for this installation. In **Investigate**,
-enter a question and press **Enter**. Review the dataset, time range and query,
-then choose **Approve once** or **Reject** for each Search. Reopen a session
-from the left-hand **Recent sessions** list. Cribl retains questions and
+enter a question and press **Enter**. Clicking **Investigate** on a service
+or alert starts a session immediately using its context and time range.
+Bounded Searches on the configured dataset run automatically while the
+session is open. Expand the Search count to inspect individual queries.
+Reopen a session from **Recent sessions** to resume. Cribl retains questions and
 reports, so keep secrets out of prompts. Browser Copilot is available in both
 configurations. Automatic investigations are off and APM declares no external
 proxy destinations.

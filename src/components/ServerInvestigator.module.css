@@ -127,7 +127,13 @@
   padding: token('spacing.lg');
   grid-template-columns: minmax(0,1fr);
 }
-.review pre {
+.searches summary {
+  color: token('color.foreground.accent.default');
+  cursor: pointer;
+  font-weight: 500;
+}
+.searches > div { margin-top: token('spacing.md'); }
+.searches pre {
   padding: token('spacing.md');
   font-size: 13px;
   margin: 0;

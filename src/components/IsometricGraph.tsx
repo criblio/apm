@@ -14,7 +14,7 @@ import type { EdgeKind } from '../api/types';
  *
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useInvestigate } from '../hooks/useInvestigate';
 import NodeTooltip from './NodeTooltip';
 import EdgeTooltip from './EdgeTooltip';
 import ZoomControls from './ZoomControls';
@@ -95,14 +95,9 @@ export default function IsometricGraph({
   loadOperations,
   lookback,
 }: Props) {
-  const navigate = useNavigate();
+  const investigate = useInvestigate();
 
-  /**
-   * Click handler for dependency edges → launches a Copilot
-   * investigation pre-filled with the edge's context (parent → child,
-   * call count, error rate, kind). Navigates to /investigate with a
-   * seed passed via router state.
-   */
+  // Use the same handoff as service buttons and preserve the caller and callee.
   const investigateEdge = useCallback(
     (info: {
       parent: string;
@@ -134,9 +129,9 @@ export default function IsometricGraph({
         earliest: lookback,
         latest: 'now',
       };
-      navigate('/investigate', { state: { seed } });
+      investigate(seed);
     },
-    [navigate, lookback],
+    [investigate, lookback],
   );
 
   const {

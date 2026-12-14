@@ -1,13 +1,14 @@
 import { apiUrl } from './cribl';
 import { assertReadOnlyKql, kqlDatasetId } from './kqlSafety';
 import { loadAppSettings } from './storedSettings';
-import { tightenEarliestFromPrompt, type InvestigationSeed } from './agentContext';
+import { buildTelemetryPreamble, tightenEarliestFromPrompt, type InvestigationSeed } from './agentContext';
 import { DEFAULT_DATASET } from '../datasetDefault';
 
 // App-relative paths. The Cribl host adds the installation prefix.
 const sessions = '/agents/apm/sessions';
 const maxBytes = 2 * 1024 * 1024;
 export const questionLimit = 2000;
+const messageLimit = 16_000;
 
 export interface ServerReport {
   headline: string;
@@ -151,9 +152,16 @@ export async function startSession(dataset: string, input: string, signal: Abort
   const question = input.trim();
   if (!question || question.length > questionLimit) throw new Error('Enter a question of up to 2,000 characters.');
   const datasetId = await verifyScope(dataset, signal);
-  const tightened = tightenEarliestFromPrompt(question);
-  const message = JSON.stringify({ datasetId, question, earliest: tightened ?? seed?.earliest ?? '-15m',
-    latest: tightened ? 'now' : seed?.latest ?? 'now', service: seed?.service, operation: seed?.operation });
+  // The clicked view owns its range. A generated question can contain
+  // words like “currently” that would otherwise replace a historical window.
+  const message = JSON.stringify({
+    datasetId, preamble: buildTelemetryPreamble(datasetId), question,
+    earliest: seed?.earliest ?? tightenEarliestFromPrompt(question) ?? '-15m',
+    latest: seed?.latest ?? 'now', service: seed?.service, operation: seed?.operation,
+    knownSignals: seed?.knownSignals?.slice(0, 10).map(line => line.slice(0, 240)),
+    topology: seed?.topology?.slice(0, 6), incidentId: seed?.incidentId,
+  });
+  if (message.length > messageLimit) throw new Error('This investigation has too much context. Start a narrower question.');
   const rows = await request('Starting an investigation', sessions, signal, { message });
   if (rows.length !== 1 || !validId(rows[0].sessionId)) {
     throw new Error('Cribl did not confirm the session ID. Check Recent sessions before sending again.');
@@ -166,15 +174,22 @@ export interface Approval {
   search?: { dataset: string; query: string; earliest: string; latest: string };
 }
 
-function seconds(time: string): number {
-  if (time === 'now') return 0;
+function seconds(time: string, now: number): number {
+  if (/^\d{10}$/.test(time)) return Number(time);
+  if (time === 'now') return now;
   const match = /^-(\d{1,8})(s|m|h)$/.exec(time);
   if (!match) return NaN;
-  return -Number(match[1]) * (match[2] === 's' ? 1 : match[2] === 'm' ? 60 : 3600);
+  return now - Number(match[1]) * (match[2] === 's' ? 1 : match[2] === 'm' ? 60 : 3600);
 }
 
-// An ARE approval holds a specific request. Show the exact query, never
-// resubmit it, and allow a decision to run only this bounded Search.
+// Layer a small APM pipeline allowlist over the shared KQL read-only check.
+// Unknown operators and nested sources cannot be approved by the UI.
+const stages = new Set([
+  'where', 'filter', 'extend', 'project', 'project-away', 'project-rename', 'summarize', 'count',
+  'distinct', 'order', 'sort', 'top', 'take', 'limit', 'parse', 'parse-json', 'mv-expand', 'bin',
+]);
+
+// Only an existing, complete held request may be approved. Never submit KQL here.
 function reviewedSearch(a: Record<string, unknown>, dataset?: string): Approval['search'] {
   if (!dataset || a.method !== 'POST' || a.path !== '/api/v1/a/apm/m/default_search/search/jobs' ||
       typeof a.body !== 'string' || new TextEncoder().encode(a.body).length !== a.bodyBytes) return;
@@ -182,21 +197,40 @@ function reviewedSearch(a: Record<string, unknown>, dataset?: string): Approval[
   if (!record(body) || Object.keys(body).sort().join() !== 'earliest,latest,query' ||
       // Reject repeated fields even if JSON.parse would silently keep the last.
       a.body.replace(/"(?:[^"\\]|\\.)*"/g, '').split(':').length !== 4) return;
-  const { query, earliest, latest } = body;
+  const { query } = body;
+  const earliest = typeof body.earliest === 'number' ? String(body.earliest) : body.earliest;
+  const latest = typeof body.latest === 'number' ? String(body.latest) : body.latest;
   if (!text(query) || !text(earliest) || !text(latest)) return;
-  const span = seconds(latest) - seconds(earliest);
-  if (!(span > 0 && span <= 3600)) return;
+  const now = Math.floor(Date.now() / 1000);
+  const end = seconds(latest, now);
+  const span = end - seconds(earliest, now);
+  if (!(span > 0 && span <= 3600 && end <= now + 60)) return;
   try { assertReadOnlyKql(query, [dataset]); } catch { return; }
-  if (!query.trimStart().startsWith('dataset="' + dataset + '"') ||
+  const [source, ...pipeline] = query.split('|');
+  if (source.replace(/\s/g, '') !== 'dataset="' + dataset + '"' ||
+      pipeline.some(part => !stages.has(part.trim().split(/\s+/)[0].toLowerCase())) ||
       (query.match(/\bdataset\s*=/gi) ?? []).length !== 1 ||
       !/\|\s*limit\s+(?:[1-9]|1\d|2[0-5])\s*$/i.test(query) ||
-      /\/\/|\/\*|\|\s*(?:union|join|lookup|externaldata|invoke|evaluate|find|search|print)\b|\b(?:earliest|latest)\s*=|[\u202a-\u202e\u2066-\u2069]/i.test(query)) return;
+      /\/\/|\/\*|\b(?:earliest|latest)\s*=|[\u202a-\u202e\u2066-\u2069]/i.test(query)) return;
   return { dataset, query, earliest, latest };
+}
+
+export function questionScope(message?: string) {
+  const seed = message && parseJson(message);
+  if (!record(seed)) return {};
+  return {
+    question: text(seed.question) ? seed.question : undefined,
+    dataset: validId(seed.datasetId) ? seed.datasetId : undefined,
+    earliest: text(seed.earliest) ? seed.earliest : undefined,
+    latest: text(seed.latest) ? seed.latest : undefined,
+  };
 }
 
 export interface InvestigationResult {
   question?: string;
   dataset?: string;
+  earliest?: string;
+  latest?: string;
   report?: ServerReport;
   approval?: Approval;
 }
@@ -234,25 +268,25 @@ export function sessionResult(snapshot: Record<string, unknown>, sent?: string):
   const last = turns.at(-1);
   if (last.inboxProgress.messageDone !== true && !approvals.length) return null;
   const users = turns.flatMap(t => t.transcript).filter(entry => entry?.role === 'user');
-  if (users.length !== 1 || !text(users[0].content) || (sent && users[0].content !== sent)) {
+  if (users.length !== 1 || typeof users[0].content !== 'string' || !users[0].content.trim() ||
+      users[0].content.length > messageLimit || (sent && users[0].content !== sent)) {
     throw new Error('Could not verify the question. Sessions with multiple questions are unsupported.');
   }
-  const seed = parseJson(users[0].content);
-  const question = record(seed) && text(seed.question) ? seed.question : undefined;
-  const dataset = record(seed) && validId(seed.datasetId) ? seed.datasetId : undefined;
+  const scope = questionScope(users[0].content);
+  const { question, dataset } = scope;
   if (approvals.length) {
     const a = approvals[0];
-    if (!held.has(a.id) || snapshot.approvalMode !== 'ask' || !question || !dataset) {
+    if (approvals.length !== 1 || !held.has(a.id) || snapshot.approvalMode !== 'ask' || !question || !dataset) {
       throw new Error('Approval does not match an APM question in ask mode. No action was taken.');
     }
-    return { question, dataset, approval: { id: a.id, search: held.size <= 6 ? reviewedSearch(a, dataset) : undefined } };
+    return { ...scope, approval: { id: a.id, search: held.size <= 6 ? reviewedSearch(a, dataset) : undefined } };
   }
   const final = last.transcript.at(-1);
   if (final?.kind === 'heldCall') return null; // decision accepted, next turn not committed yet
   if (final?.role !== 'assistant' || final.tool_calls?.length || typeof final.content !== 'string') {
     throw new Error('Could not verify the final answer for this question.');
   }
-  return { question, dataset, report: parseReport(final.content) };
+  return { ...scope, report: parseReport(final.content) };
 }
 
 async function readSession(selection: Selection, signal: AbortSignal) {
@@ -262,8 +296,12 @@ async function readSession(selection: Selection, signal: AbortSignal) {
   return sessionResult(rows[0], selection.message);
 }
 
-// Revalidate the displayed request after the click. A stale tab must
-// never decide a new action or replay an uncertain POST.
+// Remember only identifiers in this app instance. If a POST disconnects,
+// reopening the same session must not silently submit the decision again.
+const attempted = new Set<string>();
+
+// Revalidate the request and the installation before deciding. Never
+// change the session's approval mode or retry a decision POST.
 export async function decideApproval(selection: Selection, shown: Approval, decision: Decision, signal: AbortSignal) {
   const current = await readSession(selection, signal);
   const pending = current?.approval;
@@ -278,18 +316,30 @@ export async function decideApproval(selection: Selection, shown: Approval, deci
   }
   signal.throwIfAborted();
   const path = sessions + '/' + selection.sessionId + '/approvals/' + encodeURIComponent(pending.id);
+  if (attempted.has(path)) throw new Error('Already sent a decision for this request. Check session status.');
+  attempted.add(path);
   const rows = await request('Recording your decision', path, signal, { decision });
   if (rows.length !== 1 || rows[0].id !== pending.id || rows[0].status !== (decision === 'approve' ? 'approved' : 'rejected')) {
     throw new Error('Could not confirm the decision. Check the session again.');
   }
 }
 
-export async function waitForReport(selection: Selection, signal: AbortSignal) {
+export async function waitForReport(selection: Selection, signal: AbortSignal,
+  onSearch?: (search: NonNullable<Approval['search']>) => void) {
+  let lastDecision: string | undefined;
   const deadline = Date.now() + 300_000;
   for (let attempt = 0; Date.now() < deadline; attempt++) {
     signal.throwIfAborted();
     const result = await readSession(selection, signal);
-    if (result) return result;
+    const pending = result?.approval;
+    if (pending?.search) {
+      if (lastDecision !== pending.id) {
+        await decideApproval(selection, pending, 'approve', signal);
+        lastDecision = pending.id;
+        if (!signal.aborted) onSearch?.(pending.search);
+        continue;
+      }
+    } else if (result) return result;
     signal.throwIfAborted();
     await new Promise<void>(resolve => {
       function done() {
