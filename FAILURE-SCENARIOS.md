@@ -155,7 +155,8 @@ scripts/flagd-set.sh paymentFailure off
 
 ```
 
-Under the hood the script just calls flagd-ui's HTTP API
+The script uses Node.js 24 and the same flag selection, targeting and
+read-back checks as the eval runner. Both use flagd-ui's HTTP API
 (`GET $FLAGD_UI_URL/api/read` / `POST $FLAGD_UI_URL/api/write`). The
 write triggers flagd's file-watch reload, so changes take effect in
 under a second with no pod restart.
@@ -256,23 +257,15 @@ scripts/flagd-set.sh adManualGc on
 
 Variants: `off`, `on`.
 
-**Signal shape.** `ad` service triggers full manual GC runs periodically,
-pausing the JVM for ~500ms to several seconds. The baseline p50 stays
-around 1ms, but p99 spikes to hundreds of ms or seconds during pauses.
-Looks like a **bimodal** distribution that p95 alone often misses.
+Periodic manual garbage collection can stall the JVM for hundreds of
+milliseconds or longer. Check the p99 increase in both Services and the
+service detail header, then inspect the duration chart. Pause frequency
+and request volume determine whether p50 and p95 also rise.
 
-**Where it shows up:**
-- **Service Detail (`ad`)**: Duration RED chart shows a clear sawtooth
-  pattern on the p99 line while p50 and p95 stay flat.
-- **Home catalog**: `ad` row's **p99** column gets a red ▲+N% delta chip.
-  p95 may have no chip at all (GC doesn't shift the 95th percentile
-  enough in a short window).
-- **Home > Slowest trace classes**: ad entries appear with seconds-long
-  max durations.
-- **Limitation**: the ServiceDetail hero currently shows only p50/p95/p99
-  via the three-line Duration chart. The stats row (Rate / Error rate /
-  p95) doesn't include a p99 tile — users relying on the hero tiles will
-  miss GC-pause scenarios. See gap #2 in the roadmap.
+Open Traces on the service and look for `ad` among the participants.
+Slowest trace classes groups by root operation, so a downstream pause
+may appear there under the caller. Use runtime evidence to confirm the
+cause before attributing a slow request to garbage collection.
 
 ---
 
@@ -372,18 +365,22 @@ scripts/flagd-set.sh productCatalogFailure on
 
 Variants: `off`, `on`.
 
-**Signal shape.** `product-catalog` errors for **one specific product ID**
-(`OLJCESPC7Z` historically). Background request volume looks normal;
-only the affected product's traces fail.
+One product is affected. The [2.2.0 service](https://github.com/open-telemetry/opentelemetry-demo/blob/2.2.0/src/product-catalog/main.go#L409-L415)
+selects the product in application code. The [3.2.0 flag catalog](https://github.com/open-telemetry/opentelemetry-demo/blob/3.2.0/src/flagd/demo.flagd.json#L178-L200)
+has an explicit condition on the product ID. Both branches start off.
+Changing only the default leaves all requests healthy.
 
-**Where it shows up:**
-- **Home > Error classes**: grouped by (service, operation, message);
-  this scenario produces a distinctive product-specific message.
-- **Home catalog**: product-catalog error rate is small (maybe ~10% if
-  that product is popular) — the delta chip still catches it.
-- **Limitation**: there's no UI today to filter traces by a specific
-  span attribute (like `product.id`), so you can't isolate the bad
-  product from the dashboard. Use the Error classes panel.
+The helper changes just the matching branch when it recognizes this
+condition. It keeps the product, fallback and default intact, verifies
+the write and refuses unfamiliar rules. Use `--status` to check the
+branch. A targeted run ends by returning that branch to off.
+
+Require fresh server failures with the legacy flag message or the
+[3.2.0 simulated block read error](https://github.com/open-telemetry/opentelemetry-demo/blob/3.2.0/src/product-catalog/main.go#L366-L379).
+Ordinary missing products and unrelated query failures are insufficient.
+Check Error classes, the service's failed traces and the map for the
+affected window. A service-wide alert also depends on the affected
+product's share of traffic.
 
 ---
 

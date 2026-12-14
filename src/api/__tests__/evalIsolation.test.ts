@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { beginFault } from '../../../tests/helpers/flagd';
+import { beginFault, currentVariant, setDemoFlag, type FlagConfig } from '../../../tests/helpers/flagd';
 import { approvedIncident, runScenario } from '../../../eval/engine';
 import { runQuery } from '../../../tests/helpers/apmApp';
 
@@ -34,7 +34,7 @@ it('polls evidence serially within one budget and still checks late projections'
 function demo() {
   vi.stubEnv('FLAGD_UI_URL', 'http://demo.invalid');
   const flag = () => ({ defaultVariant: 'off', variants: { off: false, on: true, other: 2 } });
-  const config = { flags: { target: flag(), unrelated: flag() } };
+  const config: FlagConfig = { flags: { target: flag(), unrelated: flag() } };
   const write = vi.fn((body: string) => {
     Object.assign(config, JSON.parse(body).data);
     return new Response();
@@ -52,6 +52,52 @@ it('restores only the owned flag and preserves concurrent changes', async () => 
   await restore();
   expect(config.flags.target.defaultVariant).toBe('off');
   expect(config.flags.unrelated.defaultVariant).toBe('other');
+});
+
+function targetedDemo() {
+  const state = demo();
+  const flag = 'productCatalogFailure';
+  const condition = { '==': [{ var: 'product_id' }, 'dynamic-product'] };
+  state.config.flags[flag] = {
+    defaultVariant: 'off', variants: { on: true, off: false },
+    targeting: { if: [condition, 'off', 'off'] },
+  };
+  return { ...state, flag, condition };
+}
+
+it('targets only the configured product and detects an active branch even with the default off', async () => {
+  const { config, flag, condition } = targetedDemo();
+  const before = structuredClone(config);
+  const restore = await beginFault(flag, 'on');
+  expect(config.flags[flag]).toEqual({ ...before.flags[flag], targeting: { if: [condition, 'on', 'off'] } });
+  expect(currentVariant(flag, config.flags[flag])).toBe('on');
+  await expect(beginFault('unrelated', 'on')).rejects.toThrow('active');
+  await restore();
+  expect(config).toEqual(before);
+  await setDemoFlag(flag, 'on');
+  expect(currentVariant(flag, config.flags[flag])).toBe('on');
+  await setDemoFlag(flag, 'off');
+  expect(config).toEqual(before);
+});
+
+it('leaves unknown rules and concurrent product changes untouched', async () => {
+  const { config, write, flag, condition } = targetedDemo();
+  config.flags[flag].targeting = { if: [condition, 'off', 'on'] };
+  await expect(beginFault(flag, 'on')).rejects.toThrow(/targeting/);
+  await expect(setDemoFlag(flag, 'on')).rejects.toThrow(/targeting/);
+  expect(write).not.toHaveBeenCalled();
+  config.flags[flag].targeting = { if: [condition, 'off', 'off'] };
+  const restore = await beginFault(flag, 'on');
+  config.flags[flag].targeting = { if: [{ '==': [{ var: 'product_id' }, 'other'] }, 'on', 'off'] };
+  await expect(restore()).rejects.toThrow('concurrent');
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('rejects a product targeting change that was acknowledged but never applied', async () => {
+  const { flag, write } = targetedDemo();
+  write.mockReturnValueOnce(new Response());
+  await expect(beginFault(flag, 'on')).rejects.toThrow('verify');
+  expect(write).toHaveBeenCalledTimes(1);
 });
 
 it('rejects a successful POST that did not apply', async () => {

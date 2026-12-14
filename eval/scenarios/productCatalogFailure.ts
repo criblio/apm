@@ -1,11 +1,13 @@
 import { activeAlertFor, issueFor, positiveErrorRate, serviceCell, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
+import { traceProbe } from '../exposure.js';
 
 const scenario: ScenarioDeclaration = {
   name: 'productCatalogFailure',
   flag: 'productCatalogFailure',
   variant: 'on',
   expectedService: 'product-catalog',
+  exposure: traceProbe('product'),
   expectsIncident: { label: 'productcatalog', signals: ['error_rate'] },
   telemetryWaitMs: 7 * 60_000,
   cooldownMs: 10 * 60_000,
@@ -52,7 +54,7 @@ const scenario: ScenarioDeclaration = {
   investigator: {
     prompt:
       'Why are there product-catalog errors in the last 15 minutes? Which product is affected?',
-    expectedRootCausePattern: 'product.catalog|OLJCESPC7Z|product.*id|GetProduct',
+    expectedRootCausePattern: /could not read block|input\/output error|disk (?:read|i\/o)|product catalog fail feature flag|product.specific failure/i.source,
     waitMs: 9 * 60_000,
   },
 };

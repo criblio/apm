@@ -38,6 +38,7 @@ import { test, expect } from '@playwright/test';
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { kqlDatasetId, kqlStringLiteral } from '@criblio/app-utils/kql';
 import { configureEvaluation, planScenario, preflight } from '../../eval/inventory';
+import { exposureQuery, exposureReason } from '../../eval/exposure';
 import { beginFault } from '../helpers/flagd';
 import { runQuery } from '../helpers/apmApp';
 
@@ -104,20 +105,20 @@ const TARGETS: FlagTarget[] = [
   },
 ];
 
-/**
- * Count status.code=2 spans on the given service where the event
- * was ingested at-or-after `sinceSec` (Unix seconds). Filtering by
- * Cribl's ingestion `_time` rather than a relative window prevents
- * residual errors from a previous run (or from the cluster's
- * baseline noise over the past 5 minutes) from satisfying the
- * assertion before the current flag-flip has actually produced
- * any new spans.
- */
-async function countErrorSpans(service: string, sinceSec: number): Promise<number> {
+// Count fresh spans. An ordinary missing product or an error on the
+// feature-flag stream does not prove that the intended fault ran.
+async function countErrorSpans(target: FlagTarget, activatedAt: number): Promise<number> {
+  if (target.flag === 'productCatalogFailure') {
+    const [row] = await runQuery(exposureQuery('product', activatedAt), POST_FLIP_WINDOW, 'now', 1);
+    return exposureReason('product', row, true) ? 0 : Number(row.hits);
+  }
+  const inbound = target.flag === 'adFailure'
+    ? '| where tolower(tostring(kind)) in ("2","server","span_kind_server") ' : '';
   const kql =
     `dataset="${kqlDatasetId(getCurrentDataset())}" | where isnotnull(end_time_unix_nano) ` +
     `| extend svc=tostring(resource.attributes['service.name']) ` +
-    `| where svc == ${kqlStringLiteral(service)} and tostring(status.code) == "2" and _time >= ${sinceSec} ` +
+    `| where svc == ${kqlStringLiteral(target.expectedService)} and tostring(status.code) == "2" ` +
+    `| where toreal(start_time_unix_nano)/1000000.0 >= ${activatedAt} ` + inbound +
     `| summarize n=count()`;
   const rows = await runQuery(kql, POST_FLIP_WINDOW, 'now', 10);
   return rows.length > 0 ? Number(rows[0].n ?? 0) : 0;
@@ -146,15 +147,10 @@ test('scenarios · flagd catalog validation (adFailure, productCatalogFailure, l
   let restore: (() => Promise<void>) | undefined;
   try {
     for (const target of targets) {
-      // Capture the flip timestamp BEFORE calling beginFault so the
-      // post-flip query's `_time >= flipSec` filter never misses
-      // spans whose ingestion timestamp races the flag write. Any
-      // span with _time < flipSec is strictly pre-flip and must be
-      // excluded from the count.
-      const flipSec = Math.floor(Date.now() / 1000);
       await test.step(`flag · ${target.flag}=${target.variant}`, async () => {
         restore = await beginFault(target.flag, target.variant);
       });
+      const activatedAt = Date.now();
 
       await test.step(
         `poll · status.code=2 spans on ${target.expectedService} (≤${target.maxWaitMs / 1000}s)`,
@@ -169,7 +165,7 @@ test('scenarios · flagd catalog validation (adFailure, productCatalogFailure, l
           // so fast flags (productCatalogFailure, llmRateLimitError)
           // don't pay the full adFailure budget.
           while (Date.now() - startTs < target.maxWaitMs) {
-            n = await countErrorSpans(target.expectedService, flipSec);
+            n = await countErrorSpans(target, activatedAt);
             if (n > 0) break;
             await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
           }

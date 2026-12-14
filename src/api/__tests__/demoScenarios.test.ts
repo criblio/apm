@@ -73,6 +73,11 @@ it('bounds post-activation samples by span start time in the installed dataset',
   expect(exposureQuery('loop')).toContain('execute_tool');
   expect(exposureQuery('lock')).toContain('db.system.name');
   expect(exposureQuery('memory')).toContain('maxmemory');
+  const product = exposureQuery('product', 100000);
+  expect(product).toContain('>= 100000');
+  expect(product).toContain('could not read block');
+  expect(product).toContain('product catalog fail feature flag');
+  expect(product).not.toContain('product.id');
   expect(() => exposureQuery('lock', NaN)).toThrow();
 });
 

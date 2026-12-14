@@ -14,6 +14,12 @@ import type { Exposure } from './types.js';
 const server = 'span_kind in ("2", "server", "span_kind_server")';
 const client = 'span_kind in ("3", "client", "span_kind_client")';
 const probes = {
+  // Distinguish the two reviewed injection signatures from routine
+  // not-found responses and other database errors. Never read product IDs.
+  product: `| where svc == "product-catalog" and ${server}
+    | extend msg=tolower(tostring(status.message))
+    | extend injected=(msg contains "product catalog fail feature flag" or (msg contains "could not read block" and msg contains "input/output error"))
+    | summarize traffic=count(), hits=countif(failed and injected)`,
   // A changed probe result does not guarantee the caller lost its
   // connection. Require failing cart calls from the service we score.
   readiness: `| where svc == "checkout" and ${client}
