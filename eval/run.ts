@@ -110,7 +110,9 @@ async function main(): Promise<void> {
   const context = await browser.newContext({
     // baseURL so the shared gotoApm helper (relative goto) works.
     baseURL: baseUrl,
-    viewport: { width: 1600, height: 1000 },
+    // The Services list intentionally hides both sparklines below 1150px
+    // of content width. Allow for the shell and app navigation.
+    viewport: { width: 1800, height: 1000 },
     storageState: resolve(
       REPO_ROOT,
       'playwright/.auth/cribl-cloud.json',

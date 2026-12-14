@@ -22,6 +22,7 @@ import {
 import { listCachedHomePanels } from '../api/panelCache';
 import { entityColor } from '@criblio/app-utils/viz';
 import { getMetricsRead } from '../api/metricsRead';
+import { clearMetricsCache } from '../api/metricsCache';
 import { serviceHealth, type HealthBucket } from '../utils/health';
 import { useRangeParam } from '@criblio/app-utils/url-state';
 import { usePageLoad } from '@criblio/app-utils/page-load';
@@ -118,6 +119,15 @@ function buildHomeRowSeed(
   range: string,
 ): InvestigationSeed {
   const signals: string[] = [];
+  if (bucket === 'silent' && prev) {
+    return {
+      service: svc.service,
+      question: `Why did ${svc.service} stop reporting requests? Check its callers and telemetry coverage.`,
+      knownSignals: [`No requests observed in ${range}. The prior window had ${prev.requests.toLocaleString()} requests.`],
+      earliest: range,
+      latest: 'now',
+    };
+  }
   const errPct = svc.errorRate * 100;
   signals.push(`Error rate: ${errPct.toFixed(2)}%`);
   if (prev) {
@@ -181,7 +191,7 @@ function ServiceCatalog() {
   const navigate = useNavigate();
   const location = useLocation();
   const drillSuffix = location.search;
-  const [summaries, setSummaries] = useState<ServiceSummary[]>([]);
+  const [current, setCurrent] = useState<ServiceSummary[]>([]);
   const [prevSummaries, setPrevSummaries] = useState<ServiceSummary[]>([]);
   const [edges, setEdges] = useState<DependencyEdge[]>([]);
   const [buckets, setBuckets] = useState<ServiceBucket[]>([]);
@@ -226,7 +236,7 @@ function ServiceCatalog() {
       .then((r) => {
         if (!isCurrent()) return;
         setError(null);
-        setSummaries(previous => {
+        setCurrent(previous => {
           if (!previous.length || !getMetricsRead()) return r;
           // Preserve percentiles while the slower latency read refreshes.
           const before = new Map(previous.map(row => [row.service, row]));
@@ -239,7 +249,7 @@ function ServiceCatalog() {
         void listServiceLatencies(range, 'now')
           .then((lat) => {
             if (!lat || !isCurrent()) return;
-            setSummaries((prevS) =>
+            setCurrent((prevS) =>
               prevS.map((sv) => {
                 const l = lat.get(sv.service);
                 return l ? { ...sv, ...l } : { ...sv, p50Us: 0, p95Us: 0, p99Us: 0 };
@@ -342,6 +352,21 @@ function ServiceCatalog() {
     for (const svc of prevSummaries) m.set(svc.service, svc);
     return m;
   }, [prevSummaries]);
+
+  // A counter series can disappear entirely when traffic stops. Use the
+  // same silence rule as the map, but never infer a fleet-wide outage from
+  // an empty read. Don't carry prior latency or error samples into this row.
+  const summaries = useMemo(() => {
+    if (!current.some(row => row.requests > 0)) return current;
+    const present = new Set(current.map(row => row.service));
+    const rows = [...current];
+    for (const [service, previous] of prevByService) {
+      if (!present.has(service) && serviceHealth(undefined, previous).bucket === 'silent') {
+        rows.push({ service, requests: 0, errors: 0, errorRate: 0, p50Us: 0, p95Us: 0, p99Us: 0 });
+      }
+    }
+    return rows;
+  }, [current, prevByService]);
 
   const anomalousServices = useMemo(() => {
     const set = new Set<string>();
@@ -467,7 +492,12 @@ function ServiceCatalog() {
               ))}
             </Menu>
           </div>
-          <Button variant="secondary" size="sm" onClick={() => refresh()}>Refresh now</Button>
+          <Button variant="secondary" size="sm" onClick={() => {
+            // A deliberate refresh should see a recovery immediately. The
+            // framework still deduplicates in-flight reads and navigation.
+            if (getMetricsRead()) clearMetricsCache();
+            refresh();
+          }}>Refresh now</Button>
         </div>
       </div>
 
@@ -549,7 +579,9 @@ function ServiceCatalog() {
                       {status[health.bucket][1]}
                     </span></td>
                     <td className={s.num}><strong>{fmtRate(reqPerMin(svc.requests))}</strong><DeltaChip curr={reqPerMin(svc.requests)} prev={prevReqPerMin} mode="rateDrop" threshold={25} /></td>
-                    <td className={`${s.num} ${err.className}`}>{err.text}<DeltaChip curr={svc.errorRate} prev={prev?.errorRate} mode="points" threshold={0.5} /></td>
+                    <td className={`${s.num} ${err.className}`}>{svc.requests > 0 ? (
+                      <>{err.text}<DeltaChip curr={svc.errorRate} prev={prev?.errorRate} mode="points" threshold={0.5} /></>
+                    ) : '—'}</td>
                     <td className={s.num}>{fmtUs(svc.p50Us)}</td>
                     <td className={s.num}><strong>{fmtUs(svc.p95Us)}</strong><DeltaChip curr={svc.p95Us || undefined} prev={prev?.p95Us} mode="rel" threshold={30} /></td>
                     <td className={s.num}>{fmtUs(svc.p99Us)}<DeltaChip curr={svc.p99Us || undefined} prev={prev?.p99Us} mode="rel" threshold={30} /></td>

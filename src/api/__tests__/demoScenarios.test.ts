@@ -38,7 +38,11 @@ it('plans only the observed and reviewed combinations across both demo catalogs'
     expect(planScenario(scenario, newer, [], true).reason).toMatch(/traffic/);
     expect(planScenario(scenario, newer, services, true)).toEqual({ variant: scenario.variant });
     expect(scenario.exposure).toBeTypeOf('function');
-    expect(scenario.surfaceChecks).toHaveLength(1);
+    if (['aiRunawayAgent', 'valkeyMemoryPressure'].includes(scenario.name)) {
+      expect(scenario.surfaceChecks.map(check => check.page)).toEqual(['services', 'serviceErrors', 'systemArch']);
+    } else {
+      expect(scenario.surfaceChecks).toHaveLength(1);
+    }
     const plan = planScenario(scenario, newer, services);
     if (['aiSlowResponse', 'intlShippingSlowdown'].includes(scenario.name)) {
       expect(plan).toEqual({ variant: '5sec' });

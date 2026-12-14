@@ -1,4 +1,4 @@
-import { percentOrMore, serviceCell, serviceChart, serviceClass } from '../serviceCells.js';
+import { activeAlertFor, issueFor, percentOrMore, serviceCell, serviceChart, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -36,14 +36,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'overviewDetectedIssuesproductreviews',
       page: 'overview',
-      locator: '[class*="wrap"]:has(span:text-matches("^Detected Issues")) a:has-text("product-reviews")',
+      locator: issueFor('product-reviews'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },
     {
       surface: 'alertsPageproductreviewsFiring',
       page: 'alerts',
-      locator: 'table tr:has-text("product-reviews"):is(:has-text("Firing"), :has-text("Pending"))',
+      locator: activeAlertFor('product-reviews'),
       assertion: 'countGt0',
       timeoutMs: 120_000,
     },

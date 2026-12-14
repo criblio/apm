@@ -1,4 +1,4 @@
-import { serviceDelta, serviceChart } from '../serviceCells.js';
+import { activeAlertFor, issueFor, serviceDelta, serviceChart } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -30,14 +30,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'overviewDetectedIssuesemail',
       page: 'overview',
-      locator: '[class*="wrap"]:has(span:text-matches("^Detected Issues")) a:has-text("email")',
+      locator: issueFor('email'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },
     {
       surface: 'alertsPageemailFiring',
       page: 'alerts',
-      locator: 'table tr:has-text("email"):is(:has-text("Firing"), :has-text("Pending"))',
+      locator: activeAlertFor('email'),
       assertion: 'countGt0',
       timeoutMs: 120_000,
     },

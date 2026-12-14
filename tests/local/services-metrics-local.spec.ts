@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { serviceCell } from '../../eval/serviceCells';
-import { checkEvidence, checkHealth, checkMetric, openMetric, openService, servicesTable } from '../../eval/surfaces';
+import { activeAlertFor, incidentFor, issueFor, serviceCell } from '../../eval/serviceCells';
+import { checkEvidence, checkHealth, checkMetric, checkServiceRow, openMetric, openService, servicesTable } from '../../eval/surfaces';
 
 const trace = 'b'.repeat(32);
 async function fixture(page: Page) {
@@ -10,7 +10,7 @@ async function fixture(page: Page) {
   });
   const queries: string[] = [];
   const jobs = new Map<string,string>();
-  const mode = { denied: false, empty: false };
+  const mode = { denied: false, empty: false, missing: 'none' as 'none' | 'inventory' | 'all' };
   const history = { denied: false, rows: [] as object[] };
   const now = Math.floor(Date.now() / 1000);
   const result = (rows: object[]) => ({
@@ -47,6 +47,7 @@ async function fixture(page: Page) {
       if (mode.denied) return route.fulfill({ status: 403, json: { message: 'Forbidden' } });
       if (mode.empty) return route.fulfill(result([]));
       const current = url.searchParams.get('latest') === 'now';
+      if (current && mode.missing === 'all') return route.fulfill(result([]));
       const sample = (_value: number, labels: object, _time = now) => ({ _kind: 'sample', _value, _time, ...labels });
       const latency = q.includes('quantile="p99"') ? 90 : q.includes('quantile="p95"') ? 60 : 24;
       if (url.searchParams.has('step')) {
@@ -85,7 +86,8 @@ async function fixture(page: Page) {
         sample(current ? 100 : 0, { svc: 'checkout', outcome: 'error' }),
         sample(1800, { svc: 'storefront', outcome: 'ok' }),
         sample(200, { svc: 'storefront', outcome: 'error' }),
-        sample(1200, { svc: 'inventory', outcome: 'ok' }),
+        ...(!current || mode.missing !== 'inventory' ? [sample(1200, { svc: 'inventory', outcome: 'ok' })] : []),
+        ...(!current ? [sample(3, { svc: 'low-volume', outcome: 'ok' })] : []),
       ]));
       return route.fulfill(result([]));
     }
@@ -224,11 +226,33 @@ test('overview shows the newest five saved events and flags an old rollup', asyn
   expect(countHistory(jobs)).toMatchObject({ raw: 0, cached: 1 });
 });
 
+test('fault eval requires exact affected services, even when another service mentions them', async ({ page }) => {
+  await page.setContent(`
+    <div class="wrap"><span>Detected Issues</span>
+      <a><span class="svcName">load-generator</span>errors calling ad</a>
+      <a><span class="svcName">ad</span>errors</a>
+    </div>
+    <table><tbody>
+      <tr><td><span>Firing</span></td><td><a>load-generator</a></td></tr>
+      <tr><td><span>Pending</span></td><td><a>ad</a></td></tr>
+      <tr><td><span>Resolved</span></td><td><a>ad</a></td></tr>
+      <tr><td><span>Open</span></td><td></td><td>ad failure</td><td><span>load-generator</span></td></tr>
+      <tr><td><span>Identified</span></td><td></td><td>downstream</td><td><span><span>ad</span></span></td></tr>
+    </tbody></table>
+  `);
+  await expect(page.locator(issueFor('ad'))).toHaveText('ad');
+  await expect(page.locator(activeAlertFor('ad'))).toHaveText('Pendingad');
+  await expect(page.locator(incidentFor('ad'))).toContainText('Identified');
+});
+
 test('eval follows scoped service evidence, accepts empty logs and verifies the plotted metric', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
   const { mode } = await fixture(page);
   await page.goto('/configuration');
-  await servicesTable(page);
+  await servicesTable(page, true);
+  await checkServiceRow(page, 'checkout');
   await openService(page, 'checkout');
+  await expect(page).toHaveURL(/range=-15m/);
   await checkHealth(page);
   await checkEvidence(page, 'Dependencies');
   await checkEvidence(page, 'Traces');
@@ -286,6 +310,33 @@ test('native empty and denied queries never switch sources, refresh keeps data a
   await panel.getByRole('button', { name: 'Retry' }).click();
   await expect(panel.getByText(/No samples in this range/)).toBeVisible();
   expect([...jobs.values()].some(q => q.includes('generic_metrics'))).toBe(false);
+});
+
+test('Services keeps a newly silent service discoverable without reporting healthy zero-error samples', async ({ page }) => {
+  const { mode } = await fixture(page);
+  mode.missing = 'inventory';
+  await page.goto('/services?range=-15m');
+  const table = page.getByRole('table', { name: 'Service health' });
+  await expect(table.getByText('Silent', { exact: true })).toBeVisible({ timeout: 3000 });
+  await page.getByRole('button', { name: /Regressions/ }).click();
+  await expect(table.getByRole('link', { name: 'inventory', exact: true })).toBeVisible();
+  await expect(page.locator(serviceCell('inventory', 'Rate'))).toContainText('-100%');
+  await expect(page.locator(serviceCell('inventory', 'Errors'))).toHaveText('—');
+  await expect(page.locator(serviceCell('inventory', 'p95'))).toHaveText('—');
+  await expect(table.getByText('low-volume')).toHaveCount(0);
+  mode.missing = 'none';
+  await page.getByRole('button', { name: 'Refresh now', exact: true }).click();
+  await expect(table.getByText('Silent', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: /All services/ }).click();
+  await expect(page.locator(serviceCell('inventory', 'Rate'))).not.toHaveText(/-100%/);
+});
+
+test('Services does not declare a fleet outage on an empty current window', async ({ page }) => {
+  const { mode } = await fixture(page);
+  mode.missing = 'all';
+  await page.goto('/services?range=-15m');
+  await expect(page.getByText(/^No service samples in this range/)).toBeVisible();
+  await expect(page.getByText('Silent', { exact: true })).toHaveCount(0);
 });
 
 test('service triage separates regressions from background and loads scoped evidence', async ({ page }) => {

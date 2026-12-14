@@ -1,3 +1,5 @@
+import type { SurfaceCheck } from './types.js';
+
 // The Services table can be sorted and columns move. Match the exact service
 // name (ad also occurs in load-generator) and the header's own text, ignoring
 // its nested sort indicator. A missing header must not select the first cell.
@@ -17,6 +19,37 @@ export function serviceDelta(service: string, column: 'Rate' | 'p95' | 'p99', di
 // establish a new incident. The alert/event checks cover that separately.
 export const positiveErrorRate = /^(?:[1-9]\d*\.\d+|0\.\d*[1-9]\d*)%/.source;
 export const percentOrMore = /^[1-9]\d*\.\d+%/.source;
+
+// A panel that renders correctly for a healthy service is not evidence
+// that the operator can actually see a fault and reach a failed trace.
+export function errorEvidence(service: string): SurfaceCheck[] {
+  return [
+    {
+      surface: 'serviceErrorTrace_' + service, page: 'serviceErrors',
+      locator: '[aria-label="errors"] li a[href*="/trace/"]',
+      assertion: 'visible', timeoutMs: 15_000,
+    },
+    {
+      surface: 'mapErrorRate_' + service, page: 'systemArch',
+      locator: '[aria-label="Selected map entity"] dt:text-is("Error rate") + dd',
+      assertion: 'textMatches', pattern: positiveErrorRate, timeoutMs: 15_000,
+    },
+  ];
+}
+
+// Issue descriptions, root-cause hints and incident titles can mention
+// other services. Only the service field identifies a match.
+export function issueFor(service: string) {
+  return `[class*="wrap"]:has(span:text-matches("^Detected Issues")) a span[class*="svcName"]:text-is(${JSON.stringify(service)})`;
+}
+
+export function activeAlertFor(service: string) {
+  return `table tbody tr:has(td:nth-child(2) a:text-is(${JSON.stringify(service)})):has(td:first-child :is(:text-is("Firing"), :text-is("Pending")))`;
+}
+
+export function incidentFor(service: string) {
+  return `table tbody tr:has(td:nth-child(4) span:text-is(${JSON.stringify(service)})):has(td:first-child :is(:text-is("Open"), :text-is("Investigating"), :text-is("Identified")))`;
+}
 
 export const plottedLine = 'svg:has(path[stroke][d]:not([d=""]))';
 

@@ -1,4 +1,4 @@
-import { percentOrMore, serviceCell, serviceChart } from '../serviceCells.js';
+import { activeAlertFor, issueFor, percentOrMore, serviceCell, serviceChart } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -14,7 +14,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'overviewDetectedIssuesPayment',
       page: 'overview',
-      locator: 'a:has-text("payment")',
+      locator: issueFor('payment'),
       assertion: 'countGt0',
       timeoutMs: 30_000,
     },
@@ -31,7 +31,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'errorsPagePayment',
       page: 'errors',
-      locator: 'table tr:has-text("payment")',
+      locator: 'table tbody tr td a:text-is("payment")',
       assertion: 'countGt0',
       timeoutMs: 30_000,
     },
@@ -39,7 +39,7 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'alertsPagePaymentFiring',
       page: 'alerts',
-      locator: 'table tr:has-text("payment"):is(:has-text("Firing"), :has-text("Pending"))',
+      locator: activeAlertFor('payment'),
       assertion: 'countGt0',
       timeoutMs: 120_000,
     },

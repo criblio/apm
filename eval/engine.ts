@@ -1,6 +1,7 @@
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import type { Page } from 'playwright-core';
-import { checkMap, navItem, openMetric, openService, servicesTable } from './surfaces.js';
+import { checkEvidence, checkMap, navItem, openMetric, openService, selectFaultWindow, servicesTable } from './surfaces.js';
+import { errorEvidence, incidentFor } from './serviceCells.js';
 import { scoreInvestigation } from './investigation.js';
 import { beginFault } from '../tests/helpers/flagd.js';
 import { apmFrame, investigationPrompt, runQuery } from '../tests/helpers/apmApp.js';
@@ -97,25 +98,35 @@ async function navigateToPage(
     return true;
   } else if (pageName === 'systemArch') {
     await gotoApm(page, '/');
-    await checkMap(apm, serviceName);
+    await checkMap(apm, serviceName, true);
     return true;
   } else if (pageName === 'overview') {
     await gotoApm(page, '/?range=-15m');
     await apm.getByRole('heading', { name: 'Overview' }).waitFor({
       state: 'visible',
       timeout: 60_000,
-    }).catch(() => {});
+    });
+    await selectFaultWindow(apm);
+    return true;
+  } else if (pageName === 'serviceErrors') {
+    // The runner visits the detail page first when both checks are present.
+    if (!await apm.getByRole('navigation', { name: 'Breadcrumb' }).getByText(serviceName, { exact: true }).isVisible()) {
+      await gotoApm(page, '/');
+      await servicesTable(apm, true);
+      await openService(apm, serviceName);
+    }
+    await checkEvidence(apm, 'Errors');
     return true;
   } else if (pageName === 'home' || pageName === 'services' || pageName === 'serviceDetail') {
     await gotoApm(page, '/');
-    await servicesTable(apm);
+    await servicesTable(apm, true);
     if (pageName === 'serviceDetail') await openService(apm, serviceName);
     return true;
   } else if (pageName === 'errors') {
     await gotoApm(page, '/');
     await page.waitForTimeout(1000);
     await navItem(apm, 'Errors').click();
-    await page.waitForTimeout(5000);
+    await selectFaultWindow(apm);
     return true;
   } else if (pageName === 'alerts') {
     await gotoApm(page, '/');
@@ -143,11 +154,7 @@ async function navigateToPage(
       .catch(() => false);
     if (!linkVisible) return false;
     await alertsLink.click();
-    const row = apm
-      .locator(
-        `table tr:has-text("${serviceName}"):is(:has-text("Open"), :has-text("Investigating"), :has-text("Identified"))`,
-      )
-      .first();
+    const row = apm.locator(incidentFor(serviceName)).first();
     const rowVisible = await row
       .waitFor({ state: 'visible', timeout: 60_000 })
       .then(() => true)
@@ -222,13 +229,16 @@ async function evaluateCheck(
   }
 }
 
-async function evaluateKqlCheck(check: KqlCheck): Promise<SurfaceResult> {
+async function evaluateKqlCheck(check: KqlCheck, evidenceStart: number): Promise<SurfaceResult> {
   const start = Date.now();
   const pollInterval = check.pollIntervalMs ?? 15_000;
-  const deadline = Date.now() + check.timeoutMs;
+  // The same fault drives all four asynchronous projections. A missed
+  // signal must not leave a fault running for the sum of all four budgets.
+  // Check each projection at least once, serially, even if its budget elapsed.
+  const deadline = evidenceStart + check.timeoutMs;
 
   try {
-    while (Date.now() < deadline) {
+    do {
       const rows = await runQuery(check.query, check.earliest, check.latest, 100);
 
       if (check.assertion === 'rowCountGt0') {
@@ -245,7 +255,7 @@ async function evaluateKqlCheck(check: KqlCheck): Promise<SurfaceResult> {
 
       if (Date.now() + pollInterval > deadline) break;
       await new Promise((r) => setTimeout(r, pollInterval));
-    }
+    } while (Date.now() < deadline);
 
     return { surface: check.surface, detected: false, latencyMs: Date.now() - start };
   } catch (err) {
@@ -305,9 +315,12 @@ export async function runScenario(
   let investigator: InvestigatorResult | undefined;
 
   // Incident-layer checks are appended, not hand-copied per scenario.
-  const surfaceChecks = scenario.expectsIncident
-    ? [...scenario.surfaceChecks, ...incidentSurfaceChecks(scenario.expectedService)]
-    : scenario.surfaceChecks;
+  const surfaceChecks = [...scenario.surfaceChecks];
+  const signals = scenario.expectsIncident?.signals;
+  if (signals?.length === 1 && signals[0] === 'error_rate') {
+    surfaceChecks.push(...errorEvidence(scenario.expectedService));
+  }
+  if (scenario.expectsIncident) surfaceChecks.push(...incidentSurfaceChecks(scenario.expectedService));
   let restore: (() => Promise<void>) | undefined;
   let activatedAt = 0;
   const isolateIncidents = !scenario.exposure || !!scenario.expectsIncident;
@@ -346,7 +359,9 @@ export async function runScenario(
       byPage.set(check.page, list);
     }
 
-    for (const [pageName, checks] of byPage) {
+    // Sample the service before the potentially long incident fold wait.
+    const late = (name: string) => name === 'incident' ? 2 : name === 'alerts' ? 1 : 0;
+    for (const [pageName, checks] of [...byPage].sort(([a], [b]) => late(a) - late(b))) {
       console.log(`  [${scenario.name}] navigating to ${pageName}...`);
       const landed = await navigateToPage(
         page,
@@ -355,7 +370,10 @@ export async function runScenario(
         gotoApm,
         evidence?.metric,
         checks[0].groupBy,
-      ).catch(() => false);
+      ).catch(err => {
+        console.log(`  [${scenario.name}] ${pageName}: ${err instanceof Error ? err.message.split('\n')[0] : 'read failed'}`);
+        return false;
+      });
       if (!landed) {
         for (const check of checks) {
           surfaces.push({
@@ -387,9 +405,10 @@ export async function runScenario(
       ? [...(scenario.kqlChecks ?? []), ...incidentKqlChecks(scenario.expectedService, scenario.expectsIncident, activatedAt)]
       : scenario.kqlChecks;
     if (kqlChecks) {
+      const evidenceStart = Date.now();
       for (const check of kqlChecks) {
         console.log(`  [${scenario.name}] KQL check: ${check.surface}...`);
-        const result = await evaluateKqlCheck(check);
+        const result = await evaluateKqlCheck(check, evidenceStart);
         surfaces.push(result);
         const mark = result.detected ? '✓' : '✗';
         console.log(

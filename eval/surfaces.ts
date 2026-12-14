@@ -19,11 +19,49 @@ export function navItem(app: App, name: string) {
     .or(nav.getByRole('link', { name, exact: true })).first();
 }
 
-export async function servicesTable(app: App) {
+// The shell can discard the initial URL's query string. Verify the range in
+// the app before scoring a short fault against a much longer, mixed window.
+export async function selectFaultWindow(app: App) {
+  const range = app.getByRole('button', { name: /^Last (1 hour|15 minutes)$/ });
+  await expect(range).toBeVisible();
+  if ((await range.innerText()).trim() !== 'Last 15 minutes') {
+    await range.click();
+    await app.getByRole('menuitem', { name: 'Last 15 minutes', exact: true }).click();
+  }
+  await expect(app.getByRole('button', { name: 'Last 15 minutes', exact: true })).toBeVisible();
+}
+
+export async function servicesTable(app: App, recent = false) {
   await navItem(app, 'Services').click();
+  if (recent) await selectFaultWindow(app);
   const table = app.getByRole('table', { name: 'Service health' });
   await expect(table.locator('tbody tr').first()).toBeVisible();
   return table;
+}
+
+/** Check the live row behind the link, including the triage filter that
+ * should contain it. A marker alone is insufficient evidence of a chart. */
+export async function checkServiceRow(app: App, service: string) {
+  const table = app.getByRole('table', { name: 'Service health' });
+  const row = table.locator('tbody td:first-child a:first-child').getByText(service, { exact: true })
+    .locator('xpath=ancestor::tr[1]');
+  for (const metric of ['Request rate', 'p95 latency']) {
+    const chart = row.getByRole('img', { name: metric + ' sparkline for ' + service, exact: true });
+    await expect(chart.and(row.locator(plottedLine)), 'Service list did not plot ' + metric).toBeVisible();
+  }
+  const filters = app.getByRole('group', { name: 'Filter by health' });
+  const labels = { changes: 'Regressions', watch: 'Other errors', quiet: 'No errors' } as const;
+  const group = await row.locator('[data-group]').getAttribute('data-group');
+  if (group !== 'changes' && group !== 'watch' && group !== 'quiet') throw new Error('Missing health group');
+  const filter = filters.getByRole('button', { name: new RegExp('^' + labels[group]) });
+  try {
+    await filter.click();
+    await expect(filter).toHaveAttribute('aria-pressed', 'true');
+    await expect(row).toBeVisible();
+    await expect(table.locator('tbody [data-group]:not([data-group="' + group + '"])')).toHaveCount(0);
+  } finally {
+    await filters.getByRole('button', { name: /^All services/ }).click();
+  }
 }
 
 export async function openService(app: App, service: string) {
@@ -113,8 +151,9 @@ export async function openMetric(app: App, metric: string, service: string, grou
   await checkMetric(app, metric, service, group);
 }
 
-export async function checkMap(app: App, service?: string) {
+export async function checkMap(app: App, service?: string, recent = false) {
   await navItem(app, 'Service Map').click();
+  if (recent) await selectFaultWindow(app);
   // A WebGL fallback is useful to a human but must not pass a 3D eval.
   await expect(app.getByRole('tab', { name: '3D', exact: true })).toHaveAttribute('aria-selected', 'true');
   const canvas = app.locator('#map-panel canvas');
@@ -142,14 +181,51 @@ export async function checkMap(app: App, service?: string) {
   await checkTrends('inspector', inspector);
   await pin.hover();
   await checkTrends('preview', preview);
+  const health = await inspector.locator('[data-health]').getAttribute('data-health');
+  if (!health) throw new Error('Missing service health marker');
+  await expect(preview.locator('[data-health]')).toHaveAttribute('data-health', health);
+  await expect(preview.locator('dd')).toHaveText(await inspector.locator('dl[data-compact] dd').allTextContents());
   await pin.press('Escape');
   await expect(preview).toHaveCount(0);
   await checkTrends('inspector', inspector);
+  const other = map.locator('button[data-kind="service"]:not([data-active]):visible').first();
+  if (await other.count()) {
+    await other.hover();
+    await expect(preview.locator('strong')).toBeVisible();
+    await expect(preview.locator('strong')).not.toHaveText(selected);
+    await expect(picker).toHaveValue(selected);
+    await checkTrends('inspector', inspector);
+    await other.press('Escape');
+  }
   const guide = app.getByRole('region', { name: 'Map guide' });
   await expect(guide.getByLabel('Map question')).toBeVisible();
   await app.getByLabel('Explore service').getByText('Callers', { exact: true }).click();
   await expect(canvas).toHaveAttribute('data-ready', 'callers');
   await expect(picker).toHaveValue(selected);
+}
+
+export async function checkPlacement(app: App, service: string) {
+  const map = app.locator('#map-panel');
+  const canvas = map.locator('canvas');
+  const panel = map.getByLabel('Selected map entity');
+  await app.getByLabel('Explore service').getByText('Placement', { exact: true }).click();
+  await expect(canvas, 'Placement never rendered').toHaveAttribute('data-ready', 'placement', { timeout: 60_000 });
+  await expect(panel.getByRole('heading', { name: /^(Observed pods|Instances)/ })).toBeVisible();
+  const pod = panel.getByRole('button', { name: 'Inside pod', exact: true });
+  const host = panel.getByRole('button', { name: 'Inside host', exact: true });
+  if (await pod.isVisible()) {
+    await pod.click();
+    await expect(canvas).toHaveAttribute('data-ready', 'pod');
+    await expect(panel.getByRole('heading', { name: /^Container and process data/ })).toBeVisible();
+    await expect(panel.getByText(/Also on this host/)).toHaveCount(0);
+  } else if (await host.isVisible()) {
+    await host.click();
+    await expect(canvas).toHaveAttribute('data-ready', 'host');
+    await expect(panel.getByRole('heading', { name: /^Also on this host/ })).toBeVisible();
+  }
+  await expect(map.getByLabel('Find map entity')).toHaveValue(service);
+  await expect(panel.getByRole('heading', { name: service, exact: true })).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
 }
 
 /** One passive pass per full suite. Never inject a fault or count a UI
@@ -175,9 +251,12 @@ export async function evaluateSurfaces(app: App): Promise<SurfaceResult[]> {
     await expect(table.getByRole('columnheader', { name: 'Rate', exact: true })).toHaveAttribute('aria-sort', 'descending');
     const first = table.locator('tbody tr').first();
     service = (await first.locator('td:first-child a:first-child span').filter({ hasText: /\S/ }).first().innerText()).trim();
+  });
+  await probe('serviceTriage', () => checkServiceRow(app, service), !service);
+  await probe('serviceDetail', async () => {
     await openService(app, service);
     await checkHealth(app);
-  });
+  }, !service);
   const views = app.getByRole('navigation', { name: 'Service views' });
   const blocked = !service || !await views.isVisible();
   for (const tab of ['Dependencies', 'Traces', 'Logs', 'Errors'] as const) {
@@ -189,5 +268,16 @@ export async function evaluateSurfaces(app: App): Promise<SurfaceResult[]> {
   }, blocked);
   await probe('nativeMetrics', () => openMetric(app, METRIC_REQUESTS_TOTAL, service, 'outcome'));
   await probe('serviceMap3D', () => checkMap(app, service || undefined));
+  const mapReady = results.at(-1)?.detected;
+  if (mapReady) {
+    const selected = await app.getByLabel('Find map entity').inputValue();
+    await probe('servicePlacement', () => checkPlacement(app, selected));
+    await probe('mapToService', async () => {
+      const panel = app.getByLabel('Selected map entity');
+      await panel.getByRole('link', { name: 'View service', exact: true }).click();
+      await expect(app.getByRole('navigation', { name: 'Breadcrumb' }).getByText(selected, { exact: true })).toBeVisible();
+      await checkHealth(app);
+    });
+  }
   return results;
 }

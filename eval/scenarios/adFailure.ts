@@ -1,4 +1,4 @@
-import { positiveErrorRate, serviceCell, serviceClass } from '../serviceCells.js';
+import { activeAlertFor, issueFor, positiveErrorRate, serviceCell, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
 
 const scenario: ScenarioDeclaration = {
@@ -31,14 +31,14 @@ const scenario: ScenarioDeclaration = {
     {
       surface: 'overviewDetectedIssuesad',
       page: 'overview',
-      locator: '[class*="wrap"]:has(span:text-matches("^Detected Issues")) a:has-text("ad")',
+      locator: issueFor('ad'),
       assertion: 'countGt0',
       timeoutMs: 60_000,
     },
     {
       surface: 'alertsPageadFiring',
       page: 'alerts',
-      locator: 'table tr:has-text("ad"):is(:has-text("Firing"), :has-text("Pending"))',
+      locator: activeAlertFor('ad'),
       assertion: 'countGt0',
       timeoutMs: 120_000,
     },

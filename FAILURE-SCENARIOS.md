@@ -25,20 +25,31 @@ real Search capacity. It requires no flagd URL, changes no flags, closes no
 incidents and sends no Copilot prompts. The report distinguishes the local
 package from the installed version verified by Configuration.
 
-The eight checks run sequentially. Use a workspace with recent traces and
-the APM request metrics enabled.
+The full pass runs twelve checks sequentially. Use a workspace with recent
+traces, instance identities and the APM request metrics enabled. The desktop
+viewport exposes both optional list charts.
 
 | Area | What must work |
 |---|---|
-| Services | Sort by Rate, open the busiest service by exact name and verify request rate, error rate, duration plots and Operations rows. |
+| Services | Sort by Rate. Check the busiest service’s request and p95 sparklines and health filter. Open it by exact name and verify request rate, error rate, duration plots and Operations rows. |
 | Service evidence | Open Dependencies, Traces, Logs and Errors. Require trace rows. Accept explicit empty states for optional evidence. A denied or failed read cannot stand in for an empty result. |
 | Metrics | Follow Explore metrics and separately select the request counter from the native catalog. Verify the service filter and outcome grouping in PromQL, a plotted line and numeric latest values. |
-| 3D Service Map | Verify the default 3D view renders, select the same service, check the inspector and Map guide, then open Callers and retain selection. A fallback view cannot pass. |
+| 3D Service Map | Select the same service in 3D. Compare health, totals and three plotted trends in the inspector and hover card. Dismiss the card, preview a neighbor when available and check the selection and Map guide. Follow Callers and Placement into a pod or host when identified, then follow View service back to the original service. A fallback view cannot pass. |
 
 The full matrix includes these checks once, before any scenario. UI failures
 set a nonzero exit code and appear separately from fault detection scores.
 An explicit `--scenario` runs only its own checks. Local Chromium tests cover
 the legacy Search dataset, no-data and denied states, and Kubernetes placement.
+
+During an injected fault the harness selects the 15-minute window on Services,
+Overview, Errors and the map, including when the host drops a deep link.
+Error-rate scenarios require a failed trace link on the selected service
+and a positive error percentage in the 3D inspector. These checks also apply
+to the explicit AI loop and cache memory exercises when exposure is proven.
+Alert, issue and incident checks match service fields exactly. Search evidence
+checks run one at a time on a shared clock so a single missed alert cannot
+extend a live fault by the sum of all four polling windows. Each projection
+receives at least one read.
 
 ## Environment inventory
 

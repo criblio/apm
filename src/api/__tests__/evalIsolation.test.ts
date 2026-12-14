@@ -1,10 +1,34 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { beginFault } from '../../../tests/helpers/flagd';
 import { approvedIncident, runScenario } from '../../../eval/engine';
+import { runQuery } from '../../../tests/helpers/apmApp';
+
+vi.mock('../../../tests/helpers/apmApp', () => ({ runQuery: vi.fn() }));
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.resetAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+it('polls evidence serially within one budget and still checks late projections', async () => {
+  vi.useFakeTimers();
+  const read = vi.mocked(runQuery).mockImplementation(async query => query === 'fold' ? [{}] : []);
+  const { wait, gotoApm, isolation } = exercise();
+  const page = { isClosed: () => false, waitForTimeout: wait } as unknown as Parameters<typeof runScenario>[1];
+  const result = runScenario({
+    name: 'budget', expectedService: 'shop', telemetryWaitMs: 0, cooldownMs: 0, surfaceChecks: [],
+    kqlChecks: ['state', 'history', 'fold'].map(query => ({
+      query, surface: query, assertion: 'rowCountGt0', earliest: '-1h', latest: 'now',
+      timeoutMs: 10_000, pollIntervalMs: 5_000,
+    })),
+  }, page, gotoApm, { skipInvestigator: true, isolation });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(read.mock.calls.map(([query]) => query)).toEqual(['state', 'state', 'history', 'fold']);
+  await expect(result).resolves.toMatchObject({
+    surfaces: [{ detected: false }, { detected: false }, { detected: true }],
+  });
 });
 
 function demo() {

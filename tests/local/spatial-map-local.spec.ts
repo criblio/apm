@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { checkMap } from '../../eval/surfaces';
+import { checkMap, checkPlacement } from '../../eval/surfaces';
 
 test.use({
   launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
@@ -167,6 +167,16 @@ async function mapFixture(
 test('eval follows a service into its 3D callers without invoking Copilot', async ({ page }) => {
   const counts = await mapFixture(page, 'health');
   await checkMap(page, 'shipping');
+  await checkPlacement(page, 'shipping');
+  await expect(page.locator('#map-panel canvas')).toHaveAttribute('data-ready', 'host');
+  expect(counts.guide).toBe(0);
+});
+
+test('placement eval follows the selected service into its own pod', async ({ page }) => {
+  const counts = await mapFixture(page, 'kube');
+  await page.getByLabel('Find map entity').selectOption('frontend');
+  await checkPlacement(page, 'frontend');
+  await expect(page.locator('#map-panel canvas')).toHaveAttribute('data-ready', 'pod');
   expect(counts.guide).toBe(0);
 });
 

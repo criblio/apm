@@ -2,7 +2,7 @@ export interface SurfaceCheck {
   surface: string;
   /** `incident` navigates Alerts → the incident row containing the
    * scenario's expectedService → its drill-in page (P4.4). */
-  page: 'home' | 'overview' | 'services' | 'serviceDetail' | 'systemArch' | 'metrics' | 'alerts' | 'errors' | 'incident';
+  page: 'home' | 'overview' | 'services' | 'serviceDetail' | 'serviceErrors' | 'systemArch' | 'metrics' | 'alerts' | 'errors' | 'incident';
   locator: string;
   /** Native label to select before evaluating the returned series. */
   groupBy?: string;
