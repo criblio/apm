@@ -199,6 +199,9 @@ test('a selected service in a crowded map retains a reachable label and preview'
     await map.getByLabel('Find map entity').selectOption(name);
     await expect(pin).toContainText(name);
     await expect(pin).toBeVisible({ timeout: 1500 });
+    await expect(pin).not.toContainText('0 μs');
+    await expect(map.getByLabel('Selected map entity')).toContainText('Prior window · — p95');
+    await expect(map.getByLabel('Find map entity')).toHaveAttribute('title', name);
     await pin.hover();
     await expect(map.getByRole('tooltip').locator('strong')).toHaveText(name);
     await pin.press('Escape');

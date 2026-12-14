@@ -378,7 +378,9 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
       {
         name: e.id,
         tone,
-        extra: summary && (chosen || needsAttention(e.bucket)) ? formatDurationUs(summary.p95Us) : '',
+        extra: summary && summary.p95Us > 0 && (chosen || needsAttention(e.bucket))
+          ? formatDurationUs(summary.p95Us)
+          : '',
         active: chosen,
         priority: chosen ? 12 : needsAttention(e.bucket) ? 9 : neighborhood.has(e.id) ? 7 : 2,
         kind: 'service',

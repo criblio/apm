@@ -50,6 +50,7 @@
   font: inherit;
   height: 32px;
   padding-inline: token('spacing.sm');
+  text-overflow: ellipsis;
 }
 .guide {
   border-top: 1px solid token('color.border.neutral.subtle');

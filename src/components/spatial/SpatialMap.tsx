@@ -81,8 +81,8 @@ function Inspector({
           <ServiceTrends summary={summary} buckets={buckets.get(e.id) ?? []} compact />
           {e.previous && (
             <p>
-              Prior window · {formatDurationUs(e.previous.p95Us)} p95 ·{' '}
-              {(e.previous.errorRate * 100).toFixed(2)}% errors
+              Prior window · {e.previous.p95Us > 0 ? formatDurationUs(e.previous.p95Us) : '—'} p95 ·{' '}
+              {e.previous.requests > 0 ? (e.previous.errorRate * 100).toFixed(2) + '%' : '—'} errors
             </p>
           )}
         </>
@@ -534,6 +534,7 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
           <select
             className={s.select}
             aria-label="Find map entity"
+            title={selected.id}
             value={selected.id}
             onChange={(e) => go({ id: e.currentTarget.value, mode: 'services' })}
           >
