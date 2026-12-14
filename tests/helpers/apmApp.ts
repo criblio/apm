@@ -47,7 +47,17 @@ export async function gotoApm(page: Page, inAppPath = '/'): Promise<void> {
   await gotoApp(page, APM_APP_ID, { appPath: APM_APP_PATH, path: inAppPath });
 }
 
-/** Capra editor, legacy textarea, or server investigation composer. */
+// Existing evaluations score browser Copilot transcripts. Never create or
+// approve a retained server session when the installation opts into ARE.
+export async function openCopilotPrompt(root: Page | FrameLocator) {
+  const mode = root.getByRole('radio', { name: 'Copilot', exact: true });
+  const prompt = investigationPrompt(root);
+  await mode.or(prompt.filter({ visible: true })).first().waitFor({ state: 'visible', timeout: 30_000 });
+  if (await mode.isVisible()) await mode.click();
+  return prompt;
+}
+
+/** Browser Copilot editor or legacy textarea. */
 export function investigationPrompt(root: Page | FrameLocator) {
   return root
     .getByLabel('Investigation prompt', { exact: true })

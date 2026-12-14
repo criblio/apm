@@ -16,6 +16,7 @@ import { getCurrentDataset, setCurrentDataset } from '@criblio/app-utils/dataset
 import { getSearchCadence } from '@criblio/app-utils/cadence';
 import {
   SETTINGS_KEY,
+  areInvestigations,
   applyAppSettings,
   loadAppSettings,
   loadDatasetAndApplySettings,
@@ -140,6 +141,18 @@ describe('applyAppSettings', () => {
     expect(getLowVolumeMode()).toBe(true);
     expect(getMetricsRead()).toBe(false);
     expect(getMetricsEmit()).toBe(false);
+    expect(areInvestigations.get()).toBe(false);
+  });
+
+  it('requires a fresh boolean opt-in and ignores stale settings reads', async () => {
+    applyAppSettings({ areInvestigations: true });
+    expect(areInvestigations.get()).toBe(true);
+    const signal = AbortSignal.abort();
+    stubFetch(() => json({ areInvestigations: false }));
+    await expect(loadDatasetAndApplySettings({ signal })).rejects.toThrow();
+    expect(areInvestigations.get()).toBe(true);
+    applyAppSettings({ serverInvestigations: true });
+    expect(areInvestigations.get()).toBe(false);
   });
 
   it('leaves each default alone when a field is missing or not the opt-in value', () => {

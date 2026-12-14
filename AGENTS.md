@@ -50,7 +50,9 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   declares its own Search grants under `config/agents/apm/`. Keep job writes
   out of the app-wide policy. Review the agent instructions, policy and
   `embeddedAgent.test.ts` together. Server mode uses the signed-in member's
-  host fetch and starts only on explicit submit. Never replay session creation.
+  host fetch after installation opt-in and starts only on explicit submit.
+  Require a separate decision for each held Search job. Never replay
+  session creation or an approval, or set the session to auto-approve.
   Keep automatic alert triggers and incident correlation disconnected until
   backend authorization, ownership and linking are validated.
 - KV is shared within the app. Namespace personal preferences with the

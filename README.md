@@ -158,12 +158,14 @@ scheduled searches, lookups, dataset configuration and any enabled
 notifications. If a request returns 403, ask an administrator to check
 product permissions and the installed app’s Strict mode setting.
 
-To run a manual investigation, open **Investigate → Server**, enter a
-question and press **Enter**. Each submission creates a retained Cribl
-session and can run Search jobs against the configured dataset. Select a
-timestamp in **Recent sessions** to reopen a report. Keep secrets out of
-prompts. Browser Copilot remains the default. Automatic investigations
-are off and APM declares no external proxy destinations.
+For manual server investigations, open **Configuration → Setup → Server-side
+investigations** and confirm the switch for this installation. In **Investigate**,
+enter a question and press **Enter**. Review the dataset, time range and query,
+then choose **Approve once** or **Reject** for each Search. Reopen a session
+from the left-hand **Recent sessions** list. Cribl retains questions and
+reports, so keep secrets out of prompts. Browser Copilot is available in both
+configurations. Automatic investigations are off and APM declares no external
+proxy destinations.
 See [upgrade and cleanup](docs/server-side-investigations.md) for workspaces
 that used the former integration.
 

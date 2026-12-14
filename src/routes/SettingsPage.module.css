@@ -105,6 +105,14 @@
   color: var(--cds-color-fg);
   margin: 0 0 var(--cds-space-xs);
 }
+.investigationHeader, .investigationActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: token('spacing.sm');
+  justify-content: space-between;
+}
+.investigationActions { justify-content: flex-end; }
 
 .sectionHelp {
   font-size: var(--cds-font-size-sm);

@@ -5,23 +5,38 @@ APM 0.20.9 packages the **APM Investigator** as agent `apm` inside app
 to `default/agents/apm/`. No separate app, credentials, schedules, external
 proxy, web search or MCP integration is required.
 
-## Run a server investigation in 0.20.10
+## Run a server investigation in 0.20.11
 
-1. Open **Investigate** and select **Server** beside Copilot. Check the
-   selected dataset. No configuration flag or separate install is needed.
-2. Type a question or choose a suggestion to fill the prompt. For example,
-   try “Which services have more errors than usual in the last 15 minutes?”
-   Press **Enter** or use the send button to start one session. Cribl
-   retains the question and the resulting conversation. Omit secrets.
-3. Review the conclusion, confidence, evidence, gaps and next steps.
-   Leaving stops browser polling. The agent can continue on the server.
-   Open **Investigate → Server** again and select the timestamp in
-   **Recent sessions**. Refreshing the list and checking a running session
-   are read-only. Check the list before resending after a network error.
+1. Open **Configuration → Setup → Server-side investigations**. Use the
+   switch and confirm **Enable server investigations**. This saves the
+   installation-wide `areInvestigations` flag in `settings/app`. No
+   re-provisioning is needed. The retired provider's setting is ignored.
+2. Open **Investigate**. With this flag on, Server opens first. Switch to
+   Copilot for a browser investigation at any time. An Investigate action
+   from an alert prepares an editable draft in Server mode. Only sending
+   the question starts a retained agent session. Keep secrets out of prompts.
+3. Check the dataset, type a question and press **Enter**. Try “Which
+   services have more errors than usual in the last 15 minutes?”
+4. Review the exact query and time window. **Approve once** permits that
+   Search job only. **Reject** declines it. The agent can request several
+   Searches for comparison. APM never approves a deletion or changes the
+   session's approval mode.
+5. Look for the conclusion, confidence, evidence, gaps and next steps.
+   Leaving stops browser polling. Work can continue until another approval
+   is needed. Open **Recent sessions** on the left to return. On narrow
+   screens, expand the picker above the report.
 
-Each question starts a separate session. Browser Copilot remains the
-default for Investigate, Alerts and Incidents. The [correlation hook](../src/hooks/useServerInvestigations.ts)
-remains disconnected. No alert or lifecycle hook starts investigations.
+A question from 0.20.10 with a pending approval can be reopened by
+timestamp. Try this before sending the question again. **Refresh** reads
+the list and **Check again** reads one session. Neither repeats a decision
+or starts work. The list provides times and states. The picker adds titles
+as you open questions during this visit. Search filters these titles, dates
+and states. **Load older** expands the visible list.
+
+The flag defaults to off. Disabling it hides history and restores browser
+Copilot for new visits. Existing sessions remain on the server. The
+[correlation hook](../src/hooks/useServerInvestigations.ts) remains
+disconnected. No alert or lifecycle hook starts an investigation.
 
 ## Review before installing
 
@@ -35,7 +50,7 @@ declares these methods separately.
 | POST | `/m/default_search/search/jobs` | Submit a bounded KQL query. Requires a write-capable session. |
 | GET | `/m/default_search/search/jobs/*` | Poll the job returned by submission. |
 | GET | `/m/default_search/search/jobs/*/results` | Read a bounded page of NDJSON results. |
-| DELETE | `/m/default_search/search/jobs/*` | Irreversible cleanup of a job from this investigation after confirmation of the exact ID. Otherwise allow expiry. |
+| DELETE | `/m/default_search/search/jobs/*` | Agent grant for cleanup. APM cannot approve deletion. Let jobs expire. |
 
 Wildcard paths cannot enforce the selected dataset or job ownership.
 These restrictions and the query budget are agent instructions. Review
@@ -65,9 +80,25 @@ The [client](../src/api/serverInvestigator.ts) uses the app proxy.
 It sends the first message in `POST /agents/apm/sessions`, then reads
 `GET /agents/apm/sessions/{sessionId}`. The host adds the app prefix.
 The initial message contains the selected dataset ID, question and time
-window. The session's approval requests are never accepted automatically.
-The UI displays only structured reports from completed single-question
-sessions. It stops polling after five minutes and caps each read at 2 MiB.
+window. The client confirms the saved dataset and opt-in on send and
+before approval. Each question creates one session.
+
+When a tool is held, the session can be idle with a completed message.
+APM pairs the held call with the pending approval ID and shows the Search
+only when the full body, method, app path, dataset, relative bounds and
+row limit are verifiable. Time bounds use seconds, minutes or hours, with
+`now` allowed as the end. Other actions can only be rejected. The client
+checks that the approval is unchanged before sending a single
+`POST /agents/apm/sessions/{sessionId}/approvals/{approvalId}` with
+`{"decision":"approve"}` or `{"decision":"reject"}`. The acknowledgement
+reports the outcome in `items[0].status`. A confirmed decision advances
+the inbox sequence within the same question. APM resumes reading until
+another approval or a final structured report. Each wait lasts up to
+five minutes and each read is capped at 2 MiB.
+
+The session collection ignored offset and limit on the tested Leader.
+APM sorts and pages the returned metadata locally. It never reads every
+transcript to build the list.
 
 The interactive account can list sessions. A direct CLI OAuth client got
 403. Automated investigations still need tests for backend authorization,

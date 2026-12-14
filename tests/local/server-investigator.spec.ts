@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openCopilotPrompt } from '../helpers/apmApp';
 
 const list = '/api/v1/agents/apm/sessions';
 const question = 'Why did checkout get slower in the last 30 minutes?';
@@ -11,10 +12,12 @@ const report = {
   nextSteps: ['Compare the slow payment traces with the previous deployment.'],
 };
 
-async function setup(page: Page) {
+const query = 'dataset="my_spans" | summarize requests=count() | limit 1';
+async function setup(page: Page, enabled = true, approval = false, listSize = 0) {
   const posts: string[] = [];
   const calls: string[] = [];
-  const state = { listStatus: 200, readStatus: 200, drop: false, running: false };
+  const state = { listStatus: 200, readStatus: 200, drop: false, running: false, enabled, denySave: false, approval,
+    unsafe: false, lostDecision: false, decisions: [] as string[], writes: 0 };
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
     window.CRIBL_API_URL = location.origin + '/api/v1';
@@ -23,10 +26,28 @@ async function setup(page: Page) {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     if (path.endsWith('/kvstore/settings/app')) {
-      return route.fulfill({ json: { dataset: 'my_spans', serverInvestigations: true } });
+      if (req.method() === 'PUT') {
+        state.writes++;
+        if (state.denySave) return route.fulfill({ status: 403, json: {} });
+        const settings = JSON.parse(req.postData()!);
+        expect(settings.dataset).toBe('my_spans');
+        expect(settings.searchCadence).toBe('5m');
+        expect(settings.serverInvestigations).toBeUndefined();
+        state.enabled = settings.areInvestigations;
+        return route.fulfill({ status: 200, body: '' });
+      }
+      return route.fulfill({ json: { dataset: 'my_spans', searchCadence: '5m', serverInvestigations: true, areInvestigations: state.enabled } });
     }
     if (!path.startsWith(list)) return route.fulfill({ status: 403, json: {} });
     calls.push(req.method() + ' ' + path);
+    if (path === list + '/one/approvals/held') {
+      expect(req.method()).toBe('POST');
+      const { decision } = req.postDataJSON();
+      state.decisions.push(decision);
+      state.approval = false;
+      if (state.lostDecision) return route.abort('failed');
+      return route.fulfill({ json: { items: [{ id: 'held', status: decision === 'approve' ? 'approved' : 'rejected', decision: { by: {}, at: '2026-12-14T10:00:00Z' } }] } });
+    }
     if (req.method() === 'POST') {
       expect(path).toBe(list);
       posts.push(req.postDataJSON().message);
@@ -38,22 +59,33 @@ async function setup(page: Page) {
     expect(req.method()).toBe('GET');
     if (path === list) {
       const items = posts.length ? [{ sessionId: 'one', state: state.running ? 'working' : 'idle', createdAt: '2026-12-14T10:00:00Z' }] : [];
+      for (let index = 0; index < listSize; index++) items.push({
+        sessionId: 'older' + index, state: 'inactive', createdAt: new Date(Date.UTC(2026, 10, 30 - index)).toISOString(),
+      });
       return route.fulfill({ status: state.listStatus, json: { items, count: items.length } });
     }
     expect(path).toBe(list + '/one');
+    const body = JSON.stringify({ query, earliest: '-15m', latest: 'now' });
+    const turns = [
+      { seq: 1, inboxProgress: { lastMessageSeq: 1, messageDone: false },
+        transcript: [{ role: 'user', content: posts[0] }, { role: 'tool', content: 'private result' }] },
+      ...(approval ? [{ seq: 2, inboxProgress: { lastMessageSeq: 1, messageDone: true },
+        transcript: [{ kind: 'heldCall', toolCallId: 'tool', approvalId: 'held' }] }] : []),
+      ...(!state.approval ? [{ seq: approval ? 3 : 2, inboxProgress: { lastMessageSeq: approval ? 2 : 1, messageDone: true },
+        transcript: [{ role: 'assistant', content: JSON.stringify(report) }] }] : []),
+    ];
     return route.fulfill({ status: state.readStatus, json: { count: 1, items: [{
-      state: state.running ? 'working' : 'idle', hostStatus: 'ready', lastSettled: 2,
-      turns: [
-        { seq: 1, inboxProgress: { lastMessageSeq: 1, messageDone: false },
-          transcript: [{ role: 'user', content: posts[0] }, { role: 'tool', content: 'private result' }] },
-        { seq: 2, inboxProgress: { lastMessageSeq: 1, messageDone: true },
-          transcript: [{ role: 'assistant', content: JSON.stringify(report) }] },
-      ],
+      state: state.running ? 'working' : 'idle', hostStatus: 'ready', lastSettled: turns.length, turns,
+      approvalMode: 'ask', approvals: state.approval ? [{ id: 'held', method: state.unsafe ? 'DELETE' : 'POST',
+        path: '/api/v1/a/apm/m/default_search/search/jobs', status: 'pending', body, bodyBytes: body.length }] : [],
     }] } });
   });
   await page.goto('/investigate?investigation=legacy');
-  await expect(page.getByText('Cribl APM Copilot')).toBeVisible();
-  expect(calls).toHaveLength(0);
+  if (enabled) await expect(page.getByRole('radio', { name: 'Server' })).toBeChecked();
+  else {
+    await expect(page.getByText('Cribl APM Copilot')).toBeVisible();
+    expect(calls).toHaveLength(0);
+  }
   return { state, posts, calls };
 }
 
@@ -65,6 +97,7 @@ for (const theme of ['light', 'dark'] as const) {
     if (theme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
     const server = page.getByRole('radio', { name: 'Server' });
     await server.press('Space');
+    if (theme === 'dark') await page.getByRole('button', { name: 'Show investigations' }).click();
     await expect(page.getByText('No server investigations yet.')).toBeVisible();
     await expect(page.getByText('Dataset · my_spans')).toBeVisible();
     const workspace = page.locator('main > div').filter({ has: server });
@@ -73,6 +106,7 @@ for (const theme of ['light', 'dark'] as const) {
     const composer = page.getByLabel('Server investigation question', { exact: true });
     await expect(composer).toBeEditable();
     expect(posts).toHaveLength(0);
+    if (theme === 'dark') await page.getByRole('button', { name: 'Collapse panel' }).click();
     await composer.fill(question);
     await composer.press('Enter');
     await expect(page.getByText(report.headline)).toBeVisible();
@@ -81,9 +115,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByText(report.nextSteps[0])).toBeVisible();
     await workspace.screenshot({ path: test.info().outputPath('report.png') });
     await expect(page.getByText('private result')).toHaveCount(0);
-    await page.getByRole('radio', { name: 'Copilot' }).click();
+    await expect(await openCopilotPrompt(page)).toBeEditable();
     await expect(page.getByText('Cribl APM Copilot')).toBeVisible();
     await server.click();
+    if (theme === 'dark') await page.getByRole('button', { name: 'Show investigations' }).click();
     await page.getByRole('button', { name: /idle/i }).click();
     await expect(page.getByText(report.headline)).toBeVisible();
     await page.getByRole('button', { name: 'New investigation' }).click();
@@ -96,7 +131,7 @@ for (const theme of ['light', 'dark'] as const) {
 test('session access errors keep Copilot available and read retries do not resend', async ({ page }) => {
   const { state, posts } = await setup(page);
   state.listStatus = 403;
-  await page.getByRole('radio', { name: 'Server' }).click();
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(page.getByText(/Listing sessions requires access/)).toBeVisible();
   state.listStatus = 200;
   state.readStatus = 503;
@@ -123,4 +158,106 @@ test('a dropped creation response is never replayed', async ({ page }) => {
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(page.getByRole('button', { name: /idle/i })).toBeVisible();
   expect(posts).toHaveLength(1);
+});
+
+test('Configuration requires opt-in, confirms a shared change, preserves other settings and survives reload', async ({ page }) => {
+  const { state, calls } = await setup(page, false);
+  await expect(page.getByRole('radio', { name: 'Server' })).toHaveCount(0);
+  await page.goto('/configuration');
+  const toggle = page.locator('input[aria-labelledby="server-heading"]');
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  await toggle.press('Space');
+  const confirm = page.getByRole('button', { name: 'Enable server investigations' });
+  await expect(confirm).toBeVisible();
+  expect(state.writes).toBe(0);
+  await page.locator('#server-investigations').screenshot({ path: test.info().outputPath('setup.png') });
+  await page.locator('#server-investigations').getByRole('button', { name: 'Cancel' }).click();
+  expect(state.writes).toBe(0);
+  await toggle.press('Space');
+  state.denySave = true;
+  await confirm.click();
+  await expect(page.getByText(/Could not confirm the change/)).toBeVisible();
+  await expect(toggle).not.toBeChecked();
+  state.denySave = false;
+  await confirm.click();
+  await expect(toggle).toBeChecked();
+  expect(calls).toHaveLength(0);
+  await page.goto('/investigate');
+  await expect(page.getByLabel('Server investigation question')).toBeEditable();
+  await page.goto('/configuration');
+  await toggle.press('Space');
+  await page.getByRole('button', { name: 'Disable server investigations' }).click();
+  await expect(toggle).not.toBeChecked();
+  await page.goto('/investigate');
+  await expect(page.getByText('Cribl APM Copilot')).toBeVisible();
+  expect(state.writes).toBe(3);
+});
+
+test('left picker filters, collapses, pages and reopens a held Search without replaying the question', async ({ page }) => {
+  const { state, posts } = await setup(page, true, true, 21);
+  const sidebar = page.getByRole('complementary', { name: 'Recent sessions' });
+  const main = page.getByRole('region', { name: 'Server investigation', exact: true });
+  expect((await sidebar.boundingBox())!.x).toBeLessThan((await main.boundingBox())!.x);
+  await expect(sidebar.locator('time')).toHaveCount(20);
+  await sidebar.getByRole('button', { name: 'Load older' }).click();
+  await expect(sidebar.locator('time')).toHaveCount(21);
+  await sidebar.getByRole('button', { name: 'Collapse panel' }).click();
+  await expect(sidebar.getByLabel('Search sessions')).toHaveCount(0);
+  await sidebar.getByRole('button', { name: 'Show investigations' }).click();
+  const composer = page.getByLabel('Server investigation question');
+  await composer.fill(question);
+  await composer.press('Enter');
+  const approve = page.getByRole('button', { name: 'Approve once' });
+  await expect(approve).toBeVisible();
+  await expect(page.getByText(query)).toBeVisible();
+  await expect(page.getByText('private result')).toHaveCount(0);
+  await sidebar.getByLabel('Search sessions').fill('checkout');
+  await expect(sidebar.locator('time')).toHaveCount(1);
+  await sidebar.getByRole('button', { name: 'New investigation' }).click();
+  await sidebar.getByRole('button', { name: /checkout get slower/ }).click();
+  await expect(approve).toBeVisible();
+  expect(state.decisions).toHaveLength(0);
+  await sidebar.getByLabel('Search sessions').fill('');
+  await page.locator('main > div').filter({ has: sidebar }).screenshot({ path: test.info().outputPath('review.png') });
+  await approve.press('Enter');
+  await expect(page.getByText(report.headline)).toBeVisible();
+  expect(posts).toHaveLength(1);
+  expect(state.decisions).toEqual(['approve']);
+});
+
+for (const mode of ['rejected', 'lost'] as const) {
+  test('a ' + mode + ' approval receives one explicit decision only', async ({ page }) => {
+    const { state } = await setup(page, true, true);
+    state.unsafe = mode === 'rejected';
+    state.lostDecision = mode === 'lost';
+    const composer = page.getByLabel('Server investigation question');
+    await composer.fill(question);
+    await composer.press('Enter');
+    await expect(page.getByRole('button', { name: 'Reject' })).toBeVisible();
+    if (state.unsafe) {
+      await expect(page.getByRole('button', { name: 'Approve once' })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Reject' }).click();
+    } else {
+      await page.getByRole('button', { name: 'Approve once' }).click();
+      await page.getByRole('button', { name: 'Check again' }).click();
+    }
+    await expect(page.getByText(report.headline)).toBeVisible();
+    expect(state.decisions).toEqual([state.unsafe ? 'reject' : 'approve']);
+  });
+}
+
+test('entering with an alert drafts the question and time window without starting a session or Copilot', async ({ page }) => {
+  await page.addInitScript(() => {
+    history.replaceState({ usr: { seed: { question: 'Investigate the alert', service: 'payments', earliest: '-45m' } } }, '');
+  });
+  const { posts } = await setup(page);
+  const composer = page.getByLabel('Server investigation question');
+  await expect(composer).toHaveText('Investigate the alert');
+  await expect(page.getByText('-45m to now')).toBeVisible();
+  expect(posts).toHaveLength(0);
+  await composer.press('Enter');
+  await expect(page.getByText(report.headline)).toBeVisible();
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(posts[0])).toMatchObject({ service: 'payments', earliest: '-45m' });
 });

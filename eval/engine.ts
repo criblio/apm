@@ -4,7 +4,7 @@ import { checkEvidence, checkMap, navItem, openMetric, openService, selectFaultW
 import { errorEvidence, incidentFor } from './serviceCells.js';
 import { scoreInvestigation } from './investigation.js';
 import { beginFault } from '../tests/helpers/flagd.js';
-import { apmFrame, investigationPrompt, runQuery } from '../tests/helpers/apmApp.js';
+import { apmFrame, openCopilotPrompt, runQuery } from '../tests/helpers/apmApp.js';
 import {
   INCIDENT_APP_PRODUCER,
   incidentEventCommitQuery,
@@ -300,7 +300,7 @@ async function runInvestigator(
     // Inner-frame URL changes aren't observable via page.waitForURL —
     // wait on the composer instead.
 
-    const composer = investigationPrompt(apm);
+    const composer = await openCopilotPrompt(apm);
     const composerVisible = await composer
       .waitFor({ state: 'visible', timeout: 30_000 })
       .then(() => true)

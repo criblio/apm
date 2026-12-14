@@ -25,12 +25,18 @@ import { setStreamFilterEnabled } from './streamFilter';
 import { setLowVolumeMode } from './lowVolumeMode';
 import { setMetricsRead } from './metricsRead';
 import { setMetricsEmit } from './metricsEmit';
+import { createStore } from '@criblio/app-utils/store';
 
 import { SETTINGS_KEY, loadAppSettings } from './storedSettings.js';
 export { SETTINGS_KEY, loadAppSettings };
 
+// Wait for hydration before routing an Investigate seed to either engine.
+// The retired provider's opt-in must never start an ARE session.
+export const areInvestigations = createStore<boolean | null>(null);
+
 export interface AppSettings {
   dataset?: string;
+  areInvestigations?: boolean;
   /**
    * When true, Home "Slowest trace classes" and Search results hide
    * long-poll / idle-wait traces (see api/streamFilter.ts). Default
@@ -111,6 +117,7 @@ export function applyAppSettings(settings: AppSettings | null): void {
   if (typeof settings.metricsEmit === 'boolean') {
     setMetricsEmit(settings.metricsEmit);
   }
+  areInvestigations.set(settings.areInvestigations === true);
 }
 
 /**
@@ -121,8 +128,9 @@ export function applyAppSettings(settings: AppSettings | null): void {
  * the provider's `onError`, or logged). Reading the key a second time for
  * the flags would race two loads of the same object.
  */
-export async function loadDatasetAndApplySettings(): Promise<string | undefined> {
-  const settings = await loadAppSettings();
+export async function loadDatasetAndApplySettings(context?: { signal: AbortSignal }): Promise<string | undefined> {
+  const settings = await loadAppSettings({ signal: context?.signal });
+  context?.signal.throwIfAborted();
   applyAppSettings(settings);
   return typeof settings.dataset === 'string' ? settings.dataset : undefined;
 }

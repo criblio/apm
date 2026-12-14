@@ -23,7 +23,9 @@ import {
   InvestigatorChat,
 } from '@criblio/app-utils/investigator';
 import MetricsToolCard from '@criblio/app-utils/investigator/metrics-tool-card';
-import { getCurrentDataset } from '@criblio/app-utils/dataset';
+import { getCurrentDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
+import { useStore } from '@criblio/app-utils/store';
+import { areInvestigations } from '../api/appSettings';
 import { useServerInvestigations } from '../hooks/useServerInvestigations';
 // Side effect: pins the analytics surface tag ('criblApmInvestigation')
 // before the shell runs its first loop.
@@ -135,13 +137,17 @@ export default function InvestigatePage() {
   const provider = useServerInvestigations();
   const state = location.state as LocationState | null;
   const seed = state?.seed;
-  const [server, setServer] = useState(false);
+  const enabled = useStore(areInvestigations);
+  const failed = useDatasetLoadError();
+  const [copilot, setCopilot] = useState(false);
+  const server = enabled === true && !copilot;
   // Clear the seed from location state once the shell consumes it
   // so a reload doesn't re-fire the same investigation.
   const handleSeedConsumed = useCallback(() => {
     navigate(location.pathname, { replace: true, state: {} });
   }, [navigate, location.pathname]);
 
+  if (enabled === null && !failed) return <div role="status">Loading investigation settings…</div>;
   if (provider) {
     const View = provider.View;
     return <View seed={seed} onSeedConsumed={handleSeedConsumed}
@@ -152,21 +158,21 @@ export default function InvestigatePage() {
     <div className={s.workspace}>
       <PageHeader
         breadcrumbs={<Breadcrumbs><Breadcrumb>Investigations</Breadcrumb></Breadcrumbs>}
-        actions={
+        actions={enabled &&
           <ToggleButtonGroup
             aria-label="Investigation mode"
             selectionMode="single"
             disallowEmptySelection
             selectedKeys={new Set([server ? 'server' : 'copilot'])}
-            onSelectionChange={keys => setServer([...keys][0] === 'server')}
+            onSelectionChange={keys => setCopilot([...keys][0] === 'copilot')}
             items={[{ key: 'copilot', text: 'Copilot' }, { key: 'server', text: 'Server' }]}
           />
         }
       />
-      {server && <ServerInvestigator />}
+      {server && <ServerInvestigator seed={seed} onSeedConsumed={handleSeedConsumed} />}
       <div hidden={server} className={s.browser}>
         <InvestigatorChat<InvestigationSeed>
-          seed={seed}
+          seed={enabled || failed ? undefined : seed}
           title="Copilot Investigation"
           subtitle="AI-assisted root-cause analysis on Cribl APM data"
           emptyStateTitle="Cribl APM Copilot"

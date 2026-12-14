@@ -7,7 +7,7 @@ interface RouteCase {
   role?: 'heading' | 'button' | 'tab';
 }
 
-const INVESTIGATE_TITLE = 'Copilot Investigation';
+const INVESTIGATE_TITLE = /^(Copilot Investigation|What changed in your services[?])$/;
 const ROUTES: RouteCase[] = [
   { nav: 'Overview', content: 'Overview', role: 'heading' },
   { nav: 'Services', content: 'Services', role: 'heading' },

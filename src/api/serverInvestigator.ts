@@ -1,7 +1,7 @@
 import { apiUrl } from './cribl';
-import { kqlDatasetId } from './kqlSafety';
+import { assertReadOnlyKql, kqlDatasetId } from './kqlSafety';
 import { loadAppSettings } from './storedSettings';
-import { tightenEarliestFromPrompt } from './agentContext';
+import { tightenEarliestFromPrompt, type InvestigationSeed } from './agentContext';
 import { DEFAULT_DATASET } from '../datasetDefault';
 
 // App-relative paths. The Cribl host adds the installation prefix.
@@ -88,14 +88,18 @@ async function readBody(response: Response) {
   }
 }
 
-async function request(action: string, path: string, signal: AbortSignal, message?: string) {
-  const retry = message ? ' Check Recent sessions before sending again. The run may have started.' : ' Try refreshing.';
+type Decision = 'approve' | 'reject';
+
+async function request(action: string, path: string, signal: AbortSignal, payload?: { message: string } | { decision: Decision }) {
+  const creating = payload && 'message' in payload;
+  const retry = creating ? ' Check recent sessions before sending again. The run may have started.'
+    : payload ? ' Check the session again before deciding. The action may have completed.' : ' Try refreshing.';
   let response: Response;
   try {
     response = await fetch(apiUrl().replace(/\/$/, '') + path, {
-      method: message ? 'POST' : 'GET',
+      method: payload ? 'POST' : 'GET',
       signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
-      ...(message && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message }) }),
+      ...(payload && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
     });
   } catch {
     throw new Error(action + ' failed to reach Cribl.' + retry);
@@ -106,7 +110,7 @@ async function request(action: string, path: string, signal: AbortSignal, messag
   if (response.status === 404) {
     throw new Error(action + ' is unavailable. Check the installed APM agent and session access.');
   }
-  if (response.status !== (message ? 202 : 200)) {
+  if (response.status !== (creating ? 202 : 200)) {
     throw new Error(action + ' failed (HTTP ' + response.status + ').' + retry);
   }
   const body = await readBody(response).catch(() => null);
@@ -116,9 +120,11 @@ async function request(action: string, path: string, signal: AbortSignal, messag
   return body.items as Record<string, unknown>[];
 }
 
+// The deployed endpoint returns the full list even for offset=1&limit=1.
+// Bound the response in request() and paginate that list locally.
 export async function listSessions(signal: AbortSignal): Promise<Session[]> {
-  const rows = await request('Listing sessions', sessions + '?offset=0&limit=20', signal);
-  return rows.slice(0, 20).map(({ sessionId, createdAt, state }) => {
+  const rows = await request('Listing sessions', sessions + '?offset=0&limit=100', signal);
+  return rows.map(({ sessionId, createdAt, state }) => {
     if (!validId(sessionId) || !text(createdAt) || !Number.isFinite(Date.parse(createdAt)) || !text(state)) {
       throw new Error('Could not read the session list. Try refreshing.');
     }
@@ -126,68 +132,163 @@ export async function listSessions(signal: AbortSignal): Promise<Session[]> {
   }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
 
-// Only called from an explicit submit. Session creation sends the initial
-// message too. Never retry a POST, including after a timeout.
-export async function startSession(dataset: string, input: string, signal: AbortSignal): Promise<Selection> {
-  const question = input.trim();
-  if (!question || question.length > questionLimit) throw new Error('Enter a question of up to 2,000 characters.');
+async function verifyScope(dataset: string, signal: AbortSignal) {
   const datasetId = kqlDatasetId(dataset);
   const current = await loadAppSettings({ signal }).catch(() => null);
   if (!current || (current.dataset !== undefined && !text(current.dataset)) ||
       (current.dataset?.trim() ?? DEFAULT_DATASET) !== datasetId) {
     throw new Error('Could not confirm the selected dataset. Reload APM and check Configuration before sending.');
   }
+  if (current.areInvestigations !== true) {
+    throw new Error('Server-side investigations are disabled. Check Configuration and reload APM.');
+  }
   signal.throwIfAborted();
-  const message = JSON.stringify({ datasetId, question, earliest: tightenEarliestFromPrompt(question) ?? '-15m', latest: 'now' });
-  const rows = await request('Starting an investigation', sessions, signal, message);
+  return datasetId;
+}
+
+// Starting the session sends the message. Only an explicit submit may do this.
+export async function startSession(dataset: string, input: string, signal: AbortSignal, seed?: InvestigationSeed): Promise<Selection> {
+  const question = input.trim();
+  if (!question || question.length > questionLimit) throw new Error('Enter a question of up to 2,000 characters.');
+  const datasetId = await verifyScope(dataset, signal);
+  const tightened = tightenEarliestFromPrompt(question);
+  const message = JSON.stringify({ datasetId, question, earliest: tightened ?? seed?.earliest ?? '-15m',
+    latest: tightened ? 'now' : seed?.latest ?? 'now', service: seed?.service, operation: seed?.operation });
+  const rows = await request('Starting an investigation', sessions, signal, { message });
   if (rows.length !== 1 || !validId(rows[0].sessionId)) {
     throw new Error('Cribl did not confirm the session ID. Check Recent sessions before sending again.');
   }
   return { sessionId: rows[0].sessionId, message };
 }
 
-// APM creates one dedicated session per question. Tool calls may span
-// several turns. A host reporting "ready" can still be processing work.
-export function sessionResult(snapshot: Record<string, unknown>, sent?: string) {
-  const { state, approvals, turns, lastSettled } = snapshot;
-  if (Array.isArray(approvals) && approvals.length) {
-    throw new Error('The agent requested approval. APM cannot approve tools here. No approval was sent.');
+export interface Approval {
+  id: string;
+  search?: { dataset: string; query: string; earliest: string; latest: string };
+}
+
+function seconds(time: string): number {
+  if (time === 'now') return 0;
+  const match = /^-(\d{1,8})(s|m|h)$/.exec(time);
+  if (!match) return NaN;
+  return -Number(match[1]) * (match[2] === 's' ? 1 : match[2] === 'm' ? 60 : 3600);
+}
+
+// An ARE approval holds a specific request. Show the exact query, never
+// resubmit it, and allow a decision to run only this bounded Search.
+function reviewedSearch(a: Record<string, unknown>, dataset?: string): Approval['search'] {
+  if (!dataset || a.method !== 'POST' || a.path !== '/api/v1/a/apm/m/default_search/search/jobs' ||
+      typeof a.body !== 'string' || new TextEncoder().encode(a.body).length !== a.bodyBytes) return;
+  const body = parseJson(a.body);
+  if (!record(body) || Object.keys(body).sort().join() !== 'earliest,latest,query' ||
+      // Reject repeated fields even if JSON.parse would silently keep the last.
+      a.body.replace(/"(?:[^"\\]|\\.)*"/g, '').split(':').length !== 4) return;
+  const { query, earliest, latest } = body;
+  if (!text(query) || !text(earliest) || !text(latest)) return;
+  const span = seconds(latest) - seconds(earliest);
+  if (!(span > 0 && span <= 3600)) return;
+  try { assertReadOnlyKql(query, [dataset]); } catch { return; }
+  if (!query.trimStart().startsWith('dataset="' + dataset + '"') ||
+      (query.match(/\bdataset\s*=/gi) ?? []).length !== 1 ||
+      !/\|\s*limit\s+(?:[1-9]|1\d|2[0-5])\s*$/i.test(query) ||
+      /\/\/|\/\*|\|\s*(?:union|join|lookup|externaldata|invoke|evaluate|find|search|print)\b|\b(?:earliest|latest)\s*=|[\u202a-\u202e\u2066-\u2069]/i.test(query)) return;
+  return { dataset, query, earliest, latest };
+}
+
+export interface InvestigationResult {
+  question?: string;
+  dataset?: string;
+  report?: ServerReport;
+  approval?: Approval;
+}
+
+// One human question per session. A decision advances lastMessageSeq
+// without adding a second user message. A held tool can be idle and done.
+export function sessionResult(snapshot: Record<string, unknown>, sent?: string): InvestigationResult | null {
+  const { state, approvals = [], turns, lastSettled } = snapshot;
+  if (!Array.isArray(approvals) || approvals.some(a => !record(a) || !validId(a.id) || a.status !== 'pending')) {
+    throw new Error('Could not verify the pending approval. Check the session again.');
   }
   if (state === 'working') return null;
   if (state !== 'idle' && state !== 'inactive') {
     throw new Error('The server session stopped or returned an unknown state. Refresh to check its status.');
   }
   if (sent && Array.isArray(turns) && !turns.length && lastSettled === 0) return null;
-  if (!Array.isArray(turns) || !turns.length || turns.length !== lastSettled ||
-      !turns.every((t, i) => record(t) && t.seq === i + 1 && record(t.inboxProgress) && t.inboxProgress.lastMessageSeq === 1
-        && Array.isArray(t.transcript))) {
-    throw new Error('This session is incomplete or contains multiple questions. APM cannot safely match its answer.');
+  if (!Array.isArray(turns) || !turns.length || turns.length !== lastSettled) {
+    throw new Error('This session is incomplete. APM cannot safely match its answer.');
+  }
+  let seq = 1;
+  const held = new Set<string>();
+  for (const [i, turn] of turns.entries()) {
+    if (!record(turn) || turn.seq !== i + 1 || !record(turn.inboxProgress) || !Array.isArray(turn.transcript)) {
+      throw new Error('This session is incomplete. APM cannot safely match its answer.');
+    }
+    const next = turn.inboxProgress.lastMessageSeq;
+    if (next !== seq && !(next === seq + 1 && held.size >= seq)) {
+      throw new Error('This session contains multiple questions or missing decisions.');
+    }
+    seq = next;
+    for (const entry of turn.transcript) {
+      if (entry?.kind === 'heldCall' && validId(entry.approvalId)) held.add(entry.approvalId);
+    }
   }
   const last = turns.at(-1);
-  if (last.inboxProgress.messageDone !== true) return null;
+  if (last.inboxProgress.messageDone !== true && !approvals.length) return null;
   const users = turns.flatMap(t => t.transcript).filter(entry => entry?.role === 'user');
-  const final = last.transcript.at(-1);
-  if (users.length !== 1 || !text(users[0].content) || (sent && users[0].content !== sent)
-      || final?.role !== 'assistant' || final.tool_calls?.length || typeof final.content !== 'string') {
-    throw new Error('Could not verify the final answer for this question.');
+  if (users.length !== 1 || !text(users[0].content) || (sent && users[0].content !== sent)) {
+    throw new Error('Could not verify the question. Sessions with multiple questions are unsupported.');
   }
   const seed = parseJson(users[0].content);
-  return {
-    question: record(seed) && text(seed.question) ? seed.question : undefined,
-    dataset: record(seed) && validId(seed.datasetId) ? seed.datasetId : undefined,
-    report: parseReport(final.content),
-  };
+  const question = record(seed) && text(seed.question) ? seed.question : undefined;
+  const dataset = record(seed) && validId(seed.datasetId) ? seed.datasetId : undefined;
+  if (approvals.length) {
+    const a = approvals[0];
+    if (!held.has(a.id) || snapshot.approvalMode !== 'ask' || !question || !dataset) {
+      throw new Error('Approval does not match an APM question in ask mode. No action was taken.');
+    }
+    return { question, dataset, approval: { id: a.id, search: held.size <= 6 ? reviewedSearch(a, dataset) : undefined } };
+  }
+  const final = last.transcript.at(-1);
+  if (final?.kind === 'heldCall') return null; // decision accepted, next turn not committed yet
+  if (final?.role !== 'assistant' || final.tool_calls?.length || typeof final.content !== 'string') {
+    throw new Error('Could not verify the final answer for this question.');
+  }
+  return { question, dataset, report: parseReport(final.content) };
+}
+
+async function readSession(selection: Selection, signal: AbortSignal) {
+  if (!validId(selection.sessionId)) throw new Error('Invalid session ID.');
+  const rows = await request('Reading the investigation', sessions + '/' + selection.sessionId, signal);
+  if (rows.length !== 1) throw new Error('Could not find this session. Refresh recent sessions.');
+  return sessionResult(rows[0], selection.message);
+}
+
+// Revalidate the displayed request after the click. A stale tab must
+// never decide a new action or replay an uncertain POST.
+export async function decideApproval(selection: Selection, shown: Approval, decision: Decision, signal: AbortSignal) {
+  const current = await readSession(selection, signal);
+  const pending = current?.approval;
+  if (!pending || pending.id !== shown.id || pending.search?.dataset !== shown.search?.dataset ||
+      pending.search?.query !== shown.search?.query || pending.search?.earliest !== shown.search?.earliest ||
+      pending.search?.latest !== shown.search?.latest) {
+    throw new Error('The approval changed. Check the session again.');
+  }
+  if (decision === 'approve') {
+    if (!pending.search) throw new Error('Only a verified Search job can be approved.');
+    await verifyScope(pending.search.dataset, signal);
+  }
+  signal.throwIfAborted();
+  const path = sessions + '/' + selection.sessionId + '/approvals/' + encodeURIComponent(pending.id);
+  const rows = await request('Recording your decision', path, signal, { decision });
+  if (rows.length !== 1 || rows[0].id !== pending.id || rows[0].status !== (decision === 'approve' ? 'approved' : 'rejected')) {
+    throw new Error('Could not confirm the decision. Check the session again.');
+  }
 }
 
 export async function waitForReport(selection: Selection, signal: AbortSignal) {
-  if (!validId(selection.sessionId)) throw new Error('Invalid session ID.');
-  const path = sessions + '/' + selection.sessionId;
   const deadline = Date.now() + 300_000;
   for (let attempt = 0; Date.now() < deadline; attempt++) {
     signal.throwIfAborted();
-    const rows = await request('Reading the investigation', path, signal);
-    if (rows.length !== 1) throw new Error('Could not find this session. Refresh Recent sessions.');
-    const result = sessionResult(rows[0], selection.message);
+    const result = await readSession(selection, signal);
     if (result) return result;
     signal.throwIfAborted();
     await new Promise<void>(resolve => {

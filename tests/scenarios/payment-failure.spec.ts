@@ -34,7 +34,7 @@ import { configureEvaluation, planScenario, preflight } from '../../eval/invento
 import payment from '../../eval/scenarios/paymentFailure';
 import { beginFault } from '../helpers/flagd';
 import { serviceCell } from '../../eval/serviceCells';
-import { apmFrame, installApmHostGlobals, gotoApm, investigationPrompt } from '../helpers/apmApp';
+import { apmFrame, installApmHostGlobals, gotoApm, openCopilotPrompt } from '../helpers/apmApp';
 
 const TEST_TIMEOUT_MS = 12 * 60 * 1000;
 const TELEMETRY_WAIT_MS = 3 * 60 * 1000;
@@ -220,7 +220,7 @@ test('scenario 1 · paymentFailure surfaces in Services, Service Detail, Investi
     await test.step('investigator · summarises the payment regression', async () => {
       await app.getByRole('navigation', { name: 'Cribl product navigation' }).getByText('Investigate', { exact: true }).click();
 
-      const composer = investigationPrompt(app);
+      const composer = await openCopilotPrompt(app);
       await expect
         .soft(composer, 'Investigator should render a composer')
         .toBeVisible({ timeout: 15_000 });
