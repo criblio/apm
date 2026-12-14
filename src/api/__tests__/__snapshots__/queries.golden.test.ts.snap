@@ -60,7 +60,8 @@ exports[`queries.ts — golden snapshots + invariants > alertEvaluator > snapsho
         | extend svc=tostring(svc)
         | join kind=leftanti (
             dataset="otel" | where isnotnull(end_time_unix_nano)
-            | extend svc=tostring(resource.attributes['service.name'])
+            | extend svc=tostring(resource.attributes['service.name']), dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0
+            | where dur_us < 30000000
             | summarize n=count() by svc
           ) on svc
         | summarize n_rows=count() by svc
@@ -82,7 +83,8 @@ exports[`queries.ts — golden snapshots + invariants > alertEvaluator > snapsho
           ) on jkey
         | join kind=inner (
             dataset="otel" | where isnotnull(end_time_unix_nano)
-            | extend svc=tostring(resource.attributes['service.name'])
+            | extend svc=tostring(resource.attributes['service.name']), dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0
+            | where dur_us < 30000000
             | summarize n=count() by svc
             | extend jkey=1
             | summarize current_n=dcount(svc) by jkey

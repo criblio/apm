@@ -411,15 +411,13 @@ scripts/flagd-set.sh paymentUnreachable on
 
 Variants: `off`, `on`.
 
-**Signal shape.** Payment is **completely unavailable**. `checkout →
-payment` calls return connection-refused / gRPC UNAVAILABLE. This is
-the "blast radius" scenario — every checkout fails.
-
-**Where it shows up:**
-- Home catalog: payment + checkout both light up critical.
-- **System Architecture**: the `checkout → payment` edge is the best
-  view — thick red with `UNAVAILABLE` in the tooltip.
-- Error classes: connection-refused messages.
+Look for failing calls from checkout to payment and a falling payment
+request rate. When the whole window has passed without traffic, a
+previously busy payment service should remain reachable as Silent in
+Services. Check the alert badge even when there are no request samples.
+An idle streaming connection can outlive the outage. The evaluator uses
+the same duration filter for request counts, presence and fleet size.
+The map edge may disappear when no current spans connect the services.
 
 ---
 
@@ -443,7 +441,7 @@ much latency changes.
 
 ---
 
-### 11. `emailMemoryLeak` — slow creep + eventual OOM
+### 11. `emailMemoryLeak` — gradual memory pressure
 
 ```bash
 scripts/flagd-set.sh emailMemoryLeak 100x
@@ -451,17 +449,16 @@ scripts/flagd-set.sh emailMemoryLeak 100x
 
 Variants: `off`, `1x`, `10x`, `100x`, `1000x`, `10000x`. Higher is faster.
 
-**Signal shape.** The email service leaks memory. Over time latency
-creeps up, then the pod eventually OOM-kills and restarts, which
-causes a short burst of errors. Then reset. At `1x` this takes hours;
-at `1000x` / `10000x` it takes minutes.
+Check duration and error charts on email, then compare individual
+instances where the service supplies instance identifiers. Use runtime
+memory and restart evidence when available. Request volume and memory
+limits affect whether this exercise produces a restart.
 
-**Where it shows up:**
-- Service Detail (`email`): slow upward drift on the Duration chart,
-  then a vertical spike on the Errors chart at restart time.
-- **Limitation**: there is no per-pod/per-instance breakdown, so if
-  only one pod is leaking and the others are fine, the aggregate looks
-  diluted. This is a roadmap item (per-instance view).
+The harness keeps the incident expectation visible. A rising p95 chip can
+appear well before an alert qualifies. The service latency rule requires
+at least 100 ms and three times the baseline, sufficient traffic and two
+bad evaluations. Check for a traffic loss or silence separately. Report
+subthreshold drift as such when reviewing a missed incident.
 
 ---
 

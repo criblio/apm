@@ -432,14 +432,18 @@ export async function runScenario(
     }
 
     for (const check of lateAlertChecks(scenario, surfaces)) {
-      const landed = await navigateToPage(page, check.page, scenario.expectedService, gotoApm).catch(() => false);
-      if (!landed) continue;
-      const retry = await evaluateCheck(page, { ...check, timeoutMs: 15_000 });
       const initial = surfaces.find(result => result.surface === check.surface)!;
+      const landed = await navigateToPage(page, check.page, scenario.expectedService, gotoApm).catch(() => false);
+      if (!landed) {
+        initial.error = `could not reopen ${check.page} after the alert fired`;
+        console.log(`  [${scenario.name}] after firing: ${check.surface} ${initial.error}`);
+        continue;
+      }
+      const retry = await evaluateCheck(page, { ...check, timeoutMs: 15_000 });
       if (retry.detected) {
         initial.detected = true;
         initial.lateAfterMs = Date.now() - activatedAt;
-      }
+      } else if (retry.error) initial.error = retry.error;
       console.log(`  [${scenario.name}] after firing: ${check.surface} ${retry.detected ? 'detected late' : 'still missing'}`);
     }
 

@@ -47,6 +47,9 @@ async function fixture(page: Page) {
       if (mode.denied) return route.fulfill({ status: 403, json: { message: 'Forbidden' } });
       if (mode.empty) return route.fulfill(result([]));
       const current = url.searchParams.get('latest') === 'now';
+      if (current && mode.missing === 'inventory' && q.includes('svc="inventory"')) {
+        return route.fulfill(result([]));
+      }
       if (current && mode.missing === 'all') return route.fulfill(result([]));
       const sample = (_value: number, labels: object, _time = now) => ({ _kind: 'sample', _value, _time, ...labels });
       const latency = q.includes('quantile="p99"') ? 90 : q.includes('quantile="p95"') ? 60 : 24;
@@ -105,6 +108,9 @@ async function fixture(page: Page) {
       const row = { trace_id: trace, service_name: 'checkout', name: 'POST /purchase', _time: now };
       if (mode.empty) return route.fulfill(result([]));
       if (q.includes('criblapm__alert_history')) return route.fulfill(result(history.rows));
+      if (mode.missing === 'inventory' && q.includes('criblapm__home_alerts') && q.includes('inventory')) {
+        return route.fulfill(result([{ alert_status: 'firing' }]));
+      }
       let rows: object[] = [];
       if (q.includes('code_line=attributes')) {
         rows = [{ ...row, body: 'Example declined request', severity_text: 'ERROR', severity_number: 17 }];
@@ -337,6 +343,17 @@ test('Services does not declare a fleet outage on an empty current window', asyn
   await page.goto('/services?range=-15m');
   await expect(page.getByText(/^No service samples in this range/)).toBeVisible();
   await expect(page.getByText('Silent', { exact: true })).toHaveCount(0);
+});
+
+test('a silent service can still be opened and shows its firing alert with no current samples', async ({ page }) => {
+  const { mode } = await fixture(page);
+  mode.missing = 'inventory';
+  await page.goto('/configuration');
+  await servicesTable(page, true);
+  await expect(page.locator(serviceCell('inventory', 'Rate'))).toContainText('-100%');
+  await openService(page, 'inventory');
+  await expect(page.getByTestId('alert-badge')).toHaveText(/firing/i);
+  await expect(page.getByText(/^No request samples for this range/)).toBeVisible();
 });
 
 test('service triage separates regressions from background and loads scoped evidence', async ({ page }) => {
