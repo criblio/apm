@@ -1,8 +1,13 @@
+import { serverEvidence } from './serverEvidence';
 import { apiUrl } from './cribl';
 import { assertReadOnlyKql, kqlDatasetId } from './kqlSafety';
 import { loadAppSettings } from './storedSettings';
 import { buildTelemetryPreamble, tightenEarliestFromPrompt, type InvestigationSeed } from './agentContext';
 import { DEFAULT_DATASET } from '../datasetDefault';
+import { getMetricsRead } from './metricsRead';
+import {
+  promEdgeLatencyGauge, promEdgeReqErr, promOpLatencyGauge, promOpReqErr, promServiceLatencyGauge, promServiceReqErr,
+} from './metricNames';
 
 // App-relative paths. The Cribl host adds the installation prefix.
 const sessions = '/agents/apm/sessions';
@@ -147,6 +152,28 @@ async function verifyScope(dataset: string, signal: AbortSignal) {
   return datasetId;
 }
 
+// Share the same selectors as the Services and Map panels. Keep enough
+// resolution for trends without overflowing the agent's inline tool results.
+export function serviceMetricPlan(service: string, earliest: string, latest: string) {
+  if (!service || service.length > 200 || /[\r\n]/.test(service)) return;
+  const now = Math.floor(Date.now() / 1000);
+  const start = seconds(earliest, now);
+  const span = seconds(latest, now) - start;
+  if (!(span > 0 && span <= 30 * 86400)) return;
+  const step = Math.max(60, Math.ceil(span / 24));
+  const bucket = step + 's';
+  const previous = /^\d+$/.test(earliest) ? String(start - span) : '-' + (now - start + span) + 's';
+  return {
+    current: { earliest, latest, step, queries: [
+      promOpReqErr(bucket, service), promOpLatencyGauge(95, bucket, service),
+      promEdgeReqErr(bucket, service), promEdgeLatencyGauge(95, bucket, service),
+    ] },
+    baseline: { earliest: previous, latest: earliest, queries: [
+      promServiceReqErr(span + 's', service), promServiceLatencyGauge(95, span + 's', service),
+    ] },
+  };
+}
+
 // Starting the session sends the message. Only an explicit submit may do this.
 export async function startSession(dataset: string, input: string, signal: AbortSignal, seed?: InvestigationSeed): Promise<Selection> {
   const question = input.trim();
@@ -154,10 +181,12 @@ export async function startSession(dataset: string, input: string, signal: Abort
   const datasetId = await verifyScope(dataset, signal);
   // The clicked view owns its range. A generated question can contain
   // words like “currently” that would otherwise replace a historical window.
+  const earliest = seed?.earliest ?? tightenEarliestFromPrompt(question) ?? '-15m';
+  const latest = seed?.latest ?? 'now';
   const message = JSON.stringify({
     datasetId, preamble: buildTelemetryPreamble(datasetId), question,
-    earliest: seed?.earliest ?? tightenEarliestFromPrompt(question) ?? '-15m',
-    latest: seed?.latest ?? 'now', service: seed?.service, operation: seed?.operation,
+    earliest, latest, service: seed?.service, operation: seed?.operation,
+    metricPlan: getMetricsRead() && seed?.service ? serviceMetricPlan(seed.service, earliest, latest) : undefined,
     knownSignals: seed?.knownSignals?.slice(0, 10).map(line => line.slice(0, 240)),
     topology: seed?.topology?.slice(0, 6), incidentId: seed?.incidentId,
   });
@@ -177,9 +206,9 @@ export interface Approval {
 function seconds(time: string, now: number): number {
   if (/^\d{10}$/.test(time)) return Number(time);
   if (time === 'now') return now;
-  const match = /^-(\d{1,8})(s|m|h)$/.exec(time);
+  const match = /^-(\d{1,8})(s|m|h|d)$/.exec(time);
   if (!match) return NaN;
-  return now - Number(match[1]) * (match[2] === 's' ? 1 : match[2] === 'm' ? 60 : 3600);
+  return now - Number(match[1]) * (match[2] === 's' ? 1 : match[2] === 'm' ? 60 : match[2] === 'h' ? 3600 : 86400);
 }
 
 // Layer a small APM pipeline allowlist over the shared KQL read-only check.
@@ -232,6 +261,7 @@ export interface InvestigationResult {
   earliest?: string;
   latest?: string;
   report?: ServerReport;
+  missingResults?: number;
   approval?: Approval;
 }
 
@@ -289,11 +319,30 @@ export function sessionResult(snapshot: Record<string, unknown>, sent?: string):
   return { ...scope, report: parseReport(final.content) };
 }
 
-async function readSession(selection: Selection, signal: AbortSignal) {
+type EvidenceSink = (cards: Awaited<ReturnType<typeof serverEvidence>>['cards']) => void;
+
+async function readSession(selection: Selection, signal: AbortSignal, onEvidence?: EvidenceSink) {
   if (!validId(selection.sessionId)) throw new Error('Invalid session ID.');
   const rows = await request('Reading the investigation', sessions + '/' + selection.sessionId, signal);
   if (rows.length !== 1) throw new Error('Could not find this session. Refresh recent sessions.');
-  return sessionResult(rows[0], selection.message);
+  const snapshot = rows[0];
+  const result = sessionResult(snapshot, selection.message);
+  // A running session may have settled tool turns before its final report.
+  // Only replay a transcript that belongs to this single question.
+  if (onEvidence && Array.isArray(snapshot.turns)) {
+    const entries: unknown[] = snapshot.turns.flatMap(t => Array.isArray(t?.transcript) ? t.transcript : []);
+    const users = entries.filter(record).filter(entry => entry.role === 'user');
+    const message = users[0]?.content;
+    if (users.length === 1 && typeof message === 'string' && (!selection.message || selection.message === message)) {
+      const { dataset, question } = questionScope(message);
+      if (dataset && question) {
+        const { cards, missingResults } = await serverEvidence(entries, dataset);
+        if (result?.report && missingResults) result.missingResults = missingResults;
+        if (cards.length && !signal.aborted) onEvidence(cards);
+      }
+    }
+  }
+  return result;
 }
 
 // Remember only identifiers in this app instance. If a POST disconnects,
@@ -325,12 +374,12 @@ export async function decideApproval(selection: Selection, shown: Approval, deci
 }
 
 export async function waitForReport(selection: Selection, signal: AbortSignal,
-  onSearch?: (search: NonNullable<Approval['search']>) => void) {
+  onSearch?: (search: NonNullable<Approval['search']>) => void, onEvidence?: EvidenceSink) {
   let lastDecision: string | undefined;
   const deadline = Date.now() + 300_000;
   for (let attempt = 0; Date.now() < deadline; attempt++) {
     signal.throwIfAborted();
-    const result = await readSession(selection, signal);
+    const result = await readSession(selection, signal, onEvidence);
     const pending = result?.approval;
     if (pending?.search) {
       if (lastDecision !== pending.id) {

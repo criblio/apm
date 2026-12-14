@@ -13,11 +13,40 @@ const report = {
 };
 
 const query = 'dataset="my_spans" | summarize requests=count() | limit 1';
+function evidence() {
+  const calls = (id: string, path: string, rows: object[], body?: object) => [
+    { role: 'assistant', tool_calls: [{ id, function: {
+      name: 'cribl_api', arguments: JSON.stringify({ method: body ? 'POST' : 'GET', path, body }),
+    } }] },
+    { role: 'tool', tool_call_id: id, content: '200\n' + rows.map(row => JSON.stringify(row)).join('\n') },
+  ];
+  const base = '/m/default_search/search/';
+  const params = new URLSearchParams({ query: 'sum(sum_over_time(criblapm_requests_total{svc="checkout"}[5m])) by (outcome)',
+    earliest: '-30m', latest: 'now', searchJobSource: 'metrics', step: '300' });
+  const jobs = base + 'jobs';
+  const job = { id: 'tracejob', timeCreated: 100, timeCompleted: 4100, status: 'completed' };
+  const samples = [51, 63, 27, 32, 72, 63, 55].map((_value, i) => ({
+    _time: 1700000000 + i * 300, _kind: 'sample', outcome: 'ok', _value,
+  }));
+  const root = { service_name: 'checkout', trace_id: 'c'.repeat(32), span_id: 'd'.repeat(16),
+    parent_span_id: '', start_time_unix_nano: 1700000000000000000, end_time_unix_nano: 1700000000450000000,
+    name: 'SubmitOrder', kind: 2, status_code: '0', body: 'private result' };
+  return [
+    ...calls('trend', base + 'query?' + params, [{ isFinished: true, totalEventCount: samples.length }, ...samples]),
+    ...calls('create', jobs, [{ items: [job] }], { query: 'dataset="my_spans" | where trace_id=="' + root.trace_id +
+      '" | project service_name, trace_id, name, span_id, parent_span_id, start_time_unix_nano, end_time_unix_nano | limit 25',
+    earliest: '-30m', latest: 'now' }),
+    ...calls('read', jobs + '/tracejob/results?offset=0&limit=25', [{ isFinished: true, job, totalEventCount: 2 }, root,
+      { ...root, service_name: 'payment', span_id: 'e'.repeat(16), parent_span_id: root.span_id, name: 'Authorize',
+        start_time_unix_nano: 1700000000020000000, end_time_unix_nano: 1700000000430000000 }]),
+  ];
+}
+
 async function setup(page: Page, enabled = true, approval = false, listSize = 0) {
   const posts: string[] = [];
   const calls: string[] = [];
   const state = { listStatus: 200, readStatus: 200, drop: false, running: false, enabled, denySave: false, approval,
-    unsafe: false, lostDecision: false, decisions: [] as string[], writes: 0 };
+    evidence: false, incomplete: false, unsafe: false, lostDecision: false, decisions: [] as string[], writes: 0 };
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
     window.CRIBL_API_URL = location.origin + '/api/v1';
@@ -68,7 +97,7 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
     const body = JSON.stringify({ query, earliest: '-30m', latest: 'now' });
     const turns = [
       { seq: 1, inboxProgress: { lastMessageSeq: 1, messageDone: false },
-        transcript: [{ role: 'user', content: posts[0] }, { role: 'tool', content: 'private result' }] },
+        transcript: [{ role: 'user', content: posts[0] }, { role: 'tool', content: 'private result' }, ...(state.evidence ? evidence().slice(0, state.incomplete ? -2 : undefined) : [])] },
       ...(approval ? [{ seq: 2, inboxProgress: { lastMessageSeq: 1, messageDone: true },
         transcript: [{ kind: 'heldCall', toolCallId: 'tool', approvalId: 'held' }] }] : []),
       ...(!state.approval ? [{ seq: approval ? 3 : 2, inboxProgress: { lastMessageSeq: approval ? 2 : 1, messageDone: true },
@@ -259,4 +288,42 @@ test('history state alone drafts the question and time window without starting a
   await expect(page.getByText(report.headline)).toBeVisible();
   expect(posts).toHaveLength(1);
   expect(JSON.parse(posts[0])).toMatchObject({ service: 'payments', earliest: '-45m' });
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test('Server replays measured metrics and trace using Copilot cards in ' + theme, async ({ page }) => {
+    const { state, posts } = await setup(page);
+    if (theme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
+    state.evidence = true;
+    const composer = page.getByLabel('Server investigation question');
+    await composer.fill(question);
+    await composer.press('Enter');
+    const main = page.getByRole('region', { name: 'Server investigation', exact: true });
+    await expect(main.getByText('Authorize', { exact: true })).toBeVisible();
+    await expect(main.getByText(/Investigation summary/)).toBeVisible();
+    await expect(main.getByText(/sum_over_time/)).toBeVisible();
+    await expect(main.getByText(/private result/)).toHaveCount(0);
+    await expect(main.locator('svg path[d]').first()).toBeVisible();
+    await page.setViewportSize({ width: 1260, height: 1260 });
+    await page.locator('main > div').filter({ has: main }).screenshot({ path: test.info().outputPath('evidence-' + theme + '.png') });
+    const sidebar = page.getByRole('complementary', { name: 'Recent sessions' });
+    await sidebar.getByRole('button', { name: 'New investigation' }).click();
+    await sidebar.getByRole('button', { name: /checkout get slower/ }).click();
+    await expect(main.getByText('Authorize', { exact: true })).toBeVisible();
+    expect(posts).toHaveLength(1);
+    expect(await page.pageErrors()).toEqual([]);
+  });
+}
+
+test('an early server report with a missing Search result is visibly partial', async ({ page }) => {
+  const { state } = await setup(page);
+  state.evidence = true;
+  state.incomplete = true;
+  const composer = page.getByLabel('Server investigation question');
+  await composer.fill(question);
+  await composer.press('Enter');
+  await expect(page.getByText(/Partial investigation/)).toBeVisible();
+  await expect(page.getByText('Partial', { exact: true })).toBeVisible();
+  await expect(page.getByText(/sum_over_time/)).toBeVisible();
+  await expect(page.getByText('Authorize', { exact: true })).toHaveCount(0);
 });

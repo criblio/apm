@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSeedPrompt, buildTelemetryPreamble, eventWindow } from '../agentContext';
 import { setCurrentDataset } from '@criblio/app-utils/dataset';
-import { decideApproval, listSessions, parseReport, sessionResult, startSession, waitForReport } from '../serverInvestigator';
+import { decideApproval, listSessions, parseReport, serviceMetricPlan, sessionResult, startSession, waitForReport } from '../serverInvestigator';
 
 const report = {
   headline: 'No change', conclusion: 'Rates are stable.', confidence: 'medium',
@@ -49,7 +49,22 @@ describe('manual APM server sessions', () => {
     expect(buildSeedPrompt({ question })).toContain(message.preamble);
     expect(message.preamble).toContain("tostring(resource.attributes['service.name'])");
     expect(message.preamble).toContain('dataset="my_spans"');
+    expect(message.preamble).toContain('criblapm_requests_total');
+    expect(message.preamble).toContain('criblapm_edge_latency_ms');
     expect(message.preamble).not.toMatch(/render_trace|run_metrics_query|present_investigation_summary/);
+  });
+
+  it('preserves a six-hour service range and its baseline in the RED and dependency selectors', () => {
+    const plan = serviceMetricPlan('store', '-6h', 'now')!;
+    expect(plan.current).toMatchObject({ earliest: '-6h', latest: 'now', step: 900 });
+    expect(plan.baseline).toMatchObject({ earliest: '-43200s', latest: '-6h' });
+    expect(plan.current.queries[0]).toContain('criblapm_requests_total{svc="store"}[900s]');
+    expect(plan.current.queries[1]).toContain('criblapm_op_latency_ms{svc="store",quantile="p95"}');
+    expect(plan.current.queries[2]).toContain('criblapm_edge_calls_total{parent="store"}');
+    expect(plan.current.queries[3]).toContain('criblapm_edge_latency_ms{parent="store",quantile="p95"}');
+    expect(plan.baseline.queries[0]).toContain('[21600s]');
+    expect(serviceMetricPlan('store', '1700000000', '1700000300')?.baseline.earliest).toBe('1699999700');
+    expect(serviceMetricPlan('store', '-1h', '-3h')).toBeUndefined();
   });
 
   it('keeps both historical bounds and the observed edge even when the generated prompt says currently', async () => {

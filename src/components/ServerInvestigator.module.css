@@ -58,16 +58,18 @@
   color: token('color.foreground.accent.default');
 }
 .suggestions { align-items: flex-start; gap: token('spacing.sm'); margin-top: token('spacing.md'); }
+.reading { width: min(100%, 1180px); }
+.reading > * { min-width: 0; max-width: 100%; }
 .reading > button { align-self: flex-start; }
 .report h3 { margin-top: token('spacing.md'); }
 .report :is(ul,ol) { padding-inline-start: 20px; }
 .report li + li { margin-top: token('spacing.xs'); }
-.finding, .progress {
+.progress {
   padding: token('spacing.md');
   border-radius: token('radius.md');
   background: token('color.background.neutral.subtle');
 }
-.finding .muted, .progress strong { display: block; margin-bottom: token('spacing.xs'); }
+.progress strong { display: block; margin-bottom: token('spacing.xs'); }
 .session {
   display: flex;
   flex-direction: column;

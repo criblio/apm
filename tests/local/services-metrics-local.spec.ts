@@ -479,6 +479,9 @@ test('Investigate starts one server session for the clicked service and selected
     service: 'checkout', question: expect.stringContaining('checkout'), datasetId: 'otel',
     earliest: '-15m', latest: 'now', knownSignals: expect.any(Array),
   });
+  expect(request.metricPlan.current).toMatchObject({ earliest: '-15m', latest: 'now' });
+  expect(request.metricPlan.current.queries[0]).toContain('svc="checkout"');
+  expect(request.metricPlan.baseline).toMatchObject({ earliest: '-1800s', latest: '-15m' });
   expect(request.preamble).toContain("tostring(resource.attributes['service.name'])");
   await expect(main).toContainText(request.question);
   await page.reload();

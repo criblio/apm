@@ -169,7 +169,7 @@ export default function InvestigatePage() {
           />
         }
       />
-      {server && <ServerInvestigator seed={seed} onSeedConsumed={handleSeedConsumed} />}
+      {server && <ServerInvestigator renderToolCard={renderApmToolCard} seed={seed} onSeedConsumed={handleSeedConsumed} />}
       <div hidden={server} className={s.browser}>
         <InvestigatorChat<InvestigationSeed>
           seed={enabled || failed ? undefined : seed}

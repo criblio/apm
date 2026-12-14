@@ -18,7 +18,7 @@ function age(timestamp: number) {
 
 export interface SessionPreview {
   title: string;
-  status?: 'Running' | 'Review' | 'Done';
+  status?: 'Running' | 'Review' | 'Partial' | 'Done';
 }
 
 interface Props {
@@ -82,7 +82,7 @@ export default function InvestigationsSidebar({ activeId, previews, disabled, re
               <strong>{row.title || row.stamp}</strong>
               <span className={s.row}>
                 <time dateTime={row.createdAt} title={row.stamp}>{row.ago}</time>
-                <Tag color={row.status === 'Review' ? 'warning' : row.status === 'Running' ? 'info' :
+                <Tag color={row.status === 'Review' || row.status === 'Partial' ? 'warning' : row.status === 'Running' ? 'info' :
                   row.status === 'Done' ? 'success' : 'default'}>{row.status}</Tag>
               </span>
             </button>

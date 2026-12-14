@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AgentPrompt, Button, RecommendedAction, Tag } from '@capra/core';
+import { InvestigatorTranscript, type InvestigatorToolCallEntry, type InvestigatorTranscriptProps } from '@criblio/app-utils/investigator';
+import { toolEntry } from '../api/serverEvidence';
+import { AgentPrompt, Alert, Button, RecommendedAction, Tag } from '@capra/core';
 import { useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
 import {
   decideApproval, type InvestigationResult, type Approval, questionScope, questionLimit, startSession, waitForReport, type Selection, type ServerReport,
@@ -18,43 +20,44 @@ const suggestions = [
 ];
 
 function Report({ report }: { report: ServerReport }) {
+  const findings = report.evidence.map(item => ({ category: item.source + ' · ' + item.window, details: item.finding }));
+  if (!findings.length) findings.push({ category: 'Evidence', details: 'No supporting evidence was returned.' });
+  for (const [category, values] of [['Gaps', report.gaps], ['Next steps', report.nextSteps]] as const) {
+    if (values.length) findings.push({ category, details: values.map(value => '- ' + value).join('\n') });
+  }
   return (
     <article className={s.report}>
       <div className={s.row}>
         <h2>{report.headline}</h2>
         <Tag color="info">{'Confidence · ' + report.confidence}</Tag>
       </div>
-      <p>{report.conclusion}</p>
-      <h3>Evidence</h3>
-      {!report.evidence.length && <p className={s.muted}>No supporting evidence was returned.</p>}
-      {report.evidence.map(({ source, window, finding }, i) => (
-        <div key={i} className={s.finding}>
-          <div className={s.muted}>{source} · {window}</div>
-          {finding}
-        </div>
-      ))}
-      {!!report.gaps.length && <><h3>Gaps</h3><ul>{report.gaps.map((line, i) => <li key={i}>{line}</li>)}</ul></>}
-      {!!report.nextSteps.length && <><h3>Next steps</h3><ol>{report.nextSteps.map((line, i) => <li key={i}>{line}</li>)}</ol></>}
+      <InvestigatorTranscript entries={[toolEntry('summary', 'present_investigation_summary', {
+        kind: 'summary', findings, conclusion: report.conclusion,
+      })]} />
     </article>
   );
 }
+
+type CardRenderer = InvestigatorTranscriptProps['renderToolCard'];
 
 function formatBound(bound: string) {
   return /^\d{10}$/.test(bound) ? new Date(Number(bound) * 1000).toLocaleString() : bound;
 }
 
-function SessionReport({ selected, onResult }: {
+function SessionReport({ selected, onResult, renderToolCard }: {
+  renderToolCard: CardRenderer;
   selected: Selection;
   onResult: (id: string, result: InvestigationResult) => void;
 }) {
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState('');
+  const [entries, setEntries] = useState<InvestigatorToolCallEntry[]>([]);
   const [searches, setSearches] = useState<NonNullable<Approval['search']>[]>([]);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   const load = useCallback(async (signal: AbortSignal) => {
-    const result = await waitForReport(selected, signal, search => setSearches(prev => [...prev, search]));
+    const result = await waitForReport(selected, signal, search => setSearches(prev => [...prev, search]), setEntries);
     if (!signal.aborted) onResult(selected.sessionId, result);
     return result;
   }, [selected, onResult]);
@@ -94,6 +97,7 @@ function SessionReport({ selected, onResult }: {
           <pre>{job.query}</pre>
         </div>)}
       </details>}
+      <InvestigatorTranscript entries={entries} renderToolCard={renderToolCard} />
       {loading && <div role="status" className={s.progress}>
         <strong>Investigating…</strong>
         <p>Scoped Searches run automatically while this session is open. Return from Recent sessions to resume.</p>
@@ -110,12 +114,17 @@ function SessionReport({ selected, onResult }: {
             <Button disabled={saving} onClick={reject}>Reject</Button>
           </div>
         </section>}
+      {!!data?.missingResults && <Alert appearance="warning" layout="section">
+        Partial investigation. The agent finished without a complete, displayable result for {data.missingResults === 1
+          ? 'one Search job' : data.missingResults + ' Search jobs'}. Missing evidence cannot establish service health.
+      </Alert>}
       {data?.report && <Report report={data.report} />}
     </div>
   );
 }
 
-export default function ServerInvestigator({ seed, onSeedConsumed }: {
+export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCard }: {
+  renderToolCard: CardRenderer;
   seed?: InvestigationSeed;
   onSeedConsumed: () => void;
 }) {
@@ -128,7 +137,7 @@ export default function ServerInvestigator({ seed, onSeedConsumed }: {
   const onResult = useCallback((id: string, result: InvestigationResult) => {
     setPreviews(old => new Map(old).set(id, {
       title: result.question ?? result.report?.headline ?? '',
-      status: result.approval ? 'Review' : 'Done',
+      status: result.approval ? 'Review' : result.missingResults ? 'Partial' : 'Done',
     }));
     refresh();
   }, [refresh]);
@@ -197,7 +206,7 @@ export default function ServerInvestigator({ seed, onSeedConsumed }: {
             <h2>Server investigation</h2>
             <div className={s.startNew}><Button variant="secondary" size="sm" onClick={() => select()}>New investigation</Button></div>
           </div>
-          <SessionReport key={selected.sessionId} selected={selected} onResult={onResult} />
+          <SessionReport key={selected.sessionId} selected={selected} onResult={onResult} renderToolCard={renderToolCard} />
         </> : (
           <div className={s.start}>
             <div className={s.eyebrow}>Server investigation</div>
