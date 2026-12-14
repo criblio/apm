@@ -29,3 +29,10 @@ test('only a new terminal error ends an investigation and its text stays private
   expect(await run('<div class="chat__errorBanner" role="alert">private error</div>'))
     .toEqual({ completed: false, mentionsRootCause: false, score: 0, failure: 'AI session expired' });
 });
+
+test('an unstructured final answer is distinct from an in-flight request', async ({ page }) => {
+  const result = await scoreInvestigation(page, async () => {
+    await page.setContent('<div class="chat__assistantBody">Redis timed out</div><button>New investigation</button>');
+  }, 'redis', 1000);
+  expect(result).toEqual({ completed: false, mentionsRootCause: false, score: 0, failure: 'missing summary' });
+});

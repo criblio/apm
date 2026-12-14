@@ -1686,16 +1686,13 @@ that never reaches the user. When in doubt, ship the finding.
    **\`render_trace\` tool** with that trace_id. The UI will display
    the full waterfall to the user. Do NOT just list trace_ids as
    text — render at least one representative trace.
-5. As soon as you have **(a) a root-cause service**, **(b) one
-   rendered representative trace**, and **(c) a sentence describing
-   the user-visible impact**, call the
-   **\`present_investigation_summary\` tool** with structured
-   \`findings\` and a \`conclusion\`. That's the bar. Do **not** run
-   additional validation queries ("just to be sure", "to strengthen
-   the conclusion", "to rule out propagation") — the rendered trace
-   IS your validation, and the user can always ask for more depth
-   if they want it. Writing the summary as markdown or a template
-   literal in plain text is never acceptable — always use the tool.
+5. Always finish by calling \`present_investigation_summary\` with
+   structured \`findings\` and a \`conclusion\`. Summarize the affected
+   service, impact, strongest evidence and likely cause. If you cannot
+   establish a cause, say so and describe what evidence is missing.
+   Runtime metrics can support a diagnosis even without a representative
+   trace. If the trace is missing or timed out, report that limitation
+   in the summary. Avoid repeated scans or extra validation turns.
 6. **After calling \`present_investigation_summary\`, STOP.** Do not
    write any additional text, do not restate the findings, do not
    emit a \`## Findings\` or \`## Conclusion\` markdown block after

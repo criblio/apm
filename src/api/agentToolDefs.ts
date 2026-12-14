@@ -74,7 +74,7 @@ export const APM_TOOL_DEFINITIONS: AgentToolDefinition[] = [
   {
     id: 'present_investigation_summary',
     description:
-      'Present the final investigation summary with structured findings and conclusion. Call this tool ONLY when the investigation is complete and you are ready to present results.',
+      'Always use this tool for the final answer. Present structured findings and a conclusion, including limitations when the cause is uncertain or a trace could not be retrieved.',
     schema: {
       type: 'object',
       properties: {

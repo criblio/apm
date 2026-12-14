@@ -18,14 +18,24 @@ export async function scoreInvestigation(
   // is recoverable and may still be followed by a valid conclusion.
   const banners = root.locator('[class$="__errorBanner"]');
   const error = banners.nth(await banners.count());
+  // In a fresh conversation the framework shows "New investigation"
+  // again once the assistant finishes. Exclude the initial preflight,
+  // when the prompt is visible but no assistant content has arrived.
+  const finished = root.locator('body:has([class$="__assistantBody"]) button:text-is("New investigation"):visible');
+  const terminal = await root.locator('[class$="__assistantBody"]').count()
+    ? next.or(error)
+    : next.or(error).or(finished);
   await submit();
   try {
-    await next.or(error).first().waitFor({ state: 'visible', timeout });
+    await terminal.first().waitFor({ state: 'visible', timeout });
   } catch (err) {
     const failure = err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : 'read failed';
     return { completed: false, mentionsRootCause: false, score: 0, failure };
   }
-  if (!await next.isVisible() && await error.isVisible()) {
+  if (!await next.isVisible()) {
+    if (!await error.isVisible()) {
+      return { completed: false, mentionsRootCause: false, score: 0, failure: 'missing summary' };
+    }
     const expired = await error.getAttribute('role') === 'alert';
     return { completed: false, mentionsRootCause: false, score: 0,
       failure: expired ? 'AI session expired' : 'Investigator error' };

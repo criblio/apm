@@ -37,6 +37,8 @@ describe('browser-free import surface', () => {
     }
     expect(prompt).toContain('.catalog cpu');
     expect(prompt).toContain('equal earlier window');
+    expect(prompt).toContain('even without a representative');
+    expect(prompt).toContain('Always finish by calling `present_investigation_summary`');
     expect(prompt).toContain('generic_metrics');
   });
 

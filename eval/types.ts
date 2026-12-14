@@ -76,7 +76,7 @@ export interface InvestigatorResult {
   mentionsRootCause: boolean;
   score: number;
   /** Fixed categories only. The transcript and raw errors may contain private data. */
-  failure?: 'AI session expired' | 'Investigator error' | 'timeout' | 'unavailable' | 'read failed';
+  failure?: 'AI session expired' | 'Investigator error' | 'missing summary' | 'timeout' | 'unavailable' | 'read failed';
 }
 
 export interface ScenarioResult {
