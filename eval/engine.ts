@@ -126,6 +126,7 @@ async function navigateToPage(
     await gotoApm(page, '/');
     await page.waitForTimeout(1000);
     await navItem(apm, 'Errors').click();
+    await apm.getByRole('heading', { name: 'Errors', exact: true, level: 1 }).waitFor();
     await selectFaultWindow(apm);
     return true;
   } else if (pageName === 'alerts') {
@@ -268,6 +269,18 @@ async function evaluateKqlCheck(check: KqlCheck, evidenceStart: number): Promise
   }
 }
 
+/** A seven-minute sample may precede the second five-minute evaluation.
+ * Only revisit initial misses once a new, matching firing is durable.
+ * A failed read or navigation is a separate defect and must stay failed. */
+export function lateAlertChecks(scenario: ScenarioDeclaration, results: SurfaceResult[]): SurfaceCheck[] {
+  if (!scenario.expectsIncident) return [];
+  const fired = 'alertHistory' + scenario.expectsIncident.label + 'Fired';
+  if (!results.some(result => result.surface === fired && result.detected)) return [];
+  return scenario.surfaceChecks.filter(check =>
+    (check.page === 'overview' || check.page === 'alerts' || check.surface === 'svcDetailAlertBadge') &&
+    results.some(result => result.surface === check.surface && !result.detected && !result.error));
+}
+
 async function runInvestigator(
   page: Page,
   config: NonNullable<ScenarioDeclaration['investigator']>,
@@ -308,7 +321,7 @@ export async function runScenario(
   scenario: ScenarioDeclaration,
   page: Page,
   gotoApm: (page: Page, path: string) => Promise<void>,
-  options: { skipInvestigator: boolean; isolation: Isolation },
+  options: { skipInvestigator: boolean; isolation: Isolation; stop?: AbortSignal },
 ): Promise<ScenarioResult | { unscored: string }> {
   const start = Date.now();
   const surfaces: SurfaceResult[] = [];
@@ -417,6 +430,18 @@ export async function runScenario(
       }
     }
 
+    for (const check of lateAlertChecks(scenario, surfaces)) {
+      const landed = await navigateToPage(page, check.page, scenario.expectedService, gotoApm).catch(() => false);
+      if (!landed) continue;
+      const retry = await evaluateCheck(page, { ...check, timeoutMs: 15_000 });
+      const initial = surfaces.find(result => result.surface === check.surface)!;
+      if (retry.detected) {
+        initial.detected = true;
+        initial.lateAfterMs = Date.now() - activatedAt;
+      }
+      console.log(`  [${scenario.name}] after firing: ${check.surface} ${retry.detected ? 'detected late' : 'still missing'}`);
+    }
+
     if (scenario.investigator && !options.skipInvestigator) {
       console.log(`  [${scenario.name}] running Investigator...`);
       investigator = await runInvestigator(
@@ -441,7 +466,12 @@ export async function runScenario(
     // insufficient to score. Restore first and cool down on that path too.
     if (scenario.cooldownMs > 0 && activatedAt && !page.isClosed()) {
       console.log(`  [${scenario.name}] cooldown ${scenario.cooldownMs / 1000}s`);
-      await page.waitForTimeout(scenario.cooldownMs);
+      await page.waitForTimeout(scenario.cooldownMs).catch(error => {
+        // Only suppress an intentional interruption after verified cleanup.
+        // The caller will report this case and never advance to the next.
+        if (!options.stop?.aborted || !page.isClosed()) throw error;
+        console.log(`  [${scenario.name}] cooldown interrupted after restoration, preserving results`);
+      });
     }
   }
 

@@ -34,8 +34,8 @@ export function printReport(result: RunResult): void {
     ` Eval run ${result.runId}  Commit: ${result.commitSha.slice(0, 7)}  Local package: ${result.packVersion}`,
   );
   console.log(` Duration: ${fmtDuration(result.durationMs)}`);
+  console.log(` Installed APM: ${result.installed ?? 'unverified'}`);
   if (result.ui) {
-    console.log(` Installed APM: ${result.installed ?? 'unverified'}`);
     console.log(` UI checks passed: ${result.ui.filter(s => s.detected).length}/${result.ui.length}`);
     for (const item of result.ui.filter(s => !s.detected)) console.log(`  ✗ ${item.surface} — ${item.error}`);
     if (!result.scenarios.length && !result.unscored.length) return;
@@ -55,6 +55,13 @@ export function printReport(result: RunResult): void {
     );
   }
 
+  for (const scenario of result.scenarios) {
+    for (const check of scenario.surfaces) {
+      if (check.lateAfterMs) console.log(
+        ` Late detection — ${scenario.name} / ${check.surface} missed initially, verified ${fmtDuration(check.lateAfterMs)} after activation`,
+      );
+    }
+  }
   for (const skipped of result.unscored) console.log(` Unscored — ${skipped}`);
   if (!result.scenarios.length) {
     console.log(' No eligible scenarios. No score.');

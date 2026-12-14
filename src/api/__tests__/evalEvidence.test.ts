@@ -4,6 +4,16 @@ import { nativeMetrics, type nodeCatalog } from '../../../eval/nativeMetrics';
 import { risingTrend } from '../../../eval/scenarios/leakFingerprint';
 import { incidentKqlChecks } from '../../../eval/incidentChecks';
 import payment from '../../../eval/scenarios/paymentUnreachable';
+import { lateAlertChecks } from '../../../eval/engine';
+
+it('rechecks only early alert misses once the matching transition exists', () => {
+  const misses = payment.surfaceChecks.map(({ surface }) => ({ surface, detected: false, latencyMs: 30 }));
+  expect(lateAlertChecks(payment, misses)).toEqual([]);
+  const results = [...misses, { surface: 'alertHistorypaymentFired', detected: true, latencyMs: 50 }];
+  expect(lateAlertChecks(payment, results).map(c => c.page).sort()).toEqual(['alerts', 'overview', 'serviceDetail']);
+  expect(lateAlertChecks(payment, results.map(r => ({ ...r, error: 'navigation failed' })))).toEqual([]);
+  expect(lateAlertChecks(payment, results.map(r => ({ ...r, detected: true })))).toEqual([]);
+});
 
 it('includes active and idle metric names once and never interprets a failed catalog as empty', async () => {
   const metadata = vi.fn().mockResolvedValue([{ name: 'both' }, { name: 'idle' }]);

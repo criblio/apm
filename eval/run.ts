@@ -125,22 +125,30 @@ async function main(): Promise<void> {
     approved: new Set((process.env.EVAL_CLOSE_IDS ?? '').split(',').filter(Boolean)),
     faults: [] as { service: string; start: number; end: number }[],
   };
+  const stop = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.on(signal, () => { void browser.close(); });
+    process.on(signal, () => {
+      stop.abort();
+      process.exitCode = signal === 'SIGINT' ? 130 : 143;
+      void browser.close();
+    });
   }
   const runStart = Date.now();
   const unscored: string[] = [];
   const results: import('./types.js').ScenarioResult[] = [];
   let ui: RunResult['ui'];
   let installed: string | undefined;
-  if (!scenarioFilter) {
+  {
     const page = await context.newPage();
     try {
       await gotoApm(page, '/configuration');
       const app = apmFrame(page);
       installed = await installedVersion(app);
-      ui = await evaluateSurfaces(app);
-      if (ui.some(result => !result.detected)) process.exitCode = 1;
+      console.log('  [host] Installed APM', installed);
+      if (!scenarioFilter) {
+        ui = await evaluateSurfaces(app);
+        if (ui.some(result => !result.detected)) process.exitCode = 1;
+      }
     } catch (err) {
       await browser.close();
       throw err;
@@ -149,7 +157,7 @@ async function main(): Promise<void> {
     }
   }
 
-  for (let i = 0; i < scenarios.length; i++) {
+  for (let i = 0; i < scenarios.length && !stop.signal.aborted; i++) {
     const scenario = { ...scenarios[i] };
     console.log(
       `\n[${i + 1}/${scenarios.length}] ${scenario.name}`,
@@ -175,7 +183,7 @@ async function main(): Promise<void> {
         continue;
       }
       const result = await runScenario(scenario, page, gotoApm, {
-        skipInvestigator, isolation,
+        skipInvestigator, isolation, stop: stop.signal,
       });
       if ('unscored' in result) {
         unscored.push(`${scenario.name} — ${result.unscored}`);
@@ -222,7 +230,8 @@ async function main(): Promise<void> {
   };
 
   printReport(runResult);
-  if (!surfacesOnly && (!results.length || (scenarioFilter && unscored.length))) process.exitCode = 1;
+  if (stop.signal.aborted) console.log('Run interrupted. The report covers attempted scenarios only.');
+  else if (!surfacesOnly && (!results.length || (scenarioFilter && unscored.length))) process.exitCode = 1;
 }
 
 main().catch((err) => {

@@ -51,6 +51,13 @@ checks run one at a time on a shared clock so a single missed alert cannot
 extend a live fault by the sum of all four polling windows. Each projection
 receives at least one read.
 
+The first UI sample can precede a scheduled evaluation. After a matching
+post-activation firing event, the runner revisits a missed issue, active
+alert or service badge once. The report identifies late detections and
+the time from activation. Navigation failures and unrelated evidence
+remain failed. Interrupting a cooldown preserves completed checks after
+verified restoration. Wait for the remaining cooldown before resuming.
+
 ## Environment inventory
 
 Use `npm run --silent eval -- --inventory` before planning an exercise.

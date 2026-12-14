@@ -33,7 +33,12 @@ export async function selectFaultWindow(app: App) {
 
 export async function servicesTable(app: App, recent = false) {
   await navItem(app, 'Services').click();
-  if (recent) await selectFaultWindow(app);
+  if (recent) {
+    // A previous page can still own an identical range picker until the
+    // router commits. Always wait for the destination first.
+    await expect(app.getByRole('heading', { name: 'Services', exact: true, level: 1 })).toBeVisible();
+    await selectFaultWindow(app);
+  }
   const table = app.getByRole('table', { name: 'Service health' });
   await expect(table.locator('tbody tr').first()).toBeVisible();
   return table;
@@ -153,9 +158,9 @@ export async function openMetric(app: App, metric: string, service: string, grou
 
 export async function checkMap(app: App, service?: string, recent = false) {
   await navItem(app, 'Service Map').click();
-  if (recent) await selectFaultWindow(app);
   // A WebGL fallback is useful to a human but must not pass a 3D eval.
   await expect(app.getByRole('tab', { name: '3D', exact: true })).toHaveAttribute('aria-selected', 'true');
+  if (recent) await selectFaultWindow(app);
   const canvas = app.locator('#map-panel canvas');
   await expect(canvas).toBeVisible();
   await expect(canvas).toHaveAttribute('data-ready', 'services');

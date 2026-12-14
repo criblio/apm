@@ -131,12 +131,26 @@ function exercise() {
   const page = { isClosed: () => false, waitForTimeout: wait } as unknown as Parameters<typeof runScenario>[1];
   const gotoApm = vi.fn();
   const isolation = { approved: new Set<string>(), faults: [] };
-  const run = () => runScenario({
+  const run = (stop?: AbortSignal) => runScenario({
     name: 'target', flag: 'target', variant: 'on', expectedService: 'shop', exposure,
     telemetryWaitMs: 1, cooldownMs: 2, surfaceChecks: [],
-  }, page, gotoApm, { isolation, skipInvestigator: true });
-  return { exposure, wait, gotoApm, isolation, run, write, config };
+  }, page, gotoApm, { isolation, skipInvestigator: true, stop });
+  return { exposure, wait, gotoApm, isolation, run, write, config, page };
 }
+
+it('preserves a completed result only on deliberate interruption during cooldown', async () => {
+  const { run, exposure, wait, config, page } = exercise();
+  const stop = new AbortController();
+  exposure.mockResolvedValue({});
+  wait.mockImplementation(async ms => {
+    if (ms === 1) return;
+    expect(config.flags.target.defaultVariant).toBe('off');
+    stop.abort();
+    page.isClosed = () => true;
+    throw new Error('browser closed');
+  });
+  await expect(run(stop.signal)).resolves.toMatchObject({ name: 'target', surfaces: [] });
+});
 
 it('leaves the demo alone when the baseline is ineligible', async () => {
   const { exposure, run, write, wait } = exercise();
