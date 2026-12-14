@@ -6,6 +6,8 @@ import { cartOverflow, exposureQuery, exposureReason } from '../../../eval/expos
 import { planScenario } from '../../../eval/inventory';
 import { nativeMetrics, nodeCatalog } from '../../../eval/nativeMetrics';
 import legacy from '../../../eval/scenarios/llmRateLimitError';
+import readiness from '../../../eval/scenarios/failedReadinessProbe';
+import { runQuery } from '../../../tests/helpers/apmApp';
 
 vi.mock('../../../tests/helpers/apmApp', () => ({ runQuery: vi.fn() }));
 vi.mock('../../../eval/nativeMetrics', () => ({ nativeMetrics: vi.fn(), nodeCatalog: vi.fn() }));
@@ -72,6 +74,23 @@ it('bounds post-activation samples by span start time in the installed dataset',
   expect(exposureQuery('lock')).toContain('db.system.name');
   expect(exposureQuery('memory')).toContain('maxmemory');
   expect(() => exposureQuery('lock', NaN)).toThrow();
+});
+
+it('only scores readiness when checkout actually loses calls to cart', async () => {
+  setCurrentDataset('exercise_data');
+  const query = vi.mocked(runQuery);
+  query.mockResolvedValueOnce([{ traffic: 392, hits: 0 }]);
+  expect((await readiness.exposure!()).reason).toBeUndefined();
+  query.mockResolvedValueOnce([{ traffic: 392, hits: 0 }]);
+  expect((await readiness.exposure!(100000)).reason).toMatch(/No verified/);
+  const kql = query.mock.lastCall![0];
+  expect(kql).toContain('>= 100000');
+  expect(kql).toContain('svc == "checkout"');
+  expect(kql).toContain('rpc.service');
+  expect(kql).toContain('server.address');
+  expect(kql).toContain('countif(failed)');
+  query.mockResolvedValueOnce([{ traffic: 392, hits: 12 }]);
+  expect((await readiness.exposure!(100000)).reason).toBeUndefined();
 });
 
 it('requires usable traffic and a newly observed effect before scoring', () => {

@@ -14,6 +14,13 @@ import type { Exposure } from './types.js';
 const server = 'span_kind in ("2", "server", "span_kind_server")';
 const client = 'span_kind in ("3", "client", "span_kind_client")';
 const probes = {
+  // A changed probe result does not guarantee the caller lost its
+  // connection. Require failing cart calls from the service we score.
+  readiness: `| where svc == "checkout" and ${client}
+    | where tolower(tostring(attributes['rpc.service'])) matches regex "(^|[.])cart(service)?$"
+        or tolower(tostring(attributes['server.address'])) matches regex "^cart([.:]|$)"
+        or tolower(tostring(attributes['net.peer.name'])) matches regex "^cart([.:]|$)"
+    | summarize traffic=count(), hits=countif(failed)`,
   slowChat: `| where svc == "agent"
     | summarize chats=countif(ai_op=="chat"), slow=countif(${server} and ms >= 4500) by trace_id
     | where chats > 0

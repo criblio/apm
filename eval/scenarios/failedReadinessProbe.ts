@@ -1,15 +1,14 @@
 import { activeAlertFor, issueFor, positiveErrorRate, serviceCell, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
+import { traceProbe } from '../exposure.js';
 
 const scenario: ScenarioDeclaration = {
   name: 'failedReadinessProbe',
   flag: 'failedReadinessProbe',
   variant: 'on',
-  // Cart is DOWN — it emits zero spans. The errors appear on
-  // upstream callers (checkout, frontend) whose calls to cart
-  // get connection refused. Check checkout's surfaces since it's
-  // the direct caller.
+  // A failed readiness check can leave established connections usable.
   expectedService: 'checkout',
+  exposure: traceProbe('readiness'),
   expectsIncident: { label: 'checkout', signals: ['error_rate'] },
   // Readiness probe failure → k8s removes cart from endpoints →
   // upstream callers get connection errors. Propagation is slow.

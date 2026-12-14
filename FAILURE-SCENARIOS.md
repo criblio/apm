@@ -476,19 +476,18 @@ scripts/flagd-set.sh failedReadinessProbe on
 
 Variants: `off`, `on`.
 
-**Signal shape.** Kubernetes removes the `cart` pod from the Service
-endpoints because the readiness probe fails. Upstream callers get
-intermittent or total connection failures to cart. The root cause is
-in k8s events and kubelet logs, not in app traces.
+This [Kubernetes exercise](https://opentelemetry.io/docs/demo/feature-flags/)
+targets cart readiness. Check that the deployment probes the affected
+health endpoint. Established connections can keep working.
 
-**Where it shows up:**
-- Home catalog: cart row — error chip fires once failures propagate.
-- Error classes: upstream-side messages like "connection refused".
-- **Logs tab**: partial — if k8s events are in the dataset (they
-  usually aren't unless explicitly ingested), you'd see
-  "Readiness probe failed" lines. Otherwise there's no UI signal
-  for the root cause today. This is the most log-first scenario of
-  the set.
+The harness checks checkout client calls to cart using the RPC service
+or peer address. It needs at least three calls in each sample and at
+least two failed calls after activation. A pre-existing failure signature
+skips injection. Continued successful calls leave the case unscored.
+
+Look for failed requests on checkout in Services and the 3D map. Error
+classes can show connection failures on the caller. Confirm readiness
+with Kubernetes events or kubelet logs if available.
 
 ---
 
