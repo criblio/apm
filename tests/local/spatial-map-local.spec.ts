@@ -222,6 +222,12 @@ test('traffic moves independently of orbit, respects reduced motion and preserve
   await expect.poll(async () => first.equals(await canvas.screenshot())).toBe(false);
   expect(await selected.boundingBox()).toEqual(pin);
   await pause.click();
+  await expect(play).toBeVisible();
+  // React applies setFlow in an effect. Let the last submitted WebGL frame
+  // reach the compositor before comparing the two paused images.
+  await canvas.evaluate(() => new Promise<void>(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
   const paused = await canvas.screenshot();
   expect(paused.equals(await canvas.screenshot())).toBe(true);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
