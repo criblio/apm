@@ -275,8 +275,14 @@ async function evaluateKqlCheck(check: KqlCheck, evidenceStart: number): Promise
 export function lateAlertChecks(scenario: ScenarioDeclaration, results: SurfaceResult[]): SurfaceCheck[] {
   if (!scenario.expectsIncident) return [];
   const fired = 'alertHistory' + scenario.expectsIncident.label + 'Fired';
-  if (!results.some(result => result.surface === fired && result.detected)) return [];
-  return scenario.surfaceChecks.filter(check =>
+  const verified = (name: string) => results.some(result => result.surface === name && result.detected);
+  if (!verified(fired)) return [];
+  const candidates = [...scenario.surfaceChecks];
+  const service = scenario.expectedService;
+  if (verified('incidentEvents_' + service) && verified('incidentFoldRow_' + service)) {
+    candidates.push(...incidentSurfaceChecks(service).filter(check => check.page === 'alerts'));
+  }
+  return candidates.filter(check =>
     (check.page === 'overview' || check.page === 'alerts' || check.surface === 'svcDetailAlertBadge') &&
     results.some(result => result.surface === check.surface && !result.detected && !result.error));
 }
@@ -373,9 +379,7 @@ export async function runScenario(
       byPage.set(check.page, list);
     }
 
-    // Sample the service before the potentially long incident fold wait.
-    const late = (name: string) => name === 'incident' ? 2 : name === 'alerts' ? 1 : 0;
-    for (const [pageName, checks] of [...byPage].sort(([a], [b]) => late(a) - late(b))) {
+    const visit = async (pageName: string, checks: SurfaceCheck[]) => {
       console.log(`  [${scenario.name}] navigating to ${pageName}...`);
       const landed = await navigateToPage(
         page,
@@ -400,7 +404,7 @@ export async function runScenario(
             `  [${scenario.name}]   ✗ ${check.surface} (navigation failed)`,
           );
         }
-        continue;
+        return;
       }
 
       for (const check of checks) {
@@ -412,7 +416,15 @@ export async function runScenario(
           `  [${scenario.name}]   ${mark} ${check.surface} (${result.latencyMs}ms)`,
         );
       }
+    };
+
+    // Sample the service before the potentially long incident fold wait.
+    // Defer the drill-in until the incident list has had its one recheck.
+    for (const [name, checks] of byPage) {
+      if (name !== 'alerts' && name !== 'incident') await visit(name, checks);
     }
+    const alertChecks = byPage.get('alerts');
+    if (alertChecks) await visit('alerts', alertChecks);
 
     // KQL checks — validate server-side state (alert status, history)
     const kqlChecks = scenario.expectsIncident
@@ -445,6 +457,18 @@ export async function runScenario(
         initial.lateAfterMs = Date.now() - activatedAt;
       } else if (retry.error) initial.error = retry.error;
       console.log(`  [${scenario.name}] after firing: ${check.surface} ${retry.detected ? 'detected late' : 'still missing'}`);
+    }
+
+    const details = byPage.get('incident');
+    if (details) {
+      if (surfaces.some(s => s.surface === 'incidentListed_' + scenario.expectedService && s.detected)) {
+        await visit('incident', details);
+      } else {
+        for (const check of details) {
+          surfaces.push({ surface: check.surface, detected: false, latencyMs: 0, error: 'incident row unavailable' });
+          console.log(`  [${scenario.name}]   ✗ ${check.surface} (incident row unavailable)`);
+        }
+      }
     }
 
     if (scenario.investigator && !options.skipInvestigator) {

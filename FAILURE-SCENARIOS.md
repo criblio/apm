@@ -60,7 +60,9 @@ cause against the underlying telemetry.
 
 The first UI sample can precede a scheduled evaluation. After a matching
 post-activation firing event, the runner revisits a missed issue, active
-alert or service badge once. The report identifies late detections and
+alert or service badge once. If both a new incident event and a fresh
+incident state row exist, it also retries a missing incident row once
+before opening the drill-in. The report identifies late detections and
 the time from activation. Navigation failures and unrelated evidence
 remain failed. Interrupting a cooldown preserves completed checks after
 verified restoration. Wait for the remaining cooldown before resuming.

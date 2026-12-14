@@ -25,6 +25,18 @@ it('rechecks only early alert misses once the matching transition exists', () =>
   expect(lateAlertChecks(payment, results.map(r => ({ ...r, detected: true })))).toEqual([]);
 });
 
+it('revisits a missing incident row only after a fresh firing, incident event and fold row', () => {
+  const proof = ['alertHistorypaymentFired', 'incidentEvents_payment', 'incidentFoldRow_payment']
+    .map(surface => ({ surface, detected: true, latencyMs: 10 }));
+  const miss = { surface: 'incidentListed_payment', detected: false, latencyMs: 20 };
+  for (const item of proof) {
+    expect(lateAlertChecks(payment, [miss, ...proof.filter(row => row !== item)])).toEqual([]);
+  }
+  expect(lateAlertChecks(payment, [...proof, miss]).map(c => c.surface)).toEqual([miss.surface]);
+  expect(lateAlertChecks(payment, [...proof, { ...miss, detected: true }])).toEqual([]);
+  expect(lateAlertChecks(payment, [...proof, { ...miss, error: 'navigation failed' }])).toEqual([]);
+});
+
 it('includes active and idle metric names once and never interprets a failed catalog as empty', async () => {
   const metadata = vi.fn().mockResolvedValue([{ name: 'both' }, { name: 'idle' }]);
   const summary = vi.fn().mockResolvedValue({ rows: [{ name: 'both' }, { name: 'active' }] });
