@@ -83,9 +83,18 @@ the unit you drill into from the Alerts page.
 - **Service Map** shows parent/child calls, messaging edges and database
   peers observed on client spans. Peer latency is measured at the caller.
   The default **3D** view spreads call stages horizontally and separates
-  branches in depth. Drag to orbit or use **Play**. **Callers** isolates
+  branches in depth. Drag to orbit or toggle **Orbit**. **Callers** isolates
   the upstream path. Graph and Isometric remain available. Browsers
   without WebGL 2 open Graph automatically.
+  - **Traffic** moves dots from caller to callee. Faster dots indicate
+    more calls relative to other paths in the same lookback. They represent
+    aggregate volume. Pause them independently of the camera. Traffic starts
+    paused when the browser requests reduced motion.
+  - Larger waves show higher path p95 latency. Yellow, amber and red paths
+    show observed errors above 0%, at least 1% and at least 5%, respectively.
+    Path colors describe the selected window. Service alerts separately
+    consider changes from baseline. Select a service to see calls, errors
+    and p95 by connection under **Dependencies**. Dashed paths show messaging.
   - **Placement** uses observed Kubernetes attributes when available.
     Choose a workload and switch between **Workload** and **Nodes** to
     see where that service's pods run. **Inside pod** shows the selected

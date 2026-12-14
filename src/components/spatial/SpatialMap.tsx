@@ -10,6 +10,7 @@ import { HEALTH } from '../../utils/health';
 import ServiceTrends from '../ServiceTrends';
 import InvestigateButton from '../InvestigateButton';
 import { mount, type Preview } from './camera';
+import { pathError } from './paths';
 import { RuntimeScope, KubernetesPanel, Gauges } from './RuntimePanel';
 import { guideMap, suggestions, suggestMap, type Suggestion } from './guide';
 import {
@@ -198,16 +199,26 @@ function Inspector({
           {connections.map((edge, i) => {
             const upstream = edge.child === e.id;
             const id = upstream ? edge.parent : edge.child;
+            const error = pathError(edge);
             return (
               <button type="button" key={i} onClick={() => go({ id, mode: 'services' })}>
                 <span>
+                  {error && <i className={s.errorMark} style={{ background: error.color }} />}
                   {upstream ? 'From' : 'To'} {id}
                   <small>
-                    {edge.kind ?? 'rpc'} · {edge.callCount.toLocaleString()} calls ·{' '}
+                    {edge.kind ?? 'rpc'}
+                    {edge.topic && ' · ' + edge.topic} · {edge.callCount.toLocaleString()} calls ·{' '}
                     {edge.errorCount.toLocaleString()} errors
+                    {error &&
+                      ' (' +
+                        (edge.errorCount / edge.callCount).toLocaleString(undefined, {
+                          style: 'percent',
+                          maximumSignificantDigits: 3,
+                        }) +
+                        ')'}
                   </small>
                 </span>
-                <b>{formatDurationUs(edge.p95DurUs)} p95</b>
+                <b>{edge.p95DurUs > 0 ? formatDurationUs(edge.p95DurUs) : '—'} p95</b>
               </button>
             );
           })}
@@ -235,6 +246,12 @@ function Viewport({
   const engine = useRef<ReturnType<typeof mount> | null>(null);
   const select = useRef(go);
   const [playing, setPlaying] = useState(false);
+  const [flowing, setFlowing] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const visibleLinks =
+    view.mode === 'callers'
+      ? world.links.filter((e) => world.route.has(e.parent) && world.route.has(e.child))
+      : world.links;
+  const paths = progress(view) === 0 && visibleLinks.some((e) => e.callCount > 0);
   const [preview, setPreview] = useState<Preview | null>(null);
   const hovered = preview && world.data.find((e) => e.id === preview.id);
   useEffect(() => {
@@ -257,7 +274,21 @@ function Viewport({
   }, [world, view]);
   useEffect(() => {
     engine.current?.play(playing);
-  }, [playing]);
+  }, [playing, onLoss]);
+  useEffect(() => {
+    engine.current?.setFlow(flowing);
+  }, [flowing, onLoss]);
+  useEffect(() => {
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    const change = () => {
+      if (media.matches) {
+        setFlowing(false);
+        setPlaying(false);
+      }
+    };
+    media.addEventListener('change', change);
+    return () => media.removeEventListener('change', change);
+  }, []);
   const host = view.mode === 'host';
   const [labels, setLabels] = useState(false);
   useEffect(() => {
@@ -297,12 +328,26 @@ function Viewport({
             {labels ? 'Focus labels' : 'All labels'}
           </Button>
         )}
-        <IconButton
+        {paths && (
+          <Button
+            size="sm"
+            variant="secondary"
+            leadingIcon={flowing ? Pause : Play}
+            aria-label={flowing ? 'Pause traffic' : 'Play traffic'}
+            onClick={() => setFlowing(!flowing)}
+          >
+            Traffic
+          </Button>
+        )}
+        <Button
           size="sm"
-          icon={playing ? Pause : Play}
-          aria-label={playing ? 'Pause motion' : 'Play motion'}
+          variant="secondary"
+          leadingIcon={playing ? Pause : Play}
+          aria-label={playing ? 'Pause orbit' : 'Play orbit'}
           onClick={() => setPlaying(!playing)}
-        />
+        >
+          Orbit
+        </Button>
         <IconButton
           size="sm"
           icon={Minus}
@@ -318,19 +363,48 @@ function Viewport({
         />
       </div>
       <div className={s.hint}>
-        {view.mode === 'pod'
-          ? active?.kube?.pod
-          : host
-            ? active?.host
-            : view.mode === 'placement'
-              ? active?.kube
-                ? active.kube.pod
-                  ? 'Observed placement · Select a pod to inspect it'
-                  : 'Pod identity unavailable · Showing observed instances'
-                : 'Instance p95 · Host CPU when available'
-              : view.mode === 'callers'
-                ? 'Upstream of ' + view.id
-                : 'Drag to orbit · Calls run left to right · Dashed lines show messaging'}
+        {paths ? (
+          <div className={s.pathKey} role="group" aria-label="Dependency paths">
+            <span>
+              <svg aria-hidden="true" viewBox="0 0 28 12">
+                <path d="M1 6H27" />
+                <circle cx="18" cy="6" r="3" fill="currentColor" />
+              </svg>
+              Faster dots · more calls
+            </span>
+            <span>
+              <svg aria-hidden="true" viewBox="0 0 28 12">
+                <path d="M1 6Q4 -3 7 6T14 6T21 6T27 6" />
+              </svg>
+              Bigger waves · higher p95
+            </span>
+            <span>
+              Errors
+              <i style={{ background: HEALTH.watch.color }} /> &gt;0%
+              <i style={{ background: HEALTH.warn.color }} /> ≥1%
+              <i style={{ background: HEALTH.critical.color }} /> ≥5%
+            </span>
+            {visibleLinks.some((e) => e.kind === 'messaging') && <span>┄ Messaging</span>}
+          </div>
+        ) : view.mode === 'pod' ? (
+          active?.kube?.pod
+        ) : host ? (
+          active?.host
+        ) : view.mode === 'placement' ? (
+          active?.kube ? (
+            active.kube.pod ? (
+              'Observed placement · Select a pod to inspect it'
+            ) : (
+              'Pod identity unavailable · Showing observed instances'
+            )
+          ) : (
+            'Instance p95 · Host CPU when available'
+          )
+        ) : view.mode === 'callers' ? (
+          'Upstream of ' + view.id
+        ) : (
+          'Drag to orbit · Calls run left to right · Dashed lines show messaging'
+        )}
       </div>
     </div>
   );

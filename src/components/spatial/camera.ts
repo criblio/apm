@@ -116,7 +116,9 @@ export function mount(
   );
   let current: World | undefined,
     labels: Label[] = [];
-  let sweep = 0;
+  let sweep = 0,
+    flowTime = 0,
+    flowing = false;
   let last = 0,
     side = 0,
     turn: Motion | null,
@@ -232,24 +234,23 @@ export function mount(
             ? [above, bottom, right, leftOf]
             : [bottom, above, right, leftOf];
       const minTop = width < 480 ? 56 : 40;
+      const maxBottom = height - (width < 330 ? 64 : width < 700 ? 44 : 26);
       const fits = ([left, top]: number[]) =>
         left > 3 &&
         left + w < width - 3 &&
         top > minTop &&
-        top + h < height - 26 &&
+        top + h < maxBottom &&
         !boxes.some(
           (o) => left < o.right + 3 && left + w > o.left - 3 && top < o.bottom + 3 && top + h > o.top - 3,
         );
       let [left, top] =
-        candidates
-          .map(([x, y]) => [width < 700 ? clamp(x, 5, width - w - 5) : x, y])
-          .find(fits) ?? [];
+        candidates.map(([x, y]) => [width < 700 ? clamp(x, 5, width - w - 5) : x, y]).find(fits) ?? [];
       // A selected service still needs a hover and keyboard target when all
       // four adjacent slots are crowded. Search a bounded grid for the nearest
       // free slot for this one label, keeping the other cores unobstructed.
       if (top === undefined && l.kind === 'service' && l.line) {
         let nearest = Infinity;
-        for (let py = minTop + 1; py + h < height - 26; py += Math.max(8, height / 40)) {
+        for (let py = minTop + 1; py + h < maxBottom; py += Math.max(8, height / 40)) {
           for (let px = 4; px + w < width - 3; px += Math.max(8, width / 56)) {
             const distance = (px + w / 2 - x) ** 2 + (py + h / 2 - y) ** 2;
             if (distance >= nearest || !fits([px, py])) continue;
@@ -465,8 +466,19 @@ export function mount(
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
   }
+  function movingDots() {
+    return flowing && position < 0.36 && model?.hasTraffic(side >= 0.7);
+  }
   function animate(time: number) {
     frame = undefined;
+    const movingCamera = !!(travel || turn || playing);
+    const elapsed = clamp(time - last, 0, 60);
+    // While the camera rests, leave the DOM labels and hit targets alone.
+    if (!movingCamera && elapsed < 32) {
+      request();
+      return;
+    }
+    last = time;
     if (travel) {
       const u = clamp((time - travel.start) / travel.duration, 0, 1);
       position = mix(travel.from, travel.to, u * u * (3 - 2 * u));
@@ -477,10 +489,14 @@ export function mount(
       side = mix(turn.from, turn.to, t * t * (3 - 2 * t));
       if (t === 1) turn = null;
     }
+    const move = movingDots();
+    if (move) {
+      flowTime += elapsed / 1000;
+      model.moveTraffic(flowTime);
+    }
     if (playing) {
-      const elapsed = clamp(time - last, 0, 60);
-      last = time;
-      for (const { curve, spark } of model.traffic) spark.position.copy(curve.getPoint((time % 2400) / 2400));
+      for (const { curve, spark } of model.placementSparks)
+        curve.getPoint((time % 2400) / 2400, spark.position);
       // Keep the service under the pointer while its trends are visible.
       if (!anchor && !drag && !turn && !travel) {
         if (position === 0) {
@@ -490,11 +506,12 @@ export function mount(
         } else rotation += elapsed * 0.00028;
       }
     }
-    draw();
+    if (movingCamera) draw();
+    else if (move) renderer.render(model.scene, camera);
     request();
   }
   function request() {
-    if (frame == null && (travel || playing || turn) && !document.hidden)
+    if (frame == null && (travel || playing || turn || movingDots()) && !document.hidden)
       frame = requestAnimationFrame(animate);
   }
   document.addEventListener('visibilitychange', () => (document.hidden ? stop() : request()), {
@@ -551,7 +568,8 @@ export function mount(
       fleet = framing(model.fleet, OVERVIEW_YAW, OVERVIEW_PITCH);
       path = framing(model.path, PATH_YAW, PATH_PITCH);
       labels = model.labels.sort((a, b) => b.priority - a.priority).map(label);
-      for (const { spark } of model.traffic) spark.visible = playing;
+      model.moveTraffic(flowTime);
+      for (const { spark } of model.placementSparks) spark.visible = playing;
     }
     travel = null;
     const priorSide = side;
@@ -595,7 +613,7 @@ export function mount(
   function play(enabled: boolean) {
     playing = enabled;
     last = performance.now();
-    for (const { spark } of model?.traffic || []) spark.visible = playing;
+    for (const { spark } of model?.placementSparks || []) spark.visible = playing;
     draw();
     request();
   }
@@ -615,6 +633,11 @@ export function mount(
     },
     zoom,
     play,
+    setFlow(enabled: boolean) {
+      flowing = enabled;
+      last = performance.now();
+      request();
+    },
     destroy() {
       stop();
       controller.abort();

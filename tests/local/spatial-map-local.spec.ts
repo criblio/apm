@@ -9,7 +9,7 @@ test.use({
 
 async function mapFixture(
   page: Page,
-  scenario: 'ok' | 'denied' | 'empty' | 'unplaced' | 'kube' | 'health' | 'dense' = 'ok',
+  scenario: 'ok' | 'denied' | 'empty' | 'unplaced' | 'kube' | 'health' | 'dense' | 'paths' = 'ok',
 ) {
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
@@ -18,6 +18,7 @@ async function mapFixture(
   const jobs = new Map<string, string>();
   const counts = { reads: 0, guide: 0, queries: 0 };
   const services = scenario === 'empty' ? [] : ['frontend', 'shipping'];
+  if (scenario === 'paths') services.push('checkout', 'catalog', 'payment', 'cart', 'inventory');
   if (scenario === 'dense') {
     services.push(...Array.from({ length: 18 }, (_, i) => 'downstream-worker-' + i));
   }
@@ -108,6 +109,33 @@ async function mapFixture(
     if (url.pathname.endsWith('/search/query')) {
       counts.queries++;
       const q = url.searchParams.get('query') ?? '';
+      if (scenario === 'paths' && q.includes('criblapm_edge_')) {
+        const latency = q.includes('criblapm_edge_latency_ms');
+        const edges: [string, string, number, number, number?][] = [
+          ['frontend', 'shipping', 600, 0, 3],
+          ['frontend', 'checkout', 120, 12, 240],
+          ['frontend', 'catalog', 2200, 0],
+          ['frontend', 'cart', 1400, 8, 22],
+          ['checkout', 'payment', 100, 1, 56],
+          ['cart', 'inventory', 80, 0, 5],
+          ['catalog', 'inventory', 2000, 0, 8],
+        ];
+        return route.fulfill(
+          ndjson(
+            edges.flatMap(([parent, child, calls, errors, ms]) => {
+              const sample = { _kind: 'sample', _time: 1000, parent, child };
+              return latency
+                ? ms
+                  ? [{ ...sample, _value: ms }]
+                  : []
+                : [
+                    { ...sample, outcome: 'ok', _value: calls - errors },
+                    { ...sample, outcome: 'error', _value: errors },
+                  ];
+            }),
+          ),
+        );
+      }
       if (scenario === 'health') {
         const series = url.searchParams.has('step');
         const samples = (series ? [0, 1, 2, 3] : [0]).flatMap((i) => {
@@ -166,6 +194,44 @@ async function mapFixture(
   await expect(page.getByRole('tab', { name: '3D' })).toHaveAttribute('aria-selected', 'true');
   return counts;
 }
+
+test('traffic moves independently of orbit, respects reduced motion and preserves path measurements', async ({
+  page,
+}) => {
+  const counts = await mapFixture(page, 'paths');
+  const canvas = page.locator('#map-panel canvas');
+  const play = page.getByRole('button', { name: 'Play traffic' });
+  const pause = page.getByRole('button', { name: 'Pause traffic' });
+  await expect(play).toBeVisible();
+  await page.getByLabel('Find map entity').selectOption('frontend');
+  await expect(page.getByRole('group', { name: 'Dependency paths' })).toContainText('higher p95');
+  const panel = page.getByRole('complementary', { name: 'Selected map entity' });
+  const failed = panel.getByRole('button', { name: /To checkout/ });
+  await expect(failed).toContainText('120 calls · 12 errors');
+  await expect(failed).toContainText(/240(\.0+)? ms p95/);
+  await expect(failed.locator('i')).toHaveCSS('background-color', 'rgb(220, 38, 38)');
+  await expect(panel.getByRole('button', { name: /To shipping/ }).locator('i')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: /To catalog/ })).toContainText('— p95');
+  const selected = page.locator('button[data-kind=service][data-active=true]');
+  await expect(selected).toBeVisible();
+  const pin = await selected.boundingBox();
+  const reads = counts.queries;
+  await play.press('Enter');
+  await expect(pause).toBeVisible();
+  const first = await canvas.screenshot();
+  await expect.poll(async () => first.equals(await canvas.screenshot())).toBe(false);
+  expect(await selected.boundingBox()).toEqual(pin);
+  await pause.click();
+  const paused = await canvas.screenshot();
+  expect(paused.equals(await canvas.screenshot())).toBe(true);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await play.click();
+  await page.getByRole('button', { name: 'Play orbit' }).click();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(play).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play orbit' })).toBeVisible();
+  expect(counts.queries).toBe(reads);
+});
 
 test('eval follows a service into its 3D callers without invoking Copilot', async ({ page }) => {
   const counts = await mapFixture(page, 'health');

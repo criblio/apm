@@ -6,6 +6,8 @@ import {
   DoubleSide,
   Group,
   IcosahedronGeometry,
+  InstancedMesh,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   RingGeometry,
@@ -21,6 +23,7 @@ import {
 import { HEALTH, needsAttention } from '../../utils/health';
 import { formatDurationUs } from '../../utils/spans';
 import { inside, processLabel, type Positioned, type Selection, type World } from './model';
+import { CallPath, flowDots, pathSignals } from './paths';
 
 type Visible = (t: number) => boolean;
 export interface Pin {
@@ -137,7 +140,7 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
     dot = haloTexture();
   const labels: Pin[] = [],
     hits: { mesh: Mesh; show: Visible; v: Vector3 }[] = [],
-    traffic: { curve: CubicBezierCurve3; spark: Mesh }[] = [];
+    placementSparks: { curve: CubicBezierCurve3; spark: Mesh }[] = [];
   const selected = data.find((e) => e.id === view.id)!;
   const origin = point(selected);
   function tint(e: Positioned) {
@@ -271,14 +274,14 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
     if (arrow) {
       const t = 0.61;
       const head = new Mesh(arrowGeom, flat(tone, Math.min(1, alpha + 0.3)));
-      on(g, head, curve.getPoint(t), 1, 1);
+      on(g, head, curve.getPointAt(t), 1, 1);
       head.scale.set(0.117, 0.36, 0.117);
-      head.quaternion.setFromUnitVectors(up, curve.getTangent(t));
+      head.quaternion.setFromUnitVectors(up, curve.getTangentAt(t));
     }
   }
   function motion(g: Group, curve: CubicBezierCurve3, tone: string) {
     const spark = on(g, new Mesh(coreGeom, flat(tone)), curve.getPoint(0.42), 0.09, 5);
-    traffic.push({ curve, spark });
+    placementSparks.push({ curve, spark });
     spark.visible = false;
   }
 
@@ -317,26 +320,54 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
     });
   }
   const coords = new Map(data.map((e) => [e.id, point(e)]));
-  for (const { parent, child, kind } of links) {
+  const flows = [overview, context].map((group) => ({
+    group,
+    dots: [] as { sample: ReturnType<typeof flowDots>[number]; color: Color }[],
+  }));
+  for (const [i, { edge, error, speed, wave, lane }] of pathSignals(links).entries()) {
+    const { parent, child, kind } = edge;
     const hot = route.has(parent) && route.has(child);
     const outbound = parent === selected.id;
-
-    const a = coords.get(parent)!,
-      b = coords.get(child)!;
-    const reach = Math.min(4, Math.max(1.1, Math.abs(b.x - a.x) * 0.38));
-    const curve = new CubicBezierCurve3(a, offset(a, reach, 0, 0.55), offset(b, -reach, 0, -0.55), b);
-    const tone = kind === 'database' ? colors.peer : hot || outbound ? colors.primary : colors.line;
+    const flow = flows[hot ? 0 : 1];
+    const curve = new CallPath(coords.get(parent)!, coords.get(child)!, wave, lane);
+    const base = kind === 'database' ? colors.peer : hot || outbound ? colors.primary : colors.line;
+    const tone = error?.color ?? base;
     strand(
-      hot ? overview : context,
+      flow.group,
       curve,
       tone,
-      hot ? 0.067 : outbound ? 0.05 : 0.029,
-      hot ? 1 : outbound ? 0.8 : 0.47,
+      hot ? 0.067 : error || outbound ? 0.052 : 0.031,
+      hot || error ? 1 : outbound ? 0.8 : 0.55,
       true,
       kind === 'messaging',
     );
-    if (hot) motion(overview, curve, colors.pale);
+    const color = new Color(error?.color ?? (kind === 'database' ? colors.peer : colors.primary));
+    if (light) color.multiplyScalar(0.42);
+    else color.lerp(new Color(0xffffff), 0.48);
+    for (const sample of flowDots(curve, speed, ((i + 1) * 0.618) % 1)) flow.dots.push({ sample, color });
   }
+  // One draw per visible layer. Only the instance transforms change with time.
+  const matrix = new Matrix4().makeScale(0.135, 0.135, 0.135);
+  const targetPoint = vec();
+  const batches = flows
+    .filter(({ dots }) => dots.length)
+    .map(({ group, dots }) => {
+      const mesh = new InstancedMesh(coreGeom, flat('#ffffff'), dots.length);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 5;
+      dots.forEach(({ color }, i) => mesh.setColorAt(i, color));
+      group.add(mesh);
+      return { mesh, dots };
+    });
+  function moveTraffic(seconds: number) {
+    for (const { mesh, dots } of batches) {
+      if (!mesh.parent?.visible) continue;
+      for (let i = 0; i < dots.length; i++)
+        mesh.setMatrixAt(i, matrix.setPosition(dots[i].sample(seconds, targetPoint)));
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+  moveTraffic(0);
   const paths: { curve: CubicBezierCurve3; pos: Group }[] = [];
   const sizeOf = (e: Positioned) => (e.peer ? 0.85 : e === selected ? 1.43 : 1.16);
   const frame = new Mesh(
@@ -378,9 +409,10 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
       {
         name: e.id,
         tone,
-        extra: summary && summary.p95Us > 0 && (chosen || needsAttention(e.bucket))
-          ? formatDurationUs(summary.p95Us)
-          : '',
+        extra:
+          summary && summary.p95Us > 0 && (chosen || needsAttention(e.bucket))
+            ? formatDurationUs(summary.p95Us)
+            : '',
         active: chosen,
         priority: chosen ? 12 : needsAttention(e.bucket) ? 9 : neighborhood.has(e.id) ? 7 : 2,
         kind: 'service',
@@ -612,6 +644,7 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
     const resources = new Set<{ dispose: () => void }>([dot, sphere, coreGeom, diamond, arrowGeom]);
     function collect(o: Object3D) {
       if (!(o instanceof Mesh || o instanceof Sprite)) return;
+      if (o instanceof InstancedMesh) resources.add(o);
       if (o instanceof Mesh) resources.add(o.geometry);
       if (o.material) resources.add(o.material);
     }
@@ -627,7 +660,9 @@ export function build(world: World, view: Selection, colors: ReturnType<typeof p
     destination,
     labels,
     visibleHits,
-    traffic,
+    placementSparks,
+    moveTraffic,
+    hasTraffic: (callers: boolean) => (callers ? flows[0].dots.length > 0 : batches.length > 0),
     update,
     dispose,
   };
