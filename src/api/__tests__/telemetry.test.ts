@@ -1,11 +1,20 @@
 import { beforeAll, expect, it } from 'vitest';
 import { setCurrentDataset } from '@criblio/app-utils/backend-state';
-import { attributeChoices, attributeRole, metricMatches, protocol, sampleWindows, sessionGroups } from '../telemetry';
+import { attributeChoices, attributeRole, metricMatches, preferredApplicationOperation, protocol, sampleWindows, sessionGroups } from '../telemetry';
 import { summarizeTrace, toJaegerTraces, toMessagingEdges } from '../transform';
 import { newFilterRow, rowToKql } from '../../spotlight/filterModel';
 import * as Q from '../queries';
 
 beforeAll(() => setCurrentDataset('arbitrary'));
+
+it('prefers an observed failing application operation over slow probes and successful traffic', () => {
+  const op = (operation: string, errors: number, p95Us: number) =>
+    ({ operation, requests: 10, errors, p95Us, errorRate: errors / 10, p50Us: 1, p99Us: p95Us });
+  const probes = [op('GET /metrics', 6, 3000), op('GET /healthz', 3, 8000)];
+  expect(preferredApplicationOperation(probes)).toBeUndefined();
+  expect(preferredApplicationOperation([...probes, op('POST /purchase', 0, 2450), op('store.Batch/Get', 1, 800)]))
+    .toBe('store.Batch/Get');
+});
 
 it('keeps mixed namespaces and exposes a bounded cross-key filter without inferring a prefix', () => {
   const fields = ['product.id', 'app.product.id', 'demo.product.id', 'custom.product_id'];

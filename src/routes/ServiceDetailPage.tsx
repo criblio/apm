@@ -36,6 +36,7 @@ import { entityColor } from '@criblio/app-utils/viz';
 import { useRangeParam } from '@criblio/app-utils/url-state';
 import DeltaChip from '../components/DeltaChip';
 import InvestigateButton from '../components/InvestigateButton';
+import { preferredApplicationOperation } from '../api/telemetry';
 import type { InvestigationSeed } from '../api/agentContext';
 import type {
   ServiceSummary,
@@ -423,6 +424,7 @@ function buildServiceSeed(
   return {
     question,
     service: serviceName,
+    serviceReview: { preferredOperation: preferredApplicationOperation(operations) },
     knownSignals: signals,
     earliest: range,
     latest: 'now',

@@ -10,7 +10,7 @@ async function fixture(page: Page) {
   });
   const queries: string[] = [];
   const jobs = new Map<string,string>();
-  const mode = { denied: false, empty: false, missing: 'none' as 'none' | 'inventory' | 'all' };
+  const mode = { denied: false, empty: false, review: false, missing: 'none' as 'none' | 'inventory' | 'all' };
   const history = { denied: false, rows: [] as object[] };
   const now = Math.floor(Date.now() / 1000);
   const result = (rows: object[]) => ({
@@ -80,9 +80,10 @@ async function fixture(page: Page) {
       ]));
       if (q.includes('criblapm_requests_total') && q.includes('by (operation')) return route.fulfill(result([
         sample(800, { operation: 'POST /purchase', outcome: 'ok' }),
+        ...(mode.review ? [sample(900, { operation: 'GET /metrics', outcome: 'ok' })] : []),
       ]));
       if (q.includes('criblapm_requests_total{svc="checkout"}')) return route.fulfill(result([
-        sample(current ? 700 : 800, { outcome: 'ok' }), sample(current ? 100 : 0, { outcome: 'error' }),
+        sample(current ? 700 : 800, { outcome: 'ok' }), sample(current && !mode.review ? 100 : 0, { outcome: 'error' }),
       ]));
       if (q.includes('criblapm_requests_total')) return route.fulfill(result([
         sample(current ? 700 : 800, { svc: 'checkout', outcome: 'ok' }),
@@ -118,6 +119,8 @@ async function fixture(page: Page) {
         rows = [{ ...row, first_seen: now, error_count: 2 }];
       } else if (q.includes('trace_id in (')) {
         rows = [{ ...row, span_id: 'b'.repeat(16), start_time_unix_nano: 1000, end_time_unix_nano: 9000 }];
+      } else if (q.includes('sort by status_code desc, duration_ms desc')) {
+        rows = [{ ...row, name: 'GET /metrics' }, { ...row, _time: now - 5 }];
       } else if (q.includes('trace_start_ns')) rows = [row];
       else if (q.includes('generic_metrics') && q.includes('metric_type')) {
         rows = [{ name: 'rpc_duration_seconds', metric_type: 'gauge', samples: 47, services: 1 }];
@@ -429,8 +432,9 @@ test('service logs remain usable without request metrics, with an explicit denie
   await expect(logs.getByText('Example declined request')).toBeVisible();
 });
 
-async function serverFixture(page: Page) {
-  const { history } = await fixture(page);
+async function serverFixture(page: Page, incomplete = false) {
+  const { history, mode, jobs, queries } = await fixture(page);
+  mode.review = incomplete;
   const posts: string[] = [];
   await page.route('**/kvstore/settings/app', route =>
     route.fulfill({ json: { dataset: 'otel', areInvestigations: true } }));
@@ -441,10 +445,65 @@ async function serverFixture(page: Page) {
       return route.fulfill({ status: 202, json: { items: [{ sessionId: 'serviceinvestigation', state: 'working' }] } });
     }
     const detail = req.url().endsWith('/serviceinvestigation');
-    return route.fulfill({ json: { items: detail ? [{ state: 'working' }] : [] } });
+    if (detail && incomplete) {
+      // The tool finished, but returned a monitoring scrape ID and no waterfall or metrics.
+      const base = '/m/default_search/search/jobs';
+      const transcript = [
+        { role: 'user', content: posts[0] },
+        { role: 'assistant', tool_calls: [{ id: 'sample', function: { name: 'cribl_api', arguments: JSON.stringify({
+          method: 'POST', path: base, body: { query: 'dataset="otel" | project name,trace_id | limit 1', earliest: '-1h', latest: 'now' },
+        }) } }] },
+        { role: 'tool', tool_call_id: 'sample', content: '200\n{"items":[{"id":"one"}]}' },
+        { role: 'assistant', tool_calls: [{ id: 'read', function: { name: 'cribl_api', arguments: JSON.stringify({
+          method: 'GET', path: base + '/one/results?offset=0&limit=1',
+        }) } }] },
+        { role: 'tool', tool_call_id: 'read', content: '200\n{"isFinished":true,"totalEventCount":1}\n{"name":"GET /metrics","trace_id":"aaaaaaaaaaaaaaaa"}' },
+        { role: 'assistant', content: JSON.stringify({ headline: 'Finished sampling', conclusion: 'One hour sampled.',
+          evidence: [], confidence: 'low', gaps: [], nextSteps: [] }) },
+      ];
+      return route.fulfill({ json: { items: [{ state: 'idle', lastSettled: 1, turns: [
+        { seq: 1, inboxProgress: { lastMessageSeq: 1, messageDone: true }, transcript },
+      ] }] } });
+    }
+    const list = posts.length ? [{ sessionId: 'serviceinvestigation', createdAt: new Date().toISOString(),
+      state: incomplete ? 'idle' : 'working' }] : [];
+    return route.fulfill({ json: { items: detail ? [{ state: 'working' }] : list } });
   });
-  return { posts, history };
+  return { posts, history, jobs, queries };
 }
+
+test('the unedited six-hour Service Detail action requires metrics and an application waterfall', async ({ page }) => {
+  const { posts, jobs, queries } = await serverFixture(page, true);
+  await page.goto('/services?range=-6h');
+  await openService(page, 'checkout');
+  await expect(page.getByRole('row').filter({ hasText: 'POST /purchase' }).first()).toBeVisible();
+  await page.getByTitle('Investigate checkout', { exact: true }).click();
+  const main = page.getByRole('region', { name: 'Server investigation', exact: true });
+  await expect(main.getByText(/Partial investigation/)).toBeVisible();
+  expect(posts).toHaveLength(1);
+  const seed = JSON.parse(posts[0]);
+  expect(seed.question).toMatch(/^Investigate the current behavior of the checkout service/);
+  expect(seed.serviceReview.preferredOperation).toBe('POST /purchase');
+  expect(seed.serviceReview.task).toContain('all six PromQL reads');
+  expect(seed.serviceReview.task).toContain('full path');
+  expect(seed.metricPlan.current).toMatchObject({ earliest: '-6h', latest: 'now', step: 900 });
+  expect(seed.metricPlan.baseline).toMatchObject({ earliest: '-43200s', latest: '-6h' });
+  await expect(main.getByText(/Missing 6 of 6/)).toBeVisible();
+  await expect(page.getByText('Partial', { exact: true })).toBeVisible();
+  await page.locator('main > div').filter({ has: main }).screenshot({ path: test.info().outputPath('partial-review.png') });
+  const before = { metrics: queries.length, jobs: jobs.size };
+  await main.getByRole('button', { name: 'Load missing evidence' }).click();
+  await expect(main.getByText(/Trace: Request path/)).toBeVisible();
+  expect(queries.slice(before.metrics)).toEqual([...seed.metricPlan.current.queries, ...seed.metricPlan.baseline.queries]);
+  const searches = [...jobs.values()].slice(before.jobs);
+  expect(searches).toHaveLength(2);
+  expect(searches[0]).toContain('name == "POST /purchase"');
+  expect(searches[1]).toContain(trace);
+  expect(searches[1]).not.toContain('resource_attributes');
+  expect(posts).toHaveLength(1);
+  await expect(main.getByText('Finished sampling')).toBeVisible();
+  await expect(main.getByText(/APM follow-up/)).toBeVisible();
+});
 
 test('Investigate uses the alert episode instead of a new relative lookback', async ({ page }) => {
   const { posts, history } = await serverFixture(page);

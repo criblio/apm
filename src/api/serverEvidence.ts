@@ -3,6 +3,7 @@
 import { createRunMetricsQueryTool, type ToolResultUi } from '@criblio/app-utils/agent-tools';
 import type { InvestigatorToolCallEntry } from '@criblio/app-utils/investigator';
 import { assertReadOnlyKql } from './kqlSafety';
+import type { RunSearchUi } from './agentTools';
 
 const root = '/m/default_search/search/';
 const jobs = root + 'jobs';
@@ -39,7 +40,20 @@ function projection(row: Row) {
     if (typeof value === 'string' && value.length <= 200) safe[key] = value;
   }
   if (typeof safe.status_code === 'number') safe.status_code = String(safe.status_code);
+  if (safe.span_id && !safe.service_name && safe.svc) safe.service_name = safe.svc;
   return safe;
+}
+
+// A request sample with only a trace ID cannot be rendered as a waterfall.
+// Use the same test in the renderer and the service coverage check.
+export function isTraceEvidence(ui: ToolResultUi): ui is RunSearchUi {
+  if (ui.kind !== 'search' || !Array.isArray(ui.rows) || !ui.rows.length) return false;
+  const traceId = ui.rows[0].trace_id;
+  return typeof traceId === 'string' && !!traceId && ui.rows.every(row =>
+    row.trace_id === traceId && typeof row.span_id === 'string' && row.span_id &&
+    typeof row.name === 'string' && typeof row.service_name === 'string' &&
+    row.start_time_unix_nano != null && Number.isFinite(Number(row.start_time_unix_nano)) &&
+    row.end_time_unix_nano != null && Number.isFinite(Number(row.end_time_unix_nano)));
 }
 
 async function metricCard(id: string, path: string, body: string, status: string) {

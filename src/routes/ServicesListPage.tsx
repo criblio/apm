@@ -124,6 +124,7 @@ function buildHomeRowSeed(
       service: svc.service,
       question: `Why did ${svc.service} stop reporting requests? Check its callers and telemetry coverage.`,
       knownSignals: [`No requests observed in ${range}. The prior window had ${prev.requests.toLocaleString()} requests.`],
+      serviceReview: {},
       earliest: range,
       latest: 'now',
     };
@@ -165,6 +166,7 @@ function buildHomeRowSeed(
   return {
     question: hypothesis,
     service: svc.service,
+    serviceReview: {},
     knownSignals: signals,
     earliest: range,
     latest: 'now',

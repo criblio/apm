@@ -27,6 +27,8 @@ export interface InvestigationSeed {
   question: string;
   /** Optional: service name to scope the investigation. */
   service?: string;
+  /** Services requests a metrics comparison and a representative application trace. */
+  serviceReview?: { preferredOperation?: string };
   /** Optional: operation name to scope further. */
   operation?: string;
   /** Optional: known anomaly signals (error rate delta, latency

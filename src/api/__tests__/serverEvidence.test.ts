@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { serverEvidence } from '../serverEvidence';
+import { reviewGaps, serviceMetricPlan } from '../serverInvestigator';
 
 const jobs = '/m/default_search/search/jobs';
 const query = 'dataset="spans" | project service_name, name, trace_id, span_id, parent_span_id, start_time_unix_nano, end_time_unix_nano, status_code | limit 25';
@@ -28,6 +29,28 @@ const response = [{ isFinished: true, totalEventCount: 1, job }, {
 const results = rest('read', jobs + '/job1/results?offset=0&limit=25', response);
 
 describe('server evidence replay', () => {
+  it('requires matching current and prior measurements plus a real service waterfall, including on older reports', async () => {
+    const plan = serviceMetricPlan('cart', '-6h', 'now')!;
+    const message = JSON.stringify({ service: 'cart', datasetId: 'spans', metricsRead: true,
+      earliest: '-6h', latest: 'now', metricPlan: plan });
+    const at = new Date(1700000000000).toISOString();
+    const reads = [plan.current, plan.baseline].flatMap(group => group.queries.flatMap((q, i) => {
+      const params = new URLSearchParams({ searchJobSource: 'metrics', query: q, earliest: group.earliest, latest: group.latest });
+      if ('step' in group) params.set('step', String(group.step));
+      return rest(group.earliest + i, '/m/default_search/search/query?' + params, samples);
+    }));
+    const { cards } = await serverEvidence([...reads, ...start, ...poll, ...results], 'spans');
+    expect(reviewGaps(message, at, cards)).toBeUndefined();
+    expect(reviewGaps(message, at, cards.slice(1))).toMatchObject({
+      missingMetrics: [0], missingTrace: false, start: 1700000000 - 21600, end: 1700000000,
+    });
+    const scrape = rest('scrape', jobs + '/job1/results', [response[0], { ...response[1], name: 'GET /metrics' }]);
+    const incomplete = await serverEvidence([...reads, ...start, ...poll, ...scrape], 'spans');
+    expect(reviewGaps(message, at, incomplete.cards)).toMatchObject({ missingMetrics: [], missingTrace: true });
+    expect(reviewGaps(message, undefined, [])?.canLoad).toBe(false);
+    expect(reviewGaps(JSON.stringify({ ...JSON.parse(message), operation: 'POST /cart' }), at, [])).toBeUndefined();
+  });
+
   it('turns matching metrics and completed Search results into Copilot cards without any network requests', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
     try {

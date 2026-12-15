@@ -29,7 +29,16 @@ proxy, web search or MCP integration is required.
 5. Inspect the charts, projected Search rows and request waterfall as results
    arrive. Reopening the session replays recorded evidence. APM marks
    reports **Partial** when a submitted job lacks complete displayable
-   results or a metrics call failed. Review gaps before acting.
+   results or a metrics call failed. Services also checks for four current
+   metrics results, two prior-window results and an application waterfall.
+   A trace ID or monitoring scrape alone leaves the report **Partial**.
+   Review gaps before acting.
+   When available, **Load missing evidence** runs a separate check using
+   your APM access and the original time bounds. It can read up to six
+   metrics and submit up to two scoped Search jobs. It samples the final
+   15 minutes or the selected window if shorter, then follows one request.
+   Results stay in this view. The agent's saved findings remain unchanged.
+   Reopening a session never triggers this check.
    Leaving stops browser polling and approval. The server can continue
    until it needs another decision. Select the session in **Recent sessions**
    on the left to resume, including approval of eligible pending Searches.

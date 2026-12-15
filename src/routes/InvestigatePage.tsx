@@ -43,12 +43,12 @@ import {
   requiresApproval,
   type MetricsQueryUi,
   type RenderTraceUi,
-  type RunSearchUi,
   type ToolResultUi,
 } from '../api/agentTools';
 import SpanTree from '../components/SpanTree';
 import ServerInvestigator from '../components/ServerInvestigator';
 import { summarizeTrace, toJaegerTraces } from '../api/transform';
+import { isTraceEvidence } from '../api/serverEvidence';
 import s from './InvestigatePage.module.css';
 
 const EMPTY_SUGGESTIONS: string[] = [
@@ -103,22 +103,13 @@ function renderApmToolCard(
 ) {
   if (ui.kind === 'trace') return <TraceCard ui={ui as RenderTraceUi} />;
   if (ui.kind === 'metrics') return <MetricsToolCard ui={ui as MetricsQueryUi} />;
-  if (ui.kind === 'search') {
-    const search = ui as RunSearchUi;
-    const completeSpanRows = search.rows.length > 0 && search.rows.every((row) =>
-      typeof row.trace_id === 'string' &&
-      typeof row.span_id === 'string' &&
-      typeof row.name === 'string' &&
-      typeof row.service_name === 'string' &&
-      Number.isFinite(Number(row.start_time_unix_nano)) &&
-      Number.isFinite(Number(row.end_time_unix_nano)),
-    );
-    const traces = completeSpanRows ? toJaegerTraces(search.rows) : [];
+  if (isTraceEvidence(ui)) {
+    const traces = toJaegerTraces(ui.rows);
     if (traces.length === 1 && traces[0].spans.length > 0) {
       return <TraceCard ui={{
         kind: 'trace',
         traceId: traces[0].traceID,
-        description: search.description ?? 'Representative trace',
+        description: ui.description ?? 'Representative trace',
         trace: traces[0],
       }} />;
     }

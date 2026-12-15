@@ -1693,6 +1693,28 @@ exports[`queries.ts — golden snapshots + invariants > servicePlacement > snaps
     | sort by requests desc | limit 1001"
 `;
 
+exports[`queries.ts — golden snapshots + invariants > serviceRequestSample > snapshot stable 1`] = `
+"dataset="otel" | where isnotnull(end_time_unix_nano)
+    | where tolower(tostring(kind)) in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")
+    | where tostring(resource.attributes['service.name']) == "store" and isnotempty(tostring(trace_id))
+    | where name == "POST /purchase"
+    | extend duration_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
+             status_code=tostring(status.code)
+    | sort by status_code desc, duration_ms desc
+    | project _time, trace_id, name, status_code, duration_ms | limit 5"
+`;
+
+exports[`queries.ts — golden snapshots + invariants > serviceRequestSample discover > snapshot stable 1`] = `
+"dataset="otel" | where isnotnull(end_time_unix_nano)
+    | where tolower(tostring(kind)) in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")
+    | where tostring(resource.attributes['service.name']) == "store" and isnotempty(tostring(trace_id))
+    | where case(tolower(tostring(name)) matches regex "^((get|head|options) +)?/?(actuator/)?(metrics|prometheus|healthz?|healthcheck|readyz?|livez?|readiness|liveness)([/?#]|$)", 1, 0) == 0
+    | extend duration_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
+             status_code=tostring(status.code)
+    | sort by status_code desc, duration_ms desc
+    | project _time, trace_id, name, status_code, duration_ms | limit 5"
+`;
+
 exports[`queries.ts — golden snapshots + invariants > serviceStatusCodeMix > snapshot stable 1`] = `
 "dataset="otel" | where isnotnull(end_time_unix_nano)
     | extend svc=tostring(resource.attributes['service.name']),
@@ -1958,4 +1980,13 @@ exports[`queries.ts — golden snapshots + invariants > traceSpans > snapshot st
               service_name=tostring(resource.attributes['service.name']),
               resource_attributes=resource.attributes
     | sort by start_time_unix_nano asc"
+`;
+
+exports[`queries.ts — golden snapshots + invariants > traceSpans waterfall > snapshot stable 1`] = `
+"dataset="otel" | where isnotnull(end_time_unix_nano)
+    | where trace_id in ("0123456789abcdef")
+    | project trace_id, span_id, parent_span_id, name, kind,
+              start_time_unix_nano, end_time_unix_nano,
+              status_code=tostring(status.code), service_name=tostring(resource.attributes['service.name'])
+    | sort by start_time_unix_nano asc | limit 25"
 `;

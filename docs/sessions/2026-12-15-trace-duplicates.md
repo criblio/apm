@@ -40,3 +40,25 @@ both on first display and after reopening the investigation.
 
 ![Simulated trace in light mode](screenshots/2026-12-15-trace-duplicates/light.png)
 ![Simulated trace in dark mode](screenshots/2026-12-15-trace-duplicates/dark.png)
+
+## The standard Services button
+
+The first 0.20.13 validation explicitly requested metrics and a trace in
+the question. A normal service question could finish after KQL samples
+alone. A monitoring scrape could win the latency sort and a trace ID could
+be the last thing shown.
+
+In 0.20.14, Services passes a separate task alongside the original question.
+Service Detail suggests an observed application operation, preferring
+failures and then high latency. Probe traffic remains in the service totals.
+The agent receives the full comparison windows and a two-job request and
+trace plan. APM checks recorded results and marks missing coverage Partial.
+
+**Load missing evidence** is an explicit local check using the original time
+range. It rebuilds queries from the verified dataset and service instead of
+executing stored query strings. It never changes the agent's report.
+The simulated browser test starts at Services, opens Service Detail and
+clicks Investigate. It checks a scrape-only response, the Partial state,
+and recovery of the measurements and trace without another agent call.
+
+![Simulated service investigation with incomplete evidence](screenshots/2026-12-15-trace-duplicates/partial-review.png)

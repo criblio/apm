@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { InvestigatorTranscript, type InvestigatorToolCallEntry, type InvestigatorTranscriptProps } from '@criblio/app-utils/investigator';
 import { toolEntry } from '../api/serverEvidence';
+import { loadServiceFollowUp } from '../api/serviceFollowUp';
+import { getMetricsRead } from '../api/metricsRead';
 import { AgentPrompt, Alert, Button, RecommendedAction, Tag } from '@capra/core';
 import { useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
 import {
@@ -39,6 +41,48 @@ function Report({ report }: { report: ServerReport }) {
 }
 
 type CardRenderer = InvestigatorTranscriptProps['renderToolCard'];
+
+function MissingServiceEvidence({ gaps, renderToolCard }: {
+  gaps: NonNullable<InvestigationResult['reviewGaps']>;
+  renderToolCard: CardRenderer;
+}) {
+  const [cards, setCards] = useState<InvestigatorToolCallEntry[]>([]);
+  const [status, setStatus] = useState<'idle' | 'loading' | 'finished'>('idle');
+  const [error, setError] = useState('');
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  const metrics = gaps.missingMetrics.length;
+  const canRead = getMetricsRead() && metrics > 0;
+  const reads = [canRead && `${metrics} metrics read${metrics === 1 ? '' : 's'}`,
+    gaps.missingTrace && 'up to two scoped Search jobs'].filter(Boolean).join(' and ');
+  async function load() {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setStatus('loading');
+    try {
+      await loadServiceFollowUp(gaps, controller.signal, card => setCards(prev => [...prev, card]));
+    } catch (err) {
+      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not retrieve evidence.');
+    } finally {
+      if (!controller.signal.aborted) setStatus('finished');
+    }
+  }
+  return <>
+    <Alert appearance="warning" layout="section">
+      Partial investigation. {metrics > 0 && `Missing ${metrics} of 6 metrics results for the selected window and its baseline. `}
+      {gaps.missingTrace && 'The agent did not return an application request waterfall.'}
+    </Alert>
+    {gaps.canLoad && reads && status === 'idle' && <div className={s.row}>
+      <span className={s.muted}>Check the original window in APM with {reads}. The saved report stays unchanged.</span>
+      <Button variant="secondary" size="sm" onClick={load}>Load missing evidence</Button>
+    </div>}
+    {status !== 'idle' && <strong>APM follow-up · separate from the saved report</strong>}
+    {cards.length > 0 && <InvestigatorTranscript entries={cards} renderToolCard={renderToolCard} />}
+    {status === 'loading' && <div role="status">Loading missing evidence…</div>}
+    {error && <StatusBanner kind="error">{error}</StatusBanner>}
+  </>;
+}
 
 function formatBound(bound: string) {
   return /^\d{10}$/.test(bound) ? new Date(Number(bound) * 1000).toLocaleString() : bound;
@@ -114,7 +158,8 @@ function SessionReport({ selected, onResult, renderToolCard }: {
             <Button disabled={saving} onClick={reject}>Reject</Button>
           </div>
         </section>}
-      {!!data?.missingResults && <Alert appearance="warning" layout="section">
+      {data?.reviewGaps && <MissingServiceEvidence gaps={data.reviewGaps} renderToolCard={renderToolCard} />}
+      {!!data?.missingResults && !data.reviewGaps && <Alert appearance="warning" layout="section">
         Partial investigation. The agent finished without a complete, displayable result for {data.missingResults === 1
           ? 'one query' : data.missingResults + ' queries'}. Missing evidence cannot establish service health.
       </Alert>}
@@ -137,7 +182,7 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
   const onResult = useCallback((id: string, result: InvestigationResult) => {
     setPreviews(old => new Map(old).set(id, {
       title: result.question ?? result.report?.headline ?? '',
-      status: result.approval ? 'Review' : result.missingResults ? 'Partial' : 'Done',
+      status: result.approval ? 'Review' : result.missingResults || result.reviewGaps ? 'Partial' : 'Done',
     }));
     refresh();
   }, [refresh]);
