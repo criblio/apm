@@ -151,6 +151,18 @@ calls across all questions in the session. It never retries a message
 automatically. After an uncertain send use **Check session** before
 resending.
 
+When you reopen a conversation, APM reads the questions in transcript
+order. An interrupted answer can retain its evidence. A queued follow-up
+can arrive in the same turn as the preceding tool result. Matching the
+saved message key keeps identical questions separate.
+
+**Read-only history** means APM can display saved information but cannot
+verify the sequence well enough to act. APM pauses automatic approvals
+and hides the composer, stop and evidence-recovery controls. Choose
+**Check session** to read the current state again or **New investigation**
+to continue separately. A different session ID or a changed dataset
+still blocks replay.
+
 The session client sends `POST /agents/apm/sessions/{sessionId}/cancel`
 with `{}` after confirmation. APM suspends its approval loop, checks the
 current dataset and active question again, and posts once. The endpoint

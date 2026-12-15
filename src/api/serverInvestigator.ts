@@ -315,6 +315,7 @@ export interface InvestigationResult {
   reviewGaps?: ReviewGaps;
   approval?: Approval;
   interrupted?: boolean;
+  historyOnly?: string;
 }
 
 interface Exchange {
@@ -352,54 +353,94 @@ function conversation(snapshot: Record<string, unknown>, sent?: string): {
   const held = new Set<string>();
   const keys = new Set<string>();
   let pendingId: string | undefined;
+  let pendingTool: string | undefined;
+  let historyOnly: string | undefined;
+  let dataset: string | undefined;
   for (const [i, turn] of turns.entries()) {
     if (!record(turn) || turn.seq !== i + 1 || !record(turn.inboxProgress) ||
         !Array.isArray(turn.transcript) || !turn.transcript.every(record)) {
       throw new Error('This session is incomplete. APM cannot safely match its answer.');
     }
     const next = turn.inboxProgress.lastMessageSeq;
-    if (typeof next !== 'number') throw new Error('Could not verify the message sequence.');
+    if (typeof next !== 'number' || !Number.isSafeInteger(next) || next < 0) {
+      throw new Error('Could not verify the message sequence.');
+    }
+    const previous = groups.at(-1);
     const users = turn.transcript.filter(entry => entry.role === 'user');
+    // lastMessageSeq is an inbox cursor, not a turn number. A continuation
+    // can repeat the current envelope without consuming another message.
+    // Compare the entire envelope, never the human question alone.
+    const echo = previous && users.length && users[0].content === previous.message &&
+      (previous.interrupted || turn.interrupted === true || next === seq + users.length - 1)
+      ? users[0] : undefined;
+    const incoming = users.length - (echo ? 1 : 0);
     if (users.length) {
-      const message = users[0].content;
-      if (users.length !== 1 || next !== seq + 1 || pendingId || typeof message !== 'string' ||
-          !message.trim() || message.length > messageLimit || (!i && sent && message !== sent)) {
-        throw new Error('Could not verify the question. Found multiple messages or a mismatched session.');
-      }
-      if (i === 0) {
-        groups.push({ message, entries: [], done: false });
-      } else {
-        const follow = parseJson(message);
-        const dataset = questionScope(groups[0]?.message).dataset;
-        if (!record(follow) || follow.followUp !== true || !validId(follow.messageKey) || keys.has(follow.messageKey) ||
-            !dataset || follow.datasetId !== dataset || !text(follow.question) || follow.question.length > questionLimit) {
-          throw new Error('Could not verify multiple questions against the original dataset.');
-        }
-        keys.add(follow.messageKey);
-        groups.push({ message, messageKey: follow.messageKey, entries: [], done: false });
+      // When an approval result and queued input share a turn, only
+      // consume the hold if its tool result precedes the new question.
+      const firstNew = users[echo ? 1 : 0];
+      const boundary = firstNew ? turn.transcript.indexOf(firstNew) : turn.transcript.length;
+      const receipt = pendingTool && turn.transcript.some((entry, index) =>
+        index < boundary && entry.role === 'tool' && entry.tool_call_id === pendingTool);
+      if (next !== seq + incoming + (pendingId ? 1 : 0) || (pendingId && !receipt)) {
+        historyOnly = 'APM could not confirm the order of questions and tool decisions.';
       }
     } else if (next !== seq && !(pendingId && next === seq + 1)) {
-      throw new Error('This session contains multiple questions or missing decisions.');
+      if (!previous?.interrupted && turn.interrupted !== true) {
+        throw new Error('This session contains multiple questions or missing decisions.');
+      }
+      historyOnly = 'An interrupted turn has an unaccounted message.';
     }
-    if (next !== seq) pendingId = undefined;
+    if (next !== seq || incoming) {
+      pendingId = undefined;
+      pendingTool = undefined;
+    }
     seq = next;
-    const group = groups.at(-1);
-    if (!group) throw new Error('Could not verify the original question.');
-    group.done = turn.inboxProgress.messageDone === true;
-    group.interrupted = turn.interrupted === true;
+    // Split at the actual user entry. A leading tool result still belongs
+    // to the prior question. Only the last question owns the turn status.
     for (const entry of turn.transcript) {
-      group.entries.push(entry);
+      if (entry === echo) continue;
+      if (entry.role === 'user') {
+        const message = entry.content;
+        const follow = groups.length && typeof message === 'string' && message.length <= messageLimit
+          ? parseJson(message) : undefined;
+        if (typeof message !== 'string' || !message.trim() || message.length > messageLimit ||
+            (groups.length && !record(follow))) {
+          if (!groups.length) throw new Error('Could not verify the original question.');
+          return { groups, result: { ...questionScope(groups[0].message),
+            historyOnly: 'A later question could not be read. Showing only the verified history.' } };
+        }
+        if (!groups.length) {
+          if (sent && message !== sent) throw new Error('Could not verify that this session matches the submitted question.');
+          dataset = questionScope(message).dataset;
+          groups.push({ message, entries: [], done: false });
+        } else {
+          if (!record(follow) || follow.followUp !== true || !validId(follow.messageKey) || keys.has(follow.messageKey) ||
+              !dataset || follow.datasetId !== dataset || !text(follow.question) || follow.question.length > questionLimit) {
+            throw new Error('Could not verify multiple questions against the original dataset.');
+          }
+          if (pendingId) historyOnly = 'A new question overlaps an unresolved tool decision.';
+          keys.add(follow.messageKey);
+          groups.push({ message, messageKey: follow.messageKey, entries: [], done: false });
+        }
+      }
+      groups.at(-1)?.entries.push(entry);
       if (entry.kind === 'heldCall') {
-        if (!validId(entry.approvalId) || held.has(entry.approvalId) || pendingId) {
+        if (!groups.length || !validId(entry.approvalId) || held.has(entry.approvalId) || pendingId) {
           throw new Error('Could not verify the held approval.');
         }
         pendingId = entry.approvalId;
+        pendingTool = text(entry.toolCallId) ? entry.toolCallId : undefined;
         held.add(pendingId);
       }
     }
+    const group = groups.at(-1);
+    if (!group) throw new Error('Could not verify the original question.');
+    group.done = turn.inboxProgress.messageDone === true;
+    group.interrupted ||= turn.interrupted === true;
   }
   const group = groups.at(-1)!;
   const scope = questionScope(groups[0].message);
+  if (historyOnly) return { groups, result: { ...scope, historyOnly } };
   if (group.interrupted) {
     if (approvals.length) throw new Error('The stopped answer still has a pending request. No action was taken.');
     return { groups, result: working ? null : { ...scope, interrupted: true } };
@@ -489,14 +530,17 @@ async function readConversation(selection: Selection, signal: AbortSignal) {
   signal.throwIfAborted();
   if (rows.length !== 1) throw new Error('Could not find this session. Refresh recent sessions.');
   const snapshot = rows[0];
+  if (snapshot.sessionId !== undefined && snapshot.sessionId !== selection.sessionId) {
+    throw new Error('Cribl returned a different session. Refresh recent sessions.');
+  }
   return { snapshot, ...conversation(snapshot, selection.message) };
 }
 
 // Only target an observed, unfinished question. A working session can
 // still show the last completed answer while another message is queued.
-function activeAnswer({ snapshot, groups }: Awaited<ReturnType<typeof readConversation>>): ActiveAnswer | undefined {
+function activeAnswer({ snapshot, groups, result }: Awaited<ReturnType<typeof readConversation>>): ActiveAnswer | undefined {
   const last = groups.at(-1);
-  if (!last || last.done || last.interrupted || snapshot.state !== 'working' ||
+  if (result?.historyOnly || !last || last.done || last.interrupted || snapshot.state !== 'working' ||
       (Array.isArray(snapshot.approvals) && snapshot.approvals.length) || last.entries.at(-1)?.kind === 'heldCall') return;
   const { dataset, question } = questionScope(last.message);
   if (dataset && question) return { dataset, question, messageKey: last.messageKey };
@@ -532,7 +576,7 @@ export async function interruptAnswer(selection: Selection, target: ActiveAnswer
     signal.throwIfAborted();
     const { groups, result, snapshot } = await readConversation(selection, signal);
     const last = groups.at(-1);
-    if (!last || last.messageKey !== target.messageKey || questionScope(last.message).question !== target.question ||
+    if (result?.historyOnly || !last || last.messageKey !== target.messageKey || questionScope(last.message).question !== target.question ||
         questionScope(last.message).dataset !== target.dataset || result?.approval) break;
     if (result?.interrupted) return;
     if (snapshot.state !== 'working') break;
@@ -565,7 +609,7 @@ async function readSession(selection: Selection, signal: AbortSignal, onEvidence
       if (!messageKey) {
         const gaps = reviewGaps(message, snapshot.createdAt, cards);
         if (gaps) {
-          if (missingResults || entries.some(e => e.role === 'tool' &&
+          if (result?.historyOnly || missingResults || entries.some(e => e.role === 'tool' &&
               typeof e.content === 'string' && /^(401|403)\b/.test(e.content))) gaps.canLoad = false;
           exchange.reviewGaps = gaps;
         }
@@ -629,7 +673,7 @@ export async function waitForReport(selection: Selection, signal: AbortSignal,
         if (!signal.aborted) onSearch?.(pending.search);
         continue;
       }
-    } else if (result && (pending || !awaitingMessage?.())) return result;
+    } else if (result && (result.historyOnly || pending || !awaitingMessage?.())) return result;
     await pause(signal, attempt < 8 ? 2000 : 5000);
   }
   throw new Error('Still waiting after five minutes. The session may continue on the server. Refresh to check again.');

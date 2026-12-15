@@ -149,7 +149,14 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
         // A stale snapshot during delivery must not erase earlier replies.
         setExchanges(previous => turns.length < previous.length ? previous : turns);
       }, () => !!waitingFor.current);
-      if (!signal.aborted) onResult(selected.sessionId, result);
+      if (!signal.aborted) {
+        if (result.historyOnly) {
+          waitingFor.current = undefined;
+          setQueued(undefined);
+          setChoice(undefined);
+        }
+        onResult(selected.sessionId, result);
+      }
       return result;
     } finally {
       if (!signal.aborted) reading.current = false;
@@ -179,7 +186,7 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
 
   function submit(value: string) {
     const replacement = value.trim();
-    if (!replacement || replacement.length > questionLimit || choice || saving || paused ||
+    if (!replacement || replacement.length > questionLimit || data?.historyOnly || choice || saving || paused ||
         queued || approval || error || failure) return;
     if (loading) {
       setChoice({ target: active, replacement });
@@ -189,7 +196,7 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
   }
 
   async function send(input: string, stop?: ActiveAnswer) {
-    if (pending.current || waitingFor.current || approval || error || failure || stopError ||
+    if (pending.current || waitingFor.current || data?.historyOnly || approval || error || failure || stopError ||
         !dataset || !question || (!stop && !input) || input.length > questionLimit) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -305,7 +312,14 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
             </div>
           </section>}
       </div>
-      {dataset && question && <div className={s.composer}>
+      {data?.historyOnly ? <div className={s.composer}>
+        <Alert appearance="warning" layout="section">
+          Read-only history. {data.historyOnly} Automatic approvals are paused. Refresh or start a new investigation.
+        </Alert>
+        <div className={s.actions}>
+          <Button size="sm" disabled={loading} onClick={() => setRevision(n => n + 1)}>Check session</Button>
+        </div>
+      </div> : dataset && question && <div className={s.composer}>
         {(sendError || stopError) && <div role="alert" className={s.row}>
           {stopError || sendError}
           <Button variant="secondary" size="sm" disabled={loading} onClick={() => {
@@ -375,7 +389,7 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
   const onResult = useCallback((id: string, result: InvestigationResult) => {
     setPreviews(old => new Map(old).set(id, {
       title: result.question ?? result.report?.headline ?? '',
-      status: result.interrupted ? 'Stopped' : result.approval ? 'Review'
+      status: result.historyOnly ? 'Partial' : result.interrupted ? 'Stopped' : result.approval ? 'Review'
         : result.missingResults || result.reviewGaps ? 'Partial' : 'Done',
     }));
     refresh();

@@ -162,6 +162,48 @@ describe('manual APM server sessions', () => {
     }
   });
 
+  it('keeps distinct APM messages consumed together, including two identical questions', async () => {
+    const follow = (messageKey: string) => ({ role: 'user', content: JSON.stringify({
+      datasetId: 'my_spans', question: 'What next?', followUp: true, messageKey,
+    }) });
+    const batch = { ...last, seq: 3, inboxProgress: { lastMessageSeq: 3, messageDone: true },
+      transcript: [follow('two'), follow('three'), ...last.transcript] };
+    const view = { ...snapshot, lastSettled: 3, turns: [first, last, batch] };
+    const history = vi.fn();
+    const api = mockApi(Response.json({ items: [view] }));
+    await waitForReport({ sessionId: 'one' }, new AbortController().signal, undefined, history);
+    const [original, earlier, latest] = history.mock.calls[0][0];
+    expect(original.report).toEqual(report);
+    expect(earlier.messageKey).toBe('two');
+    expect(earlier.report).toBeUndefined();
+    expect(latest.messageKey).toBe('three');
+    expect(latest.report).toEqual(report);
+    expect(api).toHaveBeenCalledOnce();
+    const duplicate = { ...batch, transcript: [follow('two'), follow('two'), ...last.transcript] };
+    expect(() => sessionResult({ ...view, turns: [first, last, duplicate] })).toThrow(/verify/);
+  });
+
+  it('rejects a different session ID on a history read even with no initial prompt to compare', async () => {
+    const api = mockApi(Response.json({ items: [{ ...snapshot, sessionId: 'different' }] }));
+    await expect(waitForReport({ sessionId: 'one' }, new AbortController().signal)).rejects.toThrow(/different session/);
+    expect(api).toHaveBeenCalledOnce();
+  });
+
+  it('keeps earlier findings but hides an unrecognized continuation and all later content', async () => {
+    const history = vi.fn();
+    const view = { ...snapshot, lastSettled: 3, turns: [...snapshot.turns, {
+      seq: 3, inboxProgress: { lastMessageSeq: 2, messageDone: true },
+      transcript: [{ role: 'user', content: 'private' },
+        { role: 'assistant', content: JSON.stringify({ ...report, headline: 'private' }) }],
+    }] };
+    const api = mockApi(Response.json({ items: [view] }));
+    const result = await waitForReport({ sessionId: 'one' }, new AbortController().signal, undefined, history);
+    expect(result.historyOnly).toBeTruthy();
+    expect(history.mock.calls[0][0]).toMatchObject([{ report }]);
+    expect(JSON.stringify(history.mock.calls)).not.toContain('private');
+    expect(api).toHaveBeenCalledOnce();
+  });
+
   it('bounds responses and prevents unsafe identifiers from reaching the host', async () => {
     const api = mockApi(new Response('x'.repeat(2 * 1024 * 1024 + 1)));
     const signal = new AbortController().signal;
@@ -261,6 +303,20 @@ describe('stopping a running answer', () => {
     expect(history.mock.calls[0][0]).toMatchObject([{ ...target, interrupted: true }, { question: 'What next?', report }]);
     expect(api).toHaveBeenCalledOnce();
   });
+
+  it('reopens an interruption with a repeated envelope and the keyed replacement together', async () => {
+    const follow = JSON.stringify({ datasetId: target.dataset, question: 'What next?', followUp: true, messageKey: 'two' });
+    const replay = { ...stopped, state: 'inactive', lastSettled: 3, turns: [...stopped.turns, {
+      seq: 3, inboxProgress: { lastMessageSeq: 2, messageDone: true },
+      transcript: [first.transcript[0], { role: 'user', content: follow }, ...last.transcript],
+    }] };
+    const history = vi.fn();
+    const api = mockApi(read(replay));
+    const result = await waitForReport({ sessionId: 'one' }, signal, undefined, history);
+    expect(result.historyOnly).toBeUndefined();
+    expect(history.mock.calls[0][0]).toMatchObject([{ ...target, interrupted: true }, { question: 'What next?', report }]);
+    expect(api).toHaveBeenCalledOnce();
+  });
 });
 
 describe('ARE per-call decisions', () => {
@@ -275,6 +331,47 @@ describe('ARE per-call decisions', () => {
   const shown = { id: 'a1', search: { ...search, dataset: 'my_spans' } };
   const read = (item = held()) => Response.json({ items: [item] });
   const saved = () => Response.json({ dataset: 'my_spans', areInvestigations: true });
+
+  it('can account for an approval receipt and a new question in one turn', async () => {
+    const follow = JSON.stringify({ datasetId: 'my_spans', question: 'Next?', followUp: true, messageKey: 'two' });
+    const approved = held();
+    const resumed = { ...approved, approvals: [], lastSettled: 3, turns: [...approved.turns, {
+      seq: 3, inboxProgress: { lastMessageSeq: 3, messageDone: true }, transcript: [
+        { role: 'tool', tool_call_id: 'c', content: 'private' }, { role: 'user', content: follow }, ...last.transcript,
+      ],
+    }] };
+    const api = mockApi(Response.json({ items: [resumed] }));
+    const history = vi.fn();
+    const result = await waitForReport({ sessionId: 'one' }, new AbortController().signal, undefined, history);
+    expect(result.historyOnly).toBeUndefined();
+    expect(history.mock.calls[0][0][1]).toMatchObject({ question: 'Next?', report });
+    expect(JSON.stringify(history.mock.calls)).not.toContain('private');
+    expect(api).toHaveBeenCalledOnce();
+  });
+
+  it('shows ambiguous sequence history without approving a request, polling forever or allowing a stop', async () => {
+    const follow = JSON.stringify({ datasetId: 'my_spans', question: 'Next?', followUp: true, messageKey: 'two' });
+    const view = held();
+    const bad = { ...view, lastSettled: 3, turns: [first, last, {
+      ...view.turns[1], seq: 3, inboxProgress: { lastMessageSeq: 7, messageDone: true },
+      transcript: [{ role: 'user', content: follow }, ...view.turns[1].transcript],
+    }] };
+    const api = mockApi(Response.json({ items: [bad] }), saved(), Response.json({ items: [{
+      ...bad, state: 'working', approvals: [], turns: [first, last, {
+        seq: 3, inboxProgress: { lastMessageSeq: 7, messageDone: false }, transcript: [{ role: 'user', content: follow }],
+      }],
+    }] }));
+    const history = vi.fn();
+    const signal = new AbortController().signal;
+    const result = await waitForReport(selection, signal, undefined, history, () => true);
+    expect(result.historyOnly).toBeTruthy();
+    expect(result.approval).toBeUndefined();
+    expect(history.mock.calls[0][0][0].report).toEqual(report);
+    expect(api).toHaveBeenCalledOnce();
+    await expect(interruptAnswer(selection, { dataset: 'my_spans', question: 'Next?', messageKey: 'two' }, signal))
+      .rejects.toThrow(/No stop/);
+    expect(api).toHaveBeenCalledTimes(3);
+  });
 
   it('re-reads the exact request, and accepts a later answer to one user message', async () => {
     expect(sessionResult(held(), prompt)?.approval).toEqual(shown);

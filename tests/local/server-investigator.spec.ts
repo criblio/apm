@@ -442,6 +442,57 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
+for (const scenario of ['interruption', 'approval', 'ambiguous'] as const) {
+  test('Recent sessions reopens a follow-up after ' + scenario + ' without replaying writes', async ({ page }) => {
+    const { state, posts, messages } = await setup(page, true, false, 1);
+    const initial = { role: 'user', content: JSON.stringify({ datasetId: 'my_spans', question }) };
+    const next = { role: 'user', content: JSON.stringify({
+      datasetId: 'my_spans', question: 'Check the payment service.', followUp: true, messageKey: 'guidance',
+    }) };
+    const answer = { role: 'assistant', content: JSON.stringify(report) };
+    const evidenceRows = evidence(true).slice(0, 4);
+    const interrupted = scenario === 'interruption';
+    const decision = scenario === 'approval';
+    const turns = [
+      { seq: 1, inboxProgress: { lastMessageSeq: 1, messageDone: !interrupted }, interrupted, transcript: [
+        initial, ...evidenceRows, ...(decision ? [{ kind: 'heldCall', approvalId: 'prior', toolCallId: 'job' }] : []),
+      ] },
+      { seq: 2, inboxProgress: { lastMessageSeq: interrupted ? 2 : decision ? 3 : 5, messageDone: true }, transcript: [
+        ...(interrupted ? [initial] : decision ? [{ role: 'tool', tool_call_id: 'job', content: 'private result' }] : []),
+        next, answer,
+      ] },
+    ];
+    const methods: string[] = [];
+    await page.route('**/agents/apm/sessions/older0**', route => {
+      methods.push(route.request().method());
+      return route.fulfill({ json: { items: [{ sessionId: 'older0', state: 'inactive', lastSettled: 2, turns }] } });
+    });
+    const side = page.getByRole('complementary', { name: 'Recent sessions' });
+    const main = page.getByRole('region', { name: 'Server investigation', exact: true });
+    for (let round = 0; round < 2; round++) {
+      await side.locator('button[aria-pressed]').first().click();
+      await expect(main.getByText(report.headline)).toBeVisible();
+      await expect(main.getByText(question, { exact: true })).toHaveCount(1);
+      await expect(main.getByText('46.25 ms')).toBeVisible();
+      await expect(main.getByText('Check the payment service.', { exact: true })).toHaveCount(1);
+      await expect(main.getByText('private result')).toHaveCount(0);
+      if (interrupted) await expect(main.getByText(/Answer stopped/)).toBeVisible();
+      const composer = main.getByLabel('Follow up in this investigation');
+      if (scenario === 'ambiguous') {
+        await expect(main.getByText(/Read-only history/)).toBeVisible();
+        await expect(composer).toHaveCount(0);
+      } else await expect(composer).toBeEditable();
+      if (round === 0) {
+        await main.getByText('Check the payment service.', { exact: true }).scrollIntoViewIfNeeded();
+        await main.screenshot({ path: test.info().outputPath('reopen-' + scenario + '.png') });
+      }
+      await side.getByRole('button', { name: 'New investigation' }).click();
+    }
+    expect(methods).toEqual(['GET', 'GET']);
+    expect([...posts, ...messages, ...state.decisions]).toEqual([]);
+  });
+}
+
 test('checking a lost follow-up response reads the same session without retrying the write', async ({ page }) => {
   const { state, posts, messages } = await setup(page, true, true);
   const first = page.getByLabel('Server investigation question');
