@@ -18,7 +18,7 @@ function age(timestamp: number) {
 
 export interface SessionPreview {
   title: string;
-  status?: 'Running' | 'Review' | 'Partial' | 'Done';
+  status?: 'Running' | 'Review' | 'Partial' | 'Stopped' | 'Done';
 }
 
 interface Props {

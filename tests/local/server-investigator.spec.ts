@@ -62,7 +62,7 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
   const calls: string[] = [];
   const messages: string[] = [];
   const state = { listStatus: 200, readStatus: 200, drop: false, running: false, enabled, denySave: false, approval,
-    sample: false, lostMessage: false, hideMessages: false, evidence: false, incomplete: false, unsafe: false, lostDecision: false, decisions: [] as string[], writes: 0 };
+    stopped: false, loseStop: false, sample: false, lostMessage: false, hideMessages: false, evidence: false, incomplete: false, unsafe: false, lostDecision: false, decisions: [] as string[], writes: 0 };
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
     window.CRIBL_API_URL = location.origin + '/api/v1';
@@ -85,6 +85,14 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
     }
     if (!path.startsWith(list)) return route.fulfill({ status: 403, json: {} });
     calls.push(req.method() + ' ' + path);
+    if (path === list + '/one/cancel') {
+      expect(req.method()).toBe('POST');
+      expect(req.postDataJSON()).toEqual({});
+      state.stopped = true;
+      state.running = false;
+      if (state.loseStop) return route.abort('failed');
+      return route.fulfill({ status: 200, json: { items: [{}] } });
+    }
     if (path === list + '/one/messages') {
       expect(req.method()).toBe('POST');
       messages.push(req.postDataJSON().message);
@@ -123,7 +131,8 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
       ...(approval ? [{ seq: 2, inboxProgress: { lastMessageSeq: 1, messageDone: true },
         transcript: [{ kind: 'heldCall', toolCallId: 'tool', approvalId: 'held' }] }] : []),
       ...(!state.approval && !state.running ? [{ seq: approval ? 3 : 2, inboxProgress: { lastMessageSeq: approval ? 2 : 1, messageDone: true },
-        transcript: [{ role: 'assistant', content: JSON.stringify(report) }] }] : []),
+        interrupted: state.stopped,
+        transcript: state.stopped ? [] : [{ role: 'assistant', content: JSON.stringify(report) }] }] : []),
       ...(!state.hideMessages && !state.running ? messages.map((content, i) => ({
         seq: i + (approval ? 4 : 3), inboxProgress: { lastMessageSeq: i + (approval ? 3 : 2), messageDone: true },
         transcript: [{ role: 'user', content }, { role: 'assistant', content: JSON.stringify({
@@ -441,3 +450,73 @@ test('checking a lost follow-up response reads the same session without retrying
   expect(messages).toHaveLength(1);
   expect(posts).toHaveLength(1);
 });
+
+
+for (const redirect of [false, true]) {
+  test('interrupt the active answer and ' + (redirect ? 'send a replacement' : 'preserve evidence'), async ({ page }) => {
+    const { state, calls, messages, posts } = await setup(page);
+    state.running = state.sample = true;
+    if (redirect) await page.evaluate(() => document.body.classList.add('dark'));
+    const first = page.getByLabel('Server investigation question');
+    await first.fill(question);
+    await first.press('Enter');
+    const composer = page.getByLabel('Follow up in this investigation');
+    const instruction = 'Focus on payment calls instead.';
+    const label = redirect ? 'Stop and send' : 'Stop answer';
+    if (redirect) await composer.fill(instruction);
+    const action = page.getByRole('button', { name: label, exact: true });
+    await action.click();
+    const confirm = page.getByRole('dialog');
+    await expect(confirm).toContainText(question);
+    await confirm.getByRole('button', { name: 'Keep working' }).press('Enter');
+    await expect(confirm).toHaveCount(0);
+    expect(state.stopped).toBe(false);
+    await action.press('Enter');
+    if (redirect) await expect(confirm).toContainText(instruction);
+    await confirm.screenshot({ path: test.info().outputPath(redirect ? 'redirect.png' : 'stop.png') });
+    await confirm.getByRole('button', { name: label }).click();
+    await expect(page.getByText(/Answer stopped/)).toBeVisible();
+    await expect(page.getByText('46.25 ms')).toBeVisible();
+    await expect(page.getByText(report.headline)).toHaveCount(0);
+    expect(calls.filter(c => c.endsWith('/cancel'))).toHaveLength(1);
+    expect(posts).toHaveLength(1);
+    await expect(composer).toBeEditable();
+    if (!redirect) {
+      await expect(page.getByText('Stopped', { exact: true })).toBeVisible();
+      expect(messages).toHaveLength(0);
+      await composer.fill(instruction);
+      await composer.press('Enter');
+    }
+    await expect(page.getByText('Answer 2')).toBeVisible();
+    expect(messages).toHaveLength(1);
+    expect(JSON.parse(messages[0]).question).toBe(instruction);
+    const cancel = calls.indexOf('POST ' + list + '/one/cancel');
+    const send = calls.indexOf('POST ' + list + '/one/messages');
+    expect(calls.slice(cancel + 1, send)).toContain('GET ' + list + '/one');
+    await expect(page.getByText(/Answer stopped/)).toBeVisible();
+    expect(await page.pageErrors()).toEqual([]);
+  });
+}
+
+for (const lost of [false, true]) {
+  test('keep guidance unsent when ' + (lost ? 'the stop response is lost' : 'the answer finishes first'), async ({ page }) => {
+    const { state, calls, messages } = await setup(page);
+    state.running = true;
+    state.loseStop = lost;
+    const first = page.getByLabel('Server investigation question');
+    await first.fill(question);
+    await first.press('Enter');
+    const composer = page.getByLabel('Follow up in this investigation');
+    await composer.fill('Look at the trace instead.');
+    await page.getByRole('button', { name: 'Stop and send' }).click();
+    if (!lost) state.running = false;
+    await page.getByRole('dialog').getByRole('button', { name: 'Stop and send' }).click();
+    await expect(page.getByText(/Your follow-up was not sent/)).toBeVisible();
+    await page.getByRole('button', { name: 'Check session' }).click();
+    await expect(page.getByText(lost ? /Answer stopped/ : report.headline)).toBeVisible();
+    await expect(composer).toContainText('Look at the trace instead.');
+    expect(messages).toHaveLength(0);
+    expect(calls.filter(c => c.endsWith('/cancel'))).toHaveLength(lost ? 1 : 0);
+    expect(state.decisions).toHaveLength(0);
+  });
+}

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSeedPrompt, buildTelemetryPreamble, eventWindow } from '../agentContext';
 import { setMetricsRead } from '../metricsRead';
 import { setCurrentDataset } from '@criblio/app-utils/dataset';
-import { decideApproval, listSessions, parseReport, sendFollowUp, serviceMetricPlan, sessionResult, startSession, waitForReport } from '../serverInvestigator';
+import { decideApproval, interruptAnswer, listSessions, parseReport, sendFollowUp, serviceMetricPlan, sessionResult, startSession, waitForReport } from '../serverInvestigator';
 
 const report = {
   headline: 'No change', conclusion: 'Rates are stable.', confidence: 'medium',
@@ -178,6 +178,67 @@ describe('manual APM server sessions', () => {
     controller.abort();
     await expect(waiting).rejects.toThrow();
     expect(api).toHaveBeenCalledExactlyOnceWith('/api/v1/agents/apm/sessions/s1', expect.objectContaining({ method: 'GET' }));
+  });
+});
+
+describe('stopping a running answer', () => {
+  const selection = { sessionId: 'one', message: prompt };
+  const target = { dataset: 'my_spans', question: 'Is the error rate increasing?' };
+  const running = { state: 'working', lastSettled: 1, turns: [first] };
+  const stopped = { ...snapshot, turns: [first, { ...last, interrupted: true, transcript: [] }] };
+  const saved = () => Response.json({ dataset: 'my_spans', areInvestigations: true });
+  const read = (session: object) => Response.json({ items: [session] });
+  const signal = new AbortController().signal;
+
+  it('requires the same observed answer and a stopped turn after the empty JSON post', async () => {
+    const api = mockApi(saved(), read(running), Response.json({ items: [{}] }), read(stopped));
+    await interruptAnswer(selection, target, signal);
+    expect(api).toHaveBeenCalledTimes(4);
+    expect(api).toHaveBeenNthCalledWith(3, '/api/v1/agents/apm/sessions/one/cancel',
+      expect.objectContaining({ method: 'POST', body: '{}' }));
+    expect(sessionResult(stopped)).toEqual({ ...target, interrupted: true });
+    expect(sessionResult({ ...stopped, state: 'working' })).toBeNull();
+    // Even a partially written report must not appear as a final answer.
+    expect(sessionResult({ ...snapshot, turns: [first, { ...last, interrupted: true }] })?.report).toBeUndefined();
+    expect(() => sessionResult({ ...stopped, approvals: [{ id: 'hold', status: 'pending' }] })).toThrow(/pending/);
+  });
+
+  it('never interrupts a different question, a finished answer, a held action or another dataset', async () => {
+    const follow = JSON.stringify({ datasetId: target.dataset, question: target.question, followUp: true, messageKey: 'other' });
+    const changed = { ...running, lastSettled: 3, turns: [...snapshot.turns, {
+      seq: 3, inboxProgress: { lastMessageSeq: 2, messageDone: false }, transcript: [{ role: 'user', content: follow }],
+    }] };
+    for (const view of [snapshot, changed, { ...snapshot, state: 'working' },
+      { ...running, approvals: [{ id: 'pending', status: 'pending' }] }]) {
+      const api = mockApi(saved(), read(view));
+      await expect(interruptAnswer(selection, target, signal)).rejects.toThrow(/No stop/);
+      expect(api).toHaveBeenCalledTimes(2);
+    }
+    const api = mockApi(saved());
+    await expect(interruptAnswer({ sessionId: '../other' }, target, signal)).rejects.toThrow(/Invalid/);
+    await expect(interruptAnswer(selection, { ...target, dataset: 'other' }, signal)).rejects.toThrow(/confirm/);
+    expect(api).toHaveBeenCalledOnce();
+  });
+
+  it('does not treat a receipt, denial or raced completion as a confirmed interruption', async () => {
+    for (const status of [403, 404, 503, 200]) {
+      const api = mockApi(saved(), read(running), Response.json({}, { status }), read(snapshot));
+      await expect(interruptAnswer(selection, target, signal)).rejects.toThrow(/requires access|unavailable|failed|did not confirm/);
+      expect(api.mock.calls.length).toBe(status === 200 ? 4 : 3);
+    }
+  });
+
+  it('replays a stopped question followed by a valid report without running a tool', async () => {
+    const follow = JSON.stringify({ datasetId: target.dataset, question: 'What next?', followUp: true, messageKey: 'two' });
+    const resumed = { ...stopped, lastSettled: 3, turns: [...stopped.turns, {
+      seq: 3, inboxProgress: { lastMessageSeq: 2, messageDone: true },
+      transcript: [{ role: 'user', content: follow }, ...last.transcript],
+    }] };
+    const api = mockApi(read(resumed));
+    const history = vi.fn();
+    expect((await waitForReport(selection, signal, undefined, history)).report).toEqual(report);
+    expect(history.mock.calls[0][0]).toMatchObject([{ ...target, interrupted: true }, { question: 'What next?', report }]);
+    expect(api).toHaveBeenCalledOnce();
   });
 });
 

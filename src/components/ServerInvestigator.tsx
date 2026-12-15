@@ -3,11 +3,11 @@ import { InvestigatorTranscript, type InvestigatorToolCallEntry, type Investigat
 import { toolEntry } from '../api/serverEvidence';
 import { loadServiceFollowUp } from '../api/serviceFollowUp';
 import { getMetricsRead } from '../api/metricsRead';
-import { AgentPrompt, Alert, Button, RecommendedAction, Tag } from '@capra/core';
+import { AgentPrompt, Alert, Button, Modal, RecommendedAction, Tag } from '@capra/core';
 import { useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
 import {
-  decideApproval, sendFollowUp, questionScope, questionLimit, startSession, waitForReport,
-  type Approval, type InvestigationResult, type Selection, type ServerExchange, type ServerReport,
+  decideApproval, interruptAnswer, sendFollowUp, questionScope, questionLimit, startSession, waitForReport,
+  type ActiveAnswer, type Approval, type InvestigationResult, type Selection, type ServerExchange, type ServerReport,
 } from '../api/serverInvestigator';
 import { investigationLaunch } from '../hooks/useInvestigate';
 import { usePanelRead } from '../hooks/usePanelRead';
@@ -102,6 +102,9 @@ function Exchange({ exchange, renderToolCard }: { exchange: ServerExchange; rend
       Partial investigation. The agent finished without a complete, displayable result for {missingResults === 1
         ? 'one query' : missingResults + ' queries'}. Missing evidence cannot establish service health.
     </Alert>}
+    {exchange.interrupted && <div role="status" className={s.muted}>
+      Answer stopped. Evidence collected so far may be incomplete.
+    </div>}
     {report && <Report report={report} />}
   </>;
 }
@@ -121,6 +124,8 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
   const [draft, setDraft] = useState('');
   const [queued, setQueued] = useState('');
   const [sendError, setSendError] = useState('');
+  const [confirmStop, setConfirmStop] = useState<{ target: ActiveAnswer; replacement: string }>();
+  const [stopError, setStopError] = useState('');
   const waitingFor = useRef<string | undefined>(undefined);
   const reading = useRef(false);
   const feed = useRef<HTMLDivElement>(null);
@@ -143,7 +148,11 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
       if (!signal.aborted) reading.current = false;
     }
   }, [selected, onResult]);
-  const { data, error, loading } = usePanelRead(load, revision);
+  // Suspend the approval loop before a stop. Only an explicit check
+  // resumes it if the cancellation response was lost or ambiguous.
+  const paused = !!confirmStop || !!stopError;
+  const { data, error, loading } = usePanelRead(paused ? null : load, revision);
+  const active = loading && !queued && !saving && !sendError ? exchanges.at(-1)?.active : undefined;
   const approval = loading ? undefined : data?.approval;
   const scope = exchanges[0] ?? questionScope(selected.message);
   const { dataset, question } = scope;
@@ -152,14 +161,21 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
     if (feed.current && follow.current) feed.current.scrollTop = feed.current.scrollHeight;
   }, [exchanges, queued, loading]);
 
-  async function send(input: string) {
-    if (pending.current || waitingFor.current || approval || error || failure ||
-        !dataset || !question || !input.trim() || input.trim().length > questionLimit) return;
+  async function send(input: string, stop?: ActiveAnswer) {
+    if (pending.current || waitingFor.current || approval || error || failure || stopError ||
+        !dataset || !question || (!stop && (paused || !input.trim())) || input.trim().length > questionLimit) return;
     const controller = new AbortController();
     pending.current = controller;
     setSaving(true);
     setSendError('');
+    let stopped = false;
     try {
+      if (stop) {
+        await interruptAnswer(selected, stop, controller.signal);
+        if (controller.signal.aborted) return;
+        stopped = true;
+        if (!input) return;
+      }
       const sent = await sendFollowUp(selected.sessionId, dataset, input, controller.signal);
       if (controller.signal.aborted) return;
       follow.current = true;
@@ -169,12 +185,24 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
       onRunning(selected.sessionId, question);
       // Do not interrupt a poll or an in-flight decision to start another
       // reader. A stale idle snapshot cannot finish the queued question.
-      if (!reading.current) setRevision(n => n + 1);
+      if (!stop && !reading.current) setRevision(n => n + 1);
     } catch (err) {
-      if (!controller.signal.aborted) setSendError(err instanceof Error ? err.message : 'Could not confirm your follow-up.');
+      if (controller.signal.aborted) return;
+      if (stop && !stopped) {
+        const reason = err instanceof Error ? err.message : 'Could not confirm the stop.';
+        setStopError(reason + (input ? ' Your follow-up was not sent.' : ''));
+      } else {
+        setSendError(err instanceof Error ? err.message : 'Could not confirm your follow-up.');
+      }
     } finally {
       pending.current = null;
-      if (!controller.signal.aborted) setSaving(false);
+      if (!controller.signal.aborted) {
+        setSaving(false);
+        if (stop) {
+          setConfirmStop(undefined);
+          setRevision(n => n + 1);
+        }
+      }
     }
   }
 
@@ -230,20 +258,35 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
           </section>}
       </div>
       {dataset && question && <div className={s.composer}>
-        {sendError && <div role="alert" className={s.row}>
-          {sendError}
+        {(sendError || stopError) && <div role="alert" className={s.row}>
+          {stopError || sendError}
           <Button variant="secondary" size="sm" disabled={loading} onClick={() => {
-            setSendError(''); setRevision(n => n + 1);
+            setStopError(''); setSendError(''); setRevision(n => n + 1);
           }}>Check session</Button>
         </div>}
         <AgentPrompt layout="inline" state="default" aria-label="Follow up in this investigation"
-          value={draft} onChange={setDraft} onSubmit={send} disabled={saving || !!approval || !!error || !!failure || !!queued}
+          value={draft} onChange={setDraft} onSubmit={value => send(value)}
+          disabled={saving || paused || !!approval || !!error || !!failure || !!queued}
           placeholder={loading ? 'Add context or redirect the investigation…' : 'Ask a follow-up about this investigation…'} />
-        <span className={s.muted}>{draft.length > questionLimit ? 'Shorten your question to 2,000 characters.'
-          : approval ? 'Resolve the pending request before sending another message.'
-          : queued ? 'The agent may finish its current answer before addressing your message.'
-          : loading ? 'Messages queue while the agent works. Sending does not stop a running tool.'
-          : 'Continue in this session · ' + dataset + ' · Keep secrets out of messages.'}</span>
+        <div className={s.row}>
+          <span className={s.muted}>{draft.length > questionLimit ? 'Shorten your question to 2,000 characters.'
+            : approval ? 'Resolve the pending request before sending another message.'
+            : queued ? 'The agent may finish its current answer before addressing your message.'
+            : loading ? 'Enter queues a message while the agent works.'
+            : 'Continue in this session · ' + dataset + ' · Keep secrets out of messages.'}</span>
+          {active && <Button size="sm" variant="secondary" disabled={draft.trim().length > questionLimit}
+            onClick={() => setConfirmStop({ target: active, replacement: draft.trim() })}>
+            {draft.trim() ? 'Stop and send' : 'Stop answer'}
+          </Button>}
+        </div>
+        {confirmStop && <Modal isOpen title="Stop the current answer?" isDismissible={!saving}
+          cancelButtonText="Keep working" confirmButtonText={confirmStop.replacement ? 'Stop and send' : 'Stop answer'}
+          onClose={() => { if (!pending.current) setConfirmStop(undefined); }}
+          onConfirm={() => send(confirmStop.replacement, confirmStop.target)}>
+          <p>Stop the answer to “{confirmStop.target.question}” in this investigation?</p>
+          <p>Unfinished work may be lost. Searches already submitted can keep running.</p>
+          {confirmStop.replacement && <p>After the stop is confirmed, send “{confirmStop.replacement}” in this session.</p>}
+        </Modal>}
       </div>}
     </>
   );
@@ -263,7 +306,8 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
   const onResult = useCallback((id: string, result: InvestigationResult) => {
     setPreviews(old => new Map(old).set(id, {
       title: result.question ?? result.report?.headline ?? '',
-      status: result.approval ? 'Review' : result.missingResults || result.reviewGaps ? 'Partial' : 'Done',
+      status: result.interrupted ? 'Stopped' : result.approval ? 'Review'
+        : result.missingResults || result.reviewGaps ? 'Partial' : 'Done',
     }));
     refresh();
   }, [refresh]);

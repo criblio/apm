@@ -97,9 +97,11 @@ async function readBody(response: Response) {
 
 type Decision = 'approve' | 'reject';
 
-async function request(action: string, path: string, signal: AbortSignal, payload?: { message: string } | { decision: Decision }) {
+async function request(action: string, path: string, signal: AbortSignal, payload?: { message: string } | { decision: Decision } | Record<string, never>) {
   const creating = payload && 'message' in payload;
-  const retry = path.endsWith('/messages') ? ' Check this session before resending. Your message may have arrived.'
+  const stopping = path.endsWith('/cancel');
+  const retry = stopping ? ' Check the session before trying again. The answer may have stopped.'
+    : path.endsWith('/messages') ? ' Check this session before resending. Your message may have arrived.'
     : creating ? ' Check recent sessions before sending again. The run may have started.'
     : payload ? ' Check the session again before deciding. The action may have completed.' : ' Try refreshing.';
   let response: Response;
@@ -118,7 +120,13 @@ async function request(action: string, path: string, signal: AbortSignal, payloa
   if (response.status === 404) {
     throw new Error(action + ' is unavailable. Check the installed APM agent and session access.');
   }
-  if (response.status !== (creating ? 202 : 200)) {
+  // The cancellation receipt alone cannot tell us which answer was
+  // interrupted. Confirm the same turn in the session before continuing.
+  if (stopping && response.ok) {
+    await response.body?.cancel().catch(() => {});
+    return [];
+  }
+  if (stopping || response.status !== (creating ? 202 : 200)) {
     throw new Error(action + ' failed (HTTP ' + response.status + ').' + retry);
   }
   const body = await readBody(response).catch(() => null);
@@ -304,6 +312,7 @@ export interface InvestigationResult {
   missingResults?: number;
   reviewGaps?: ReviewGaps;
   approval?: Approval;
+  interrupted?: boolean;
 }
 
 interface Exchange {
@@ -311,6 +320,7 @@ interface Exchange {
   messageKey?: string;
   entries: Record<string, unknown>[];
   done: boolean;
+  interrupted?: boolean;
 }
 
 // Each new user message or tool decision advances the inbox sequence.
@@ -374,6 +384,7 @@ function conversation(snapshot: Record<string, unknown>, sent?: string): {
     const group = groups.at(-1);
     if (!group) throw new Error('Could not verify the original question.');
     group.done = turn.inboxProgress.messageDone === true;
+    group.interrupted = turn.interrupted === true;
     for (const entry of turn.transcript) {
       group.entries.push(entry);
       if (entry.kind === 'heldCall') {
@@ -386,8 +397,12 @@ function conversation(snapshot: Record<string, unknown>, sent?: string): {
     }
   }
   const group = groups.at(-1)!;
-  if (working || (!group.done && !approvals.length)) return { groups, result: null };
   const scope = questionScope(groups[0].message);
+  if (group.interrupted) {
+    if (approvals.length) throw new Error('The stopped answer still has a pending request. No action was taken.');
+    return { groups, result: working ? null : { ...scope, interrupted: true } };
+  }
+  if (working || (!group.done && !approvals.length)) return { groups, result: null };
   if (approvals.length) {
     const a = approvals[0];
     if (approvals.length !== 1 || pendingId !== a.id || snapshot.approvalMode !== 'ask' || !scope.question || !scope.dataset) {
@@ -408,7 +423,14 @@ export function sessionResult(snapshot: Record<string, unknown>, sent?: string):
   return conversation(snapshot, sent).result;
 }
 
+export interface ActiveAnswer {
+  dataset: string;
+  question: string;
+  messageKey?: string;
+}
+
 export interface ServerExchange extends InvestigationResult {
+  active?: ActiveAnswer;
   messageKey?: string;
   cards: Awaited<ReturnType<typeof serverEvidence>>['cards'];
 }
@@ -458,23 +480,78 @@ export function reviewGaps(message: string, createdAt: unknown, cards: ServerExc
     canLoad: start >= 1e9 && end > start && end <= Date.now() / 1000 + 60 && end - start <= 30 * 86400 };
 }
 
-async function readSession(selection: Selection, signal: AbortSignal, onEvidence?: EvidenceSink) {
+async function readConversation(selection: Selection, signal: AbortSignal) {
   if (!validId(selection.sessionId)) throw new Error('Invalid session ID.');
   const rows = await request('Reading the investigation', sessions + '/' + selection.sessionId, signal);
   if (rows.length !== 1) throw new Error('Could not find this session. Refresh recent sessions.');
   const snapshot = rows[0];
-  const { groups, result } = conversation(snapshot, selection.message);
+  return { snapshot, ...conversation(snapshot, selection.message) };
+}
+
+// Only target an observed, unfinished question. A working session can
+// still show the last completed answer while another message is queued.
+function activeAnswer({ snapshot, groups }: Awaited<ReturnType<typeof readConversation>>): ActiveAnswer | undefined {
+  const last = groups.at(-1);
+  if (!last || last.done || last.interrupted || snapshot.state !== 'working' ||
+      (Array.isArray(snapshot.approvals) && snapshot.approvals.length) || last.entries.at(-1)?.kind === 'heldCall') return;
+  const { dataset, question } = questionScope(last.message);
+  if (dataset && question) return { dataset, question, messageKey: last.messageKey };
+}
+
+function pause(signal: AbortSignal, ms: number) {
+  signal.throwIfAborted();
+  return new Promise<void>(resolve => {
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    }
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+// The installed Cribl session client posts {} to /cancel. It targets
+// the session, so recheck the visible question immediately before POST.
+// A timeout is ambiguous. Never repeat this write or decide a held tool.
+export async function interruptAnswer(selection: Selection, target: ActiveAnswer, signal: AbortSignal) {
+  if (!validId(selection.sessionId)) throw new Error('Invalid session ID.');
+  await verifyScope(target.dataset, signal);
+  const current = activeAnswer(await readConversation(selection, signal));
+  if (!current || current.question !== target.question || current.dataset !== target.dataset ||
+      current.messageKey !== target.messageKey) {
+    throw new Error('The active answer changed or finished. No stop request was sent.');
+  }
+  signal.throwIfAborted();
+  await request('Stopping the answer', sessions + '/' + selection.sessionId + '/cancel', signal, {});
+  for (let i = 0; i < 12; i++) {
+    signal.throwIfAborted();
+    const { groups, result, snapshot } = await readConversation(selection, signal);
+    const last = groups.at(-1);
+    if (!last || last.messageKey !== target.messageKey || questionScope(last.message).question !== target.question ||
+        questionScope(last.message).dataset !== target.dataset || result?.approval) break;
+    if (result?.interrupted) return;
+    if (snapshot.state !== 'working') break;
+    await pause(signal, 1000);
+  }
+  throw new Error('Cribl did not confirm that this answer stopped. Check the session before trying again.');
+}
+
+async function readSession(selection: Selection, signal: AbortSignal, onEvidence?: EvidenceSink) {
+  const view = await readConversation(selection, signal);
+  const { snapshot, groups, result } = view;
   if (!onEvidence || !groups.length) return result;
   const exchanges: ServerExchange[] = [];
   const dataset = questionScope(groups[0].message).dataset;
   if (!dataset) return result;
-  for (const { message, messageKey, entries, done } of groups) {
+  for (const { message, messageKey, entries, done, interrupted } of groups) {
     const scope = questionScope(message);
     signal.throwIfAborted();
     const { cards, missingResults } = await serverEvidence(entries, dataset);
     const exchange: ServerExchange = { ...scope, messageKey, cards };
     const final = entries.at(-1);
-    if (done && final?.role === 'assistant' && typeof final.content === 'string' &&
+    if (interrupted) exchange.interrupted = true;
+    else if (done && final?.role === 'assistant' && typeof final.content === 'string' &&
         !(Array.isArray(final.tool_calls) && final.tool_calls.length)) {
       try { exchange.report = parseReport(final.content); }
       catch { /* Never expose raw assistant text from an earlier turn. */ }
@@ -492,6 +569,8 @@ async function readSession(selection: Selection, signal: AbortSignal, onEvidence
     }
     exchanges.push(exchange);
   }
+  const active = activeAnswer(view);
+  if (active) exchanges[exchanges.length - 1].active = active;
   if (!signal.aborted) onEvidence(exchanges);
   if (result && 'report' in result) {
     // Preserve incomplete coverage on the original service review even
@@ -547,16 +626,7 @@ export async function waitForReport(selection: Selection, signal: AbortSignal,
         continue;
       }
     } else if (result && (pending || !awaitingMessage?.())) return result;
-    signal.throwIfAborted();
-    await new Promise<void>(resolve => {
-      function done() {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', done);
-        resolve();
-      }
-      const timer = setTimeout(done, attempt < 8 ? 2000 : 5000);
-      signal.addEventListener('abort', done, { once: true });
-    });
+    await pause(signal, attempt < 8 ? 2000 : 5000);
   }
   throw new Error('Still waiting after five minutes. The session may continue on the server. Refresh to check again.');
 }

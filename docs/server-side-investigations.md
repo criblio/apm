@@ -56,6 +56,14 @@ proxy, web search or MCP integration is required.
    transcript before sending another. Resolve any pending action first.
    A follow-up shares the original dataset and the session's Search budget.
    Start a new investigation to switch datasets.
+7. When the session shows an unfinished answer, choose **Stop answer** to
+   interrupt it. To redirect it, type the new guidance first and choose
+   **Stop and send**. Review the current question and any replacement
+   before confirming. **Keep working** dismisses the confirmation.
+   Unfinished work may be lost. Previously submitted Search jobs may
+   keep running. APM retains recorded evidence and labels the stopped
+   answer. The control waits for a visible active question and is hidden
+   during queued delivery and approval review.
 
 **Refresh** reads the list. **Check again** resumes the selected session.
 Neither starts another session. If a write loses its response, check the
@@ -137,6 +145,15 @@ under each question. APM checks the original dataset and counts held
 calls across all questions in the session. It never retries a message
 automatically. After an uncertain send use **Check session** before
 resending.
+
+The session client sends `POST /agents/apm/sessions/{sessionId}/cancel`
+with `{}` after confirmation. APM suspends its approval loop, checks the
+current dataset and active question again, and posts once. The endpoint
+targets the session, so avoid controlling the same investigation from two
+tabs. APM requires the matching interrupted turn and a settled session before
+sending replacement guidance. If the answer finishes first or the stop
+cannot be confirmed, the draft stays in the composer. Use **Check session**
+to read the latest state. This control never requests Search job cancellation.
 
 When a tool is held, the session can be idle with a completed message.
 APM leaves the session in ask mode. It pairs one pending approval ID
