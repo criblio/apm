@@ -99,7 +99,8 @@ type Decision = 'approve' | 'reject';
 
 async function request(action: string, path: string, signal: AbortSignal, payload?: { message: string } | { decision: Decision }) {
   const creating = payload && 'message' in payload;
-  const retry = creating ? ' Check recent sessions before sending again. The run may have started.'
+  const retry = path.endsWith('/messages') ? ' Check this session before resending. Your message may have arrived.'
+    : creating ? ' Check recent sessions before sending again. The run may have started.'
     : payload ? ' Check the session again before deciding. The action may have completed.' : ' Try refreshing.';
   let response: Response;
   try {
@@ -220,6 +221,23 @@ export async function startSession(dataset: string, input: string, signal: Abort
   return { sessionId: rows[0].sessionId, message };
 }
 
+// POST appends to ARE's inbox even while a tool is running. The receipt's
+// messageId is not echoed in turns. Match our own key in the user message
+// so even two identical prompts cannot be mistaken for the previous answer.
+export async function sendFollowUp(sessionId: string, dataset: string, input: string, signal: AbortSignal) {
+  if (!validId(sessionId)) throw new Error('Invalid session ID.');
+  const question = input.trim();
+  if (!question || question.length > questionLimit) throw new Error('Enter a question of up to 2,000 characters.');
+  const datasetId = await verifyScope(dataset, signal);
+  const messageKey = crypto.randomUUID();
+  const message = JSON.stringify({ datasetId, question, followUp: true, messageKey, metricsRead: getMetricsRead() });
+  const rows = await request('Sending your follow-up', sessions + '/' + sessionId + '/messages', signal, { message });
+  if (rows.length !== 1 || !validId(rows[0].messageId)) {
+    throw new Error('Cribl did not confirm your message. Check this session before resending.');
+  }
+  return { messageKey, question };
+}
+
 export interface Approval {
   id: string;
   search?: { dataset: string; query: string; earliest: string; latest: string };
@@ -288,61 +306,114 @@ export interface InvestigationResult {
   approval?: Approval;
 }
 
-// One human question per session. A decision advances lastMessageSeq
-// without adding a second user message. A held tool can be idle and done.
-export function sessionResult(snapshot: Record<string, unknown>, sent?: string): InvestigationResult | null {
+interface Exchange {
+  message: string;
+  messageKey?: string;
+  entries: Record<string, unknown>[];
+  done: boolean;
+}
+
+// Each new user message or tool decision advances the inbox sequence.
+// A tool result continues the same exchange. Never let a subsequent
+// message change dataset, replenish the Search budget or replay a hold.
+function conversation(snapshot: Record<string, unknown>, sent?: string): {
+  groups: Exchange[];
+  result: InvestigationResult | null;
+} {
   const { state, approvals = [], turns, lastSettled } = snapshot;
   if (!Array.isArray(approvals) || approvals.some(a => !record(a) || !validId(a.id) || a.status !== 'pending')) {
     throw new Error('Could not verify the pending approval. Check the session again.');
   }
-  if (state === 'working') return null;
-  if (state !== 'idle' && state !== 'inactive') {
+  const working = state === 'working';
+  if (!working && state !== 'idle' && state !== 'inactive') {
     throw new Error('The server session stopped or returned an unknown state. Refresh to check its status.');
   }
-  if (sent && Array.isArray(turns) && !turns.length && lastSettled === 0) return null;
+  const groups: Exchange[] = [];
+  if (working && !Array.isArray(turns)) return { groups, result: null };
+  if ((sent || working) && Array.isArray(turns) && !turns.length && lastSettled === 0) {
+    return { groups, result: null };
+  }
   if (!Array.isArray(turns) || !turns.length || turns.length !== lastSettled) {
     throw new Error('This session is incomplete. APM cannot safely match its answer.');
   }
-  let seq = 1;
+  let seq = 0;
   const held = new Set<string>();
+  const keys = new Set<string>();
+  let pendingId: string | undefined;
   for (const [i, turn] of turns.entries()) {
-    if (!record(turn) || turn.seq !== i + 1 || !record(turn.inboxProgress) || !Array.isArray(turn.transcript)) {
+    if (!record(turn) || turn.seq !== i + 1 || !record(turn.inboxProgress) ||
+        !Array.isArray(turn.transcript) || !turn.transcript.every(record)) {
       throw new Error('This session is incomplete. APM cannot safely match its answer.');
     }
     const next = turn.inboxProgress.lastMessageSeq;
-    if (next !== seq && !(next === seq + 1 && held.size >= seq)) {
+    if (typeof next !== 'number') throw new Error('Could not verify the message sequence.');
+    const users = turn.transcript.filter(entry => entry.role === 'user');
+    if (users.length) {
+      const message = users[0].content;
+      if (users.length !== 1 || next !== seq + 1 || pendingId || typeof message !== 'string' ||
+          !message.trim() || message.length > messageLimit || (!i && sent && message !== sent)) {
+        throw new Error('Could not verify the question. Found multiple messages or a mismatched session.');
+      }
+      if (i === 0) {
+        groups.push({ message, entries: [], done: false });
+      } else {
+        const follow = parseJson(message);
+        const dataset = questionScope(groups[0]?.message).dataset;
+        if (!record(follow) || follow.followUp !== true || !validId(follow.messageKey) || keys.has(follow.messageKey) ||
+            !dataset || follow.datasetId !== dataset || !text(follow.question) || follow.question.length > questionLimit) {
+          throw new Error('Could not verify multiple questions against the original dataset.');
+        }
+        keys.add(follow.messageKey);
+        groups.push({ message, messageKey: follow.messageKey, entries: [], done: false });
+      }
+    } else if (next !== seq && !(pendingId && next === seq + 1)) {
       throw new Error('This session contains multiple questions or missing decisions.');
     }
+    if (next !== seq) pendingId = undefined;
     seq = next;
+    const group = groups.at(-1);
+    if (!group) throw new Error('Could not verify the original question.');
+    group.done = turn.inboxProgress.messageDone === true;
     for (const entry of turn.transcript) {
-      if (entry?.kind === 'heldCall' && validId(entry.approvalId)) held.add(entry.approvalId);
+      group.entries.push(entry);
+      if (entry.kind === 'heldCall') {
+        if (!validId(entry.approvalId) || held.has(entry.approvalId) || pendingId) {
+          throw new Error('Could not verify the held approval.');
+        }
+        pendingId = entry.approvalId;
+        held.add(pendingId);
+      }
     }
   }
-  const last = turns.at(-1);
-  if (last.inboxProgress.messageDone !== true && !approvals.length) return null;
-  const users = turns.flatMap(t => t.transcript).filter(entry => entry?.role === 'user');
-  if (users.length !== 1 || typeof users[0].content !== 'string' || !users[0].content.trim() ||
-      users[0].content.length > messageLimit || (sent && users[0].content !== sent)) {
-    throw new Error('Could not verify the question. Sessions with multiple questions are unsupported.');
-  }
-  const scope = questionScope(users[0].content);
-  const { question, dataset } = scope;
+  const group = groups.at(-1)!;
+  if (working || (!group.done && !approvals.length)) return { groups, result: null };
+  const scope = questionScope(groups[0].message);
   if (approvals.length) {
     const a = approvals[0];
-    if (approvals.length !== 1 || !held.has(a.id) || snapshot.approvalMode !== 'ask' || !question || !dataset) {
+    if (approvals.length !== 1 || pendingId !== a.id || snapshot.approvalMode !== 'ask' || !scope.question || !scope.dataset) {
       throw new Error('Approval does not match an APM question in ask mode. No action was taken.');
     }
-    return { ...scope, approval: { id: a.id, search: held.size <= 6 ? reviewedSearch(a, dataset) : undefined } };
+    const approval: Approval = { id: a.id, search: held.size <= 6 ? reviewedSearch(a, scope.dataset) : undefined };
+    return { groups, result: { ...scope, approval } };
   }
-  const final = last.transcript.at(-1);
-  if (final?.kind === 'heldCall') return null; // decision accepted, next turn not committed yet
-  if (final?.role !== 'assistant' || final.tool_calls?.length || typeof final.content !== 'string') {
+  if (pendingId) return { groups, result: null };
+  const final = group.entries.at(-1);
+  if (final?.role !== 'assistant' || (Array.isArray(final.tool_calls) && final.tool_calls.length) || typeof final.content !== 'string') {
     throw new Error('Could not verify the final answer for this question.');
   }
-  return { ...scope, report: parseReport(final.content) };
+  return { groups, result: { ...scope, report: parseReport(final.content) } };
 }
 
-type EvidenceSink = (cards: Awaited<ReturnType<typeof serverEvidence>>['cards']) => void;
+export function sessionResult(snapshot: Record<string, unknown>, sent?: string): InvestigationResult | null {
+  return conversation(snapshot, sent).result;
+}
+
+export interface ServerExchange extends InvestigationResult {
+  messageKey?: string;
+  cards: Awaited<ReturnType<typeof serverEvidence>>['cards'];
+}
+
+type EvidenceSink = (conversation: ServerExchange[]) => void;
 
 export interface ReviewGaps {
   service: string;
@@ -357,7 +428,7 @@ export interface ReviewGaps {
 
 // Check actual tool output against a fresh plan. Never use stored query
 // strings as input to a new request. Include pre-0.20.14 service reports.
-export function reviewGaps(message: string, createdAt: unknown, cards: Parameters<EvidenceSink>[0]): ReviewGaps | undefined {
+export function reviewGaps(message: string, createdAt: unknown, cards: ServerExchange['cards']): ReviewGaps | undefined {
   const seed = parseJson(message);
   if (!record(seed) || !text(seed.service) || !validId(seed.datasetId) || !text(seed.earliest) || !text(seed.latest)) return;
   const review = record(seed.serviceReview) ? seed.serviceReview : undefined;
@@ -392,30 +463,41 @@ async function readSession(selection: Selection, signal: AbortSignal, onEvidence
   const rows = await request('Reading the investigation', sessions + '/' + selection.sessionId, signal);
   if (rows.length !== 1) throw new Error('Could not find this session. Refresh recent sessions.');
   const snapshot = rows[0];
-  const result = sessionResult(snapshot, selection.message);
-  // A running session may have settled tool turns before its final report.
-  // Only replay a transcript that belongs to this single question.
-  if (onEvidence && Array.isArray(snapshot.turns)) {
-    const entries: unknown[] = snapshot.turns.flatMap(t => Array.isArray(t?.transcript) ? t.transcript : []);
-    const users = entries.filter(record).filter(entry => entry.role === 'user');
-    const message = users[0]?.content;
-    if (users.length === 1 && typeof message === 'string' && (!selection.message || selection.message === message)) {
-      const { dataset, question } = questionScope(message);
-      if (dataset && question) {
-        const { cards, missingResults } = await serverEvidence(entries, dataset);
-        if (result?.report && missingResults) result.missingResults = missingResults;
-        if (result?.report) {
-          const gaps = reviewGaps(message, snapshot.createdAt, cards);
-          if (gaps) {
-            // A missing result or denied request is not permission to try another route.
-            if (missingResults || entries.some(e => record(e) && e.role === 'tool' &&
-                typeof e.content === 'string' && /^(401|403)\b/.test(e.content))) gaps.canLoad = false;
-            result.reviewGaps = gaps;
-          }
+  const { groups, result } = conversation(snapshot, selection.message);
+  if (!onEvidence || !groups.length) return result;
+  const exchanges: ServerExchange[] = [];
+  const dataset = questionScope(groups[0].message).dataset;
+  if (!dataset) return result;
+  for (const { message, messageKey, entries, done } of groups) {
+    const scope = questionScope(message);
+    signal.throwIfAborted();
+    const { cards, missingResults } = await serverEvidence(entries, dataset);
+    const exchange: ServerExchange = { ...scope, messageKey, cards };
+    const final = entries.at(-1);
+    if (done && final?.role === 'assistant' && typeof final.content === 'string' &&
+        !(Array.isArray(final.tool_calls) && final.tool_calls.length)) {
+      try { exchange.report = parseReport(final.content); }
+      catch { /* Never expose raw assistant text from an earlier turn. */ }
+    }
+    if (exchange.report) {
+      if (missingResults) exchange.missingResults = missingResults;
+      if (!messageKey) {
+        const gaps = reviewGaps(message, snapshot.createdAt, cards);
+        if (gaps) {
+          if (missingResults || entries.some(e => e.role === 'tool' &&
+              typeof e.content === 'string' && /^(401|403)\b/.test(e.content))) gaps.canLoad = false;
+          exchange.reviewGaps = gaps;
         }
-        if (cards.length && !signal.aborted) onEvidence(cards);
       }
     }
+    exchanges.push(exchange);
+  }
+  if (!signal.aborted) onEvidence(exchanges);
+  if (result && 'report' in result) {
+    // Preserve incomplete coverage on the original service review even
+    // if a later answer was complete.
+    return { ...result, reviewGaps: exchanges[0].reviewGaps,
+      missingResults: exchanges.reduce((total, x) => total + (x.missingResults ?? 0), 0) };
   }
   return result;
 }
@@ -449,7 +531,8 @@ export async function decideApproval(selection: Selection, shown: Approval, deci
 }
 
 export async function waitForReport(selection: Selection, signal: AbortSignal,
-  onSearch?: (search: NonNullable<Approval['search']>) => void, onEvidence?: EvidenceSink) {
+  onSearch?: (search: NonNullable<Approval['search']>) => void, onEvidence?: EvidenceSink,
+  awaitingMessage?: () => boolean) {
   let lastDecision: string | undefined;
   const deadline = Date.now() + 300_000;
   for (let attempt = 0; Date.now() < deadline; attempt++) {
@@ -463,7 +546,7 @@ export async function waitForReport(selection: Selection, signal: AbortSignal,
         if (!signal.aborted) onSearch?.(pending.search);
         continue;
       }
-    } else if (result) return result;
+    } else if (result && (pending || !awaitingMessage?.())) return result;
     signal.throwIfAborted();
     await new Promise<void>(resolve => {
       function done() {

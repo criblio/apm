@@ -1,16 +1,15 @@
-/* Investigate page — APM-specific styles for the render_trace card.
- *
- * The chat layout itself (transcript, composer, approval cards)
- * moved into the shared Investigator shell in
- * @criblio/app-utils/investigator; only the SpanTree waterfall card
- * this page renders via renderToolCard still needs local styling.
- * The card classes mirror the shell's tool-call card so the trace
- * card sits visually flush with the built-in search/summary cards.
- */
-
+/* Account for any configuration banners above the transcript. The
+ * conversation scrolls independently of the follow-up composer. */
+main:has(> .workspace) {
+  display: flex;
+  flex-direction: column;
+}
+@media (max-width: 760px) {
+  main:has(> .workspace) { padding: token('spacing.sm'); }
+}
 .workspace {
-  height: 100%;
-  min-height: 0;
+  flex: 1;
+  min-height: 480px;
   display: flex;
   flex-direction: column;
 }

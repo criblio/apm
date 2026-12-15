@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSeedPrompt, buildTelemetryPreamble, eventWindow } from '../agentContext';
 import { setMetricsRead } from '../metricsRead';
 import { setCurrentDataset } from '@criblio/app-utils/dataset';
-import { decideApproval, listSessions, parseReport, serviceMetricPlan, sessionResult, startSession, waitForReport } from '../serverInvestigator';
+import { decideApproval, listSessions, parseReport, sendFollowUp, serviceMetricPlan, sessionResult, startSession, waitForReport } from '../serverInvestigator';
 
 const report = {
   headline: 'No change', conclusion: 'Rates are stable.', confidence: 'medium',
@@ -116,6 +116,44 @@ describe('manual APM server sessions', () => {
       { ...last, inboxProgress: { messageDone: true, lastMessageSeq: 2 } }] })).toThrow(/multiple/);
   });
 
+  it('posts a follow-up once to the same session and validates the receipt and saved scope', async () => {
+    const signal = new AbortController().signal;
+    const settings = () => Response.json({ dataset: 'my_spans', areInvestigations: true });
+    const api = mockApi(settings(), Response.json({ items: [{ messageId: 'm2', state: 'working' }] }, { status: 202 }),
+      settings(), Response.json({ items: [{ sessionId: 'unrelated' }] }, { status: 202 }),
+      Response.json({ dataset: 'other', areInvestigations: true }), Response.json({ areInvestigations: false, dataset: 'my_spans' }));
+    await expect(sendFollowUp('../other', 'my_spans', 'question', signal)).rejects.toThrow(/Invalid/);
+    await expect(sendFollowUp('one', 'my_spans', ' ', signal)).rejects.toThrow(/question/);
+    const sent = await sendFollowUp('one', 'my_spans', '  Compare it  ', signal);
+    expect(api).toHaveBeenLastCalledWith('/api/v1/agents/apm/sessions/one/messages', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ message: JSON.stringify({
+        datasetId: 'my_spans', question: 'Compare it', followUp: true, messageKey: sent.messageKey, metricsRead: true,
+      }) }),
+    }));
+    await expect(sendFollowUp('one', 'my_spans', 'what next?', signal)).rejects.toThrow(/confirm/);
+    await expect(sendFollowUp('one', 'my_spans', 'what next?', signal)).rejects.toThrow(/confirm/);
+    await expect(sendFollowUp('one', 'my_spans', 'what next?', signal)).rejects.toThrow(/disabled/);
+    expect(api).toHaveBeenCalledTimes(6);
+  });
+
+  it('keeps identical questions separate, rejects scope changes and never exposes unstructured tool results', async () => {
+    const follow = { datasetId: 'my_spans', question: 'Compare it', followUp: true, messageKey: 'm2' };
+    const answer = { ...report, headline: 'Next finding' };
+    const group = (data: object, seq = 3) => ({ seq, inboxProgress: { lastMessageSeq: seq - 1, messageDone: true },
+      transcript: [{ role: 'user', content: JSON.stringify(data) }, { role: 'assistant', content: JSON.stringify(answer) }] });
+    const multi = { ...snapshot, lastSettled: 3, turns: [...snapshot.turns, group(follow)] };
+    expect(sessionResult(multi, prompt)?.report).toEqual(answer);
+    for (const bad of [{ ...follow, datasetId: 'other' }, { ...follow, followUp: false }, { ...follow, messageKey: '' }]) {
+      expect(() => sessionResult({ ...multi, turns: [...snapshot.turns, group(bad)] })).toThrow(/verify/);
+    }
+    expect(() => sessionResult({ ...multi, turns: [...multi.turns, group(follow, 4)], lastSettled: 4 })).toThrow(/verify/);
+    const history = vi.fn();
+    mockApi(Response.json({ items: [{ ...multi, turns: [...multi.turns, group({ ...follow, messageKey: 'm3' }, 4)], lastSettled: 4 }] }));
+    await waitForReport({ sessionId: 'one', message: prompt }, new AbortController().signal, undefined, history);
+    expect(history.mock.calls[0][0]).toMatchObject([{ report }, { report: answer, messageKey: 'm2' }, { report: answer, messageKey: 'm3' }]);
+    expect(JSON.stringify(history.mock.calls)).not.toContain('private');
+  });
+
   it('rejects malformed reports and discards unreviewed fields', () => {
     expect(parseReport(JSON.stringify({ ...report, raw: 'private' }))).toEqual(report);
     for (const answer of ['private', JSON.stringify({ ...report, confidence: 'certain' }),
@@ -193,6 +231,21 @@ describe('ARE per-call decisions', () => {
     expect(activity).toHaveBeenNthCalledWith(2, shown.search);
     expect(api).toHaveBeenCalledTimes(9);
     expect(() => sessionResult({ ...nextJob, approvals: [...firstJob.approvals, ...nextJob.approvals] })).toThrow(/match/);
+  });
+
+  it('does not reset the six-approval budget or reuse an earlier hold after a follow-up', () => {
+    const turns = [...held().turns];
+    for (let i = 2; i <= 6; i++) turns.push({ ...last, seq: i + 1,
+      inboxProgress: { lastMessageSeq: i, messageDone: true },
+      transcript: [{ kind: 'heldCall', approvalId: 'a' + i, toolCallId: 'tool' }] });
+    turns.push({ ...last, seq: 8, inboxProgress: { lastMessageSeq: 7, messageDone: true } });
+    const follow = JSON.stringify({ datasetId: 'my_spans', question: 'More?', followUp: true, messageKey: 'second' });
+    const next = { ...held(undefined, { id: 'a7' }), lastSettled: 9, turns: [...turns, {
+      seq: 9, inboxProgress: { lastMessageSeq: 8, messageDone: true },
+      transcript: [{ role: 'user', content: follow }, { kind: 'heldCall', approvalId: 'a7', toolCallId: 'new' }],
+    }] };
+    expect(sessionResult(next)?.approval).toEqual({ id: 'a7', search: undefined });
+    expect(() => sessionResult({ ...next, approvals: held().approvals })).toThrow(/match/);
   });
 
   it('auto-approves a historical aggregate only once and never repeats a lost decision after an explicit reopen', async () => {

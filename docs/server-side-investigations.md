@@ -5,7 +5,7 @@ APM 0.20.9 packages the **APM Investigator** as agent `apm` inside app
 to `default/agents/apm/`. No separate app, credentials, schedules, external
 proxy, web search or MCP integration is required.
 
-## Run a server investigation in 0.20.13
+## Run a server investigation
 
 1. Open **Configuration → Setup → Server-side investigations**. Use the
    switch and confirm **Enable server investigations**. This saves the
@@ -27,7 +27,11 @@ proxy, web search or MCP integration is required.
    approved during this visit. Requests outside the checks stop here.
    **Reject** tells the agent to continue without that action.
 5. Inspect the charts, projected Search rows and request waterfall as results
-   arrive. Reopening the session replays recorded evidence. APM marks
+   arrive. Request samples show local time with milliseconds. Hover a
+   timestamp for UTC. Use **Full values** to see complete identifiers and
+   operation names, and **View query** to inspect the KQL. An OTel span
+   status of **Unset** means the instrumentation supplied no explicit verdict.
+   Reopening the session replays recorded evidence. APM marks
    reports **Partial** when a submitted job lacks complete displayable
    results or a metrics call failed. Services also checks for four current
    metrics results, two prior-window results and an application waterfall.
@@ -43,6 +47,15 @@ proxy, web search or MCP integration is required.
    until it needs another decision. Select the session in **Recent sessions**
    on the left to resume, including approval of eligible pending Searches.
    On narrow screens, expand the picker above the report.
+6. In **Server**, type a follow-up in the composer under the conversation
+   and press **Enter**. You can add context while the agent works or ask
+   about a completed report. The message stays in the same session.
+   **Queued in this session** means ARE acknowledged the send. It may
+   finish the current answer before reading your message. Sending a message
+   does not cancel an active tool. Wait until the message appears in the
+   transcript before sending another. Resolve any pending action first.
+   A follow-up shares the original dataset and the session's Search budget.
+   Start a new investigation to switch datasets.
 
 **Refresh** reads the list. **Check again** resumes the selected session.
 Neither starts another session. If a write loses its response, check the
@@ -114,7 +127,16 @@ It sends the first message in `POST /agents/apm/sessions`, then reads
 `GET /agents/apm/sessions/{sessionId}`. The host adds the app prefix.
 The initial message contains the selected dataset ID, question and time
 window. The client confirms the saved dataset and opt-in on send and
-before approval. Each question creates one session.
+before approval. Subsequent messages go to
+`POST /agents/apm/sessions/{sessionId}/messages` with a JSON
+`message` string. The app checks the HTTP 202 acknowledgement and
+`items[0].messageId`. A unique key in the message lets APM identify
+the corresponding user entry in settled turns, even when the same
+question is asked twice. The tool evidence and report remain grouped
+under each question. APM checks the original dataset and counts held
+calls across all questions in the session. It never retries a message
+automatically. After an uncertain send use **Check session** before
+resending.
 
 When a tool is held, the session can be idle with a completed message.
 APM leaves the session in ask mode. It pairs one pending approval ID

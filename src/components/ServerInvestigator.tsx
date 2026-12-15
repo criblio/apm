@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { InvestigatorTranscript, type InvestigatorToolCallEntry, type InvestigatorTranscriptProps } from '@criblio/app-utils/investigator';
 import { toolEntry } from '../api/serverEvidence';
 import { loadServiceFollowUp } from '../api/serviceFollowUp';
@@ -6,7 +6,8 @@ import { getMetricsRead } from '../api/metricsRead';
 import { AgentPrompt, Alert, Button, RecommendedAction, Tag } from '@capra/core';
 import { useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
 import {
-  decideApproval, type InvestigationResult, type Approval, questionScope, questionLimit, startSession, waitForReport, type Selection, type ServerReport,
+  decideApproval, sendFollowUp, questionScope, questionLimit, startSession, waitForReport,
+  type Approval, type InvestigationResult, type Selection, type ServerExchange, type ServerReport,
 } from '../api/serverInvestigator';
 import { investigationLaunch } from '../hooks/useInvestigate';
 import { usePanelRead } from '../hooks/usePanelRead';
@@ -88,26 +89,94 @@ function formatBound(bound: string) {
   return /^\d{10}$/.test(bound) ? new Date(Number(bound) * 1000).toLocaleString() : bound;
 }
 
-function SessionReport({ selected, onResult, renderToolCard }: {
+function Exchange({ exchange, renderToolCard }: { exchange: ServerExchange; renderToolCard: CardRenderer }) {
+  const { question, earliest, latest, dataset, cards, report, reviewGaps, missingResults } = exchange;
+  return <>
+    {question && <div className={s.question}>
+      <p>{question}</p>
+      {earliest && latest && <span className={s.muted}>{dataset} · {formatBound(earliest)} to {formatBound(latest)}</span>}
+    </div>}
+    <InvestigatorTranscript entries={cards} renderToolCard={renderToolCard} />
+    {reviewGaps && <MissingServiceEvidence gaps={reviewGaps} renderToolCard={renderToolCard} />}
+    {!!missingResults && !reviewGaps && <Alert appearance="warning" layout="section">
+      Partial investigation. The agent finished without a complete, displayable result for {missingResults === 1
+        ? 'one query' : missingResults + ' queries'}. Missing evidence cannot establish service health.
+    </Alert>}
+    {report && <Report report={report} />}
+  </>;
+}
+
+function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
   renderToolCard: CardRenderer;
   selected: Selection;
   onResult: (id: string, result: InvestigationResult) => void;
+  onRunning: (id: string, title: string) => void;
 }) {
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState('');
-  const [entries, setEntries] = useState<InvestigatorToolCallEntry[]>([]);
+  const [exchanges, setExchanges] = useState<ServerExchange[]>([]);
   const [searches, setSearches] = useState<NonNullable<Approval['search']>[]>([]);
   const pending = useRef<AbortController | null>(null);
+  const [draft, setDraft] = useState('');
+  const [queued, setQueued] = useState('');
+  const [sendError, setSendError] = useState('');
+  const waitingFor = useRef<string | undefined>(undefined);
+  const reading = useRef(false);
+  const feed = useRef<HTMLDivElement>(null);
+  const follow = useRef(false);
   useEffect(() => () => pending.current?.abort(), []);
   const load = useCallback(async (signal: AbortSignal) => {
-    const result = await waitForReport(selected, signal, search => setSearches(prev => [...prev, search]), setEntries);
-    if (!signal.aborted) onResult(selected.sessionId, result);
-    return result;
+    reading.current = true;
+    try {
+      const result = await waitForReport(selected, signal, search => setSearches(prev => [...prev, search]), turns => {
+        if (waitingFor.current && turns.some(turn => turn.messageKey === waitingFor.current)) {
+          waitingFor.current = undefined;
+          setQueued('');
+        }
+        // A stale snapshot during delivery must not erase earlier replies.
+        setExchanges(previous => turns.length < previous.length ? previous : turns);
+      }, () => !!waitingFor.current);
+      if (!signal.aborted) onResult(selected.sessionId, result);
+      return result;
+    } finally {
+      if (!signal.aborted) reading.current = false;
+    }
   }, [selected, onResult]);
   const { data, error, loading } = usePanelRead(load, revision);
-  const approval = data?.approval;
-  const scope = data ?? questionScope(selected.message);
+  const approval = loading ? undefined : data?.approval;
+  const scope = exchanges[0] ?? questionScope(selected.message);
+  const { dataset, question } = scope;
+
+  useLayoutEffect(() => {
+    if (feed.current && follow.current) feed.current.scrollTop = feed.current.scrollHeight;
+  }, [exchanges, queued, loading]);
+
+  async function send(input: string) {
+    if (pending.current || waitingFor.current || approval || error || failure ||
+        !dataset || !question || !input.trim() || input.trim().length > questionLimit) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setSaving(true);
+    setSendError('');
+    try {
+      const sent = await sendFollowUp(selected.sessionId, dataset, input, controller.signal);
+      if (controller.signal.aborted) return;
+      follow.current = true;
+      waitingFor.current = sent.messageKey;
+      setQueued(sent.question);
+      setDraft('');
+      onRunning(selected.sessionId, question);
+      // Do not interrupt a poll or an in-flight decision to start another
+      // reader. A stale idle snapshot cannot finish the queued question.
+      if (!reading.current) setRevision(n => n + 1);
+    } catch (err) {
+      if (!controller.signal.aborted) setSendError(err instanceof Error ? err.message : 'Could not confirm your follow-up.');
+    } finally {
+      pending.current = null;
+      if (!controller.signal.aborted) setSaving(false);
+    }
+  }
 
   async function reject() {
     if (!approval || pending.current || loading || error || failure) return;
@@ -127,44 +196,56 @@ function SessionReport({ selected, onResult, renderToolCard }: {
   }
 
   return (
-    <div className={s.reading}>
-      {scope.question && <div className={s.question}>
-        <p>{scope.question}</p>
-        <span className={s.muted}>{scope.dataset}
-          {scope.earliest && scope.latest && ' · ' + formatBound(scope.earliest) + ' to ' + formatBound(scope.latest)}
-        </span>
+    <>
+      <div className={s.reading} ref={feed} onScroll={event => {
+        const el = event.currentTarget;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 36;
+      }}>
+        {searches.length > 0 && <details className={s.searches}>
+          <summary>{searches.length} {searches.length === 1 ? 'Search' : 'Searches'} approved automatically</summary>
+          {searches.map((job, i) => <div key={i}>
+            <strong>{job.dataset}</strong> · {formatBound(job.earliest)} to {formatBound(job.latest)}
+            <pre>{job.query}</pre>
+          </div>)}
+        </details>}
+        {exchanges.length ? exchanges.map(exchange => (
+          <Exchange key={exchange.messageKey ?? 'original:1'} exchange={exchange} renderToolCard={renderToolCard} />
+        )) : <Exchange exchange={{ ...scope, cards: [] }} renderToolCard={renderToolCard} />}
+        {queued && <div className={s.question}><p>{queued}</p><span role="status" className={s.muted}>Queued in this session</span></div>}
+        {loading && <div role="status" className={s.progress}>
+          <strong>Investigating…</strong>
+          <p>Scoped Searches run automatically while this session is open. Return from Recent sessions to resume.</p>
+        </div>}
+        {(error || failure) && <>
+          <StatusBanner kind="error">{error || failure}</StatusBanner>
+          <Button variant="secondary" onClick={() => { setFailure(''); setRevision(n => n + 1); }}>Check again</Button>
+        </>}
+        {!loading && !error && !failure && approval &&
+          <section className={s.review} aria-label="Review request">
+            <h2>Request outside the allowed scope</h2>
+            <p>APM stopped because this request failed the Search checks. Reject it to let the agent continue without this action.</p>
+            <div className={s.actions}>
+              <Button disabled={saving} onClick={reject}>Reject</Button>
+            </div>
+          </section>}
+      </div>
+      {dataset && question && <div className={s.composer}>
+        {sendError && <div role="alert" className={s.row}>
+          {sendError}
+          <Button variant="secondary" size="sm" disabled={loading} onClick={() => {
+            setSendError(''); setRevision(n => n + 1);
+          }}>Check session</Button>
+        </div>}
+        <AgentPrompt layout="inline" state="default" aria-label="Follow up in this investigation"
+          value={draft} onChange={setDraft} onSubmit={send} disabled={saving || !!approval || !!error || !!failure || !!queued}
+          placeholder={loading ? 'Add context or redirect the investigation…' : 'Ask a follow-up about this investigation…'} />
+        <span className={s.muted}>{draft.length > questionLimit ? 'Shorten your question to 2,000 characters.'
+          : approval ? 'Resolve the pending request before sending another message.'
+          : queued ? 'The agent may finish its current answer before addressing your message.'
+          : loading ? 'Messages queue while the agent works. Sending does not stop a running tool.'
+          : 'Continue in this session · ' + dataset + ' · Keep secrets out of messages.'}</span>
       </div>}
-      {searches.length > 0 && <details className={s.searches}>
-        <summary>{searches.length} {searches.length === 1 ? 'Search' : 'Searches'} approved automatically</summary>
-        {searches.map((job, i) => <div key={i}>
-          <strong>{job.dataset}</strong> · {formatBound(job.earliest)} to {formatBound(job.latest)}
-          <pre>{job.query}</pre>
-        </div>)}
-      </details>}
-      <InvestigatorTranscript entries={entries} renderToolCard={renderToolCard} />
-      {loading && <div role="status" className={s.progress}>
-        <strong>Investigating…</strong>
-        <p>Scoped Searches run automatically while this session is open. Return from Recent sessions to resume.</p>
-      </div>}
-      {(error || failure) && <>
-        <StatusBanner kind="error">{error || failure}</StatusBanner>
-        <Button variant="secondary" onClick={() => { setFailure(''); setRevision(n => n + 1); }}>Check again</Button>
-      </>}
-      {!loading && !error && !failure && approval &&
-        <section className={s.review} aria-label="Review request">
-          <h2>Request outside the allowed scope</h2>
-          <p>APM stopped because this request failed the Search checks. Reject it to let the agent continue without this action.</p>
-          <div className={s.actions}>
-            <Button disabled={saving} onClick={reject}>Reject</Button>
-          </div>
-        </section>}
-      {data?.reviewGaps && <MissingServiceEvidence gaps={data.reviewGaps} renderToolCard={renderToolCard} />}
-      {!!data?.missingResults && !data.reviewGaps && <Alert appearance="warning" layout="section">
-        Partial investigation. The agent finished without a complete, displayable result for {data.missingResults === 1
-          ? 'one query' : data.missingResults + ' queries'}. Missing evidence cannot establish service health.
-      </Alert>}
-      {data?.report && <Report report={data.report} />}
-    </div>
+    </>
   );
 }
 
@@ -186,6 +267,9 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
     }));
     refresh();
   }, [refresh]);
+  const onRunning = useCallback((id: string, title: string) => {
+    setPreviews(old => new Map(old).set(id, { title, status: 'Running' }));
+  }, []);
   const dataset = useDataset();
   const datasetError = useDatasetLoadError();
   const [draft, setDraft] = useState(launch?.seed.question ?? seed?.question ?? '');
@@ -198,12 +282,12 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
   // The click already submitted the question. Attach to the same promise
   // across StrictMode effects and never submit a seed on mount.
   const opened = useCallback((session: Selection, question: string) => {
-    setPreviews(old => new Map(old).set(session.sessionId, { title: question, status: 'Running' }));
+    onRunning(session.sessionId, question);
     setSelected(session);
     setContext(undefined);
     setDraft('');
     refresh();
-  }, [refresh]);
+  }, [refresh, onRunning]);
   useEffect(() => {
     if (!launch) return;
     investigationLaunch.set(null);
@@ -245,13 +329,13 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
     <div className={s.layout}>
       <InvestigationsSidebar activeId={selected?.sessionId} previews={previews} disabled={starting}
         revision={revision} refresh={refresh} select={select} />
-      <section className={s.main} aria-label="Server investigation">
+      <section className={s.main} data-conversation={!!selected} aria-label="Server investigation">
         {selected ? <>
           <div className={s.row}>
             <h2>Server investigation</h2>
             <div className={s.startNew}><Button variant="secondary" size="sm" onClick={() => select()}>New investigation</Button></div>
           </div>
-          <SessionReport key={selected.sessionId} selected={selected} onResult={onResult} renderToolCard={renderToolCard} />
+          <SessionReport key={selected.sessionId} selected={selected} onResult={onResult} onRunning={onRunning} renderToolCard={renderToolCard} />
         </> : (
           <div className={s.start}>
             <div className={s.eyebrow}>Server investigation</div>

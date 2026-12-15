@@ -43,8 +43,10 @@ import {
   requiresApproval,
   type MetricsQueryUi,
   type RenderTraceUi,
+  type RunSearchUi,
   type ToolResultUi,
 } from '../api/agentTools';
+import SearchEvidenceCard from '../components/SearchEvidenceCard';
 import SpanTree from '../components/SpanTree';
 import ServerInvestigator from '../components/ServerInvestigator';
 import { summarizeTrace, toJaegerTraces } from '../api/transform';
@@ -118,6 +120,11 @@ function renderApmToolCard(
         trace: traces[0],
       }} />;
     }
+  }
+  if (ui.kind === 'search' && !ui.error && Array.isArray(ui.rows) && ui.rows.length &&
+      (ui.description === 'Search evidence' || ui.description === 'Request path' ||
+       ui.rows.some(row => row._time != null || row.duration_ms != null))) {
+    return <SearchEvidenceCard ui={ui as RunSearchUi} />;
   }
   return null;
 }

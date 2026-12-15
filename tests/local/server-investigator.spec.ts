@@ -13,7 +13,7 @@ const report = {
 };
 
 const query = 'dataset="my_spans" | summarize requests=count() | limit 1';
-function evidence() {
+function evidence(sample = false) {
   const calls = (id: string, path: string, rows: object[], body?: object) => [
     { role: 'assistant', tool_calls: [{ id, function: {
       name: 'cribl_api', arguments: JSON.stringify({ method: body ? 'POST' : 'GET', path, body }),
@@ -34,6 +34,19 @@ function evidence() {
   const child = { ...root, service_name: 'payment', span_id: 'e'.repeat(16), parent_span_id: root.span_id,
     name: 'Authorize', status_code: '2', start_time_unix_nano: 1700000000020000000, end_time_unix_nano: 1700000000430000000 };
   return [
+    ...(sample ? [
+      ...calls('sample', jobs, [{ items: [{ ...job, id: 'requests' }] }], {
+        query: 'dataset="my_spans" | project _time, name, duration_ms, trace_id, status_code | limit 5',
+        earliest: '-15m', latest: 'now',
+      }),
+      ...calls('sampleRows', jobs + '/requests/results?offset=0&limit=5', [
+        { isFinished: true, totalEventCount: 5 },
+        ...[46.246656, 44.905216, 43.8144, 39.96416, 35.27936].map((duration_ms, i) => ({
+          _time: 1700000000.975 - i * 5, name: 'example.CheckoutService/PlaceOrder', duration_ms,
+          status_code: i === 1 ? 2 : 0, trace_id: String(i + 1).repeat(32),
+        })),
+      ]),
+    ] : []),
     ...calls('trend', base + 'query?' + params, [{ isFinished: true, totalEventCount: samples.length }, ...samples]),
     ...calls('create', jobs, [{ items: [job] }], { query: 'dataset="my_spans" | where trace_id=="' + root.trace_id +
       '" | project service_name, trace_id, name, span_id, parent_span_id, start_time_unix_nano, end_time_unix_nano | limit 25',
@@ -47,8 +60,9 @@ function evidence() {
 async function setup(page: Page, enabled = true, approval = false, listSize = 0) {
   const posts: string[] = [];
   const calls: string[] = [];
+  const messages: string[] = [];
   const state = { listStatus: 200, readStatus: 200, drop: false, running: false, enabled, denySave: false, approval,
-    evidence: false, incomplete: false, unsafe: false, lostDecision: false, decisions: [] as string[], writes: 0 };
+    sample: false, lostMessage: false, hideMessages: false, evidence: false, incomplete: false, unsafe: false, lostDecision: false, decisions: [] as string[], writes: 0 };
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
     window.CRIBL_API_URL = location.origin + '/api/v1';
@@ -71,6 +85,12 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
     }
     if (!path.startsWith(list)) return route.fulfill({ status: 403, json: {} });
     calls.push(req.method() + ' ' + path);
+    if (path === list + '/one/messages') {
+      expect(req.method()).toBe('POST');
+      messages.push(req.postDataJSON().message);
+      if (state.lostMessage) return route.abort('failed');
+      return route.fulfill({ status: 202, json: { items: [{ messageId: 'm' + messages.length, state: 'working' }] } });
+    }
     if (path === list + '/one/approvals/held') {
       expect(req.method()).toBe('POST');
       const { decision } = req.postDataJSON();
@@ -99,11 +119,17 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
     const body = JSON.stringify({ query, earliest: '-30m', latest: 'now' });
     const turns = [
       { seq: 1, inboxProgress: { lastMessageSeq: 1, messageDone: false },
-        transcript: [{ role: 'user', content: posts[0] }, { role: 'tool', content: 'private result' }, ...(state.evidence ? evidence().slice(0, state.incomplete ? -2 : undefined) : [])] },
+        transcript: [{ role: 'user', content: posts[0] }, { role: 'tool', content: 'private result' }, ...(state.sample ? evidence(true).slice(0, 4) : []), ...(state.evidence ? evidence().slice(0, state.incomplete ? -2 : undefined) : [])] },
       ...(approval ? [{ seq: 2, inboxProgress: { lastMessageSeq: 1, messageDone: true },
         transcript: [{ kind: 'heldCall', toolCallId: 'tool', approvalId: 'held' }] }] : []),
-      ...(!state.approval ? [{ seq: approval ? 3 : 2, inboxProgress: { lastMessageSeq: approval ? 2 : 1, messageDone: true },
+      ...(!state.approval && !state.running ? [{ seq: approval ? 3 : 2, inboxProgress: { lastMessageSeq: approval ? 2 : 1, messageDone: true },
         transcript: [{ role: 'assistant', content: JSON.stringify(report) }] }] : []),
+      ...(!state.hideMessages && !state.running ? messages.map((content, i) => ({
+        seq: i + (approval ? 4 : 3), inboxProgress: { lastMessageSeq: i + (approval ? 3 : 2), messageDone: true },
+        transcript: [{ role: 'user', content }, { role: 'assistant', content: JSON.stringify({
+          ...report, headline: 'Answer ' + (i + 2), conclusion: 'Checkout calls are the next thing to check.',
+        }) }],
+      })) : []),
     ];
     return route.fulfill({ status: state.readStatus, json: { count: 1, items: [{
       state: state.running ? 'working' : 'idle', hostStatus: 'ready', lastSettled: turns.length, turns,
@@ -117,7 +143,7 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
     await expect(page.getByText('Cribl APM Copilot')).toBeVisible();
     expect(calls).toHaveLength(0);
   }
-  return { state, posts, calls };
+  return { state, posts, calls, messages };
 }
 
 for (const theme of ['light', 'dark'] as const) {
@@ -332,4 +358,86 @@ test('an early server report with a missing Search result is visibly partial', a
   await expect(page.getByText('Partial', { exact: true })).toBeVisible();
   await expect(page.getByText(/sum_over_time/)).toBeVisible();
   await expect(page.getByText('Authorize', { exact: true })).toHaveCount(0);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test('compact request sample and ongoing conversation in ' + theme, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 910 });
+    await page.emulateMedia({ colorScheme: theme });
+    const { state, posts, messages } = await setup(page);
+    if (theme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
+    state.sample = state.running = true;
+    const first = page.getByLabel('Server investigation question');
+    await first.fill(question);
+    await first.press('Enter');
+    const main = page.getByRole('region', { name: 'Server investigation', exact: true });
+    const composer = main.getByLabel('Follow up in this investigation');
+    const sample = main.getByRole('region', { name: 'Request sample' });
+    await expect(sample.getByText('46.25 ms')).toBeVisible();
+    await expect(sample.locator('time').first()).toHaveAttribute('datetime', '2023-11-14T22:13:20.975Z');
+    await expect(sample.getByText('Unset').first()).toBeVisible();
+    await expect(sample.getByText('Error', { exact: true })).toBeVisible();
+    await expect(sample.getByText('1'.repeat(32))).toHaveCount(0);
+    await expect(composer).toBeEditable();
+    await page.locator('main > div').filter({ has: main }).screenshot({ path: test.info().outputPath(theme + '.png') });
+    const cells = sample.locator('tbody td');
+    expect(await cells.count()).toBe(25);
+    expect(await cells.evaluateAll(nodes => nodes.every(el => el.getBoundingClientRect().height <= 32 &&
+      getComputedStyle(el).whiteSpace === 'nowrap' && parseFloat(getComputedStyle(el).fontSize) <= 13))).toBe(true);
+    await sample.getByRole('button', { name: 'Full values' }).press('Enter');
+    await expect(sample.getByText('1'.repeat(32))).toBeVisible();
+    await expect(sample.getByText('example.CheckoutService/PlaceOrder').first()).toBeVisible();
+    await sample.getByText('View query').press('Enter');
+    await expect(sample.locator('pre')).toContainText('project _time');
+    const prompt = 'Focus on the slowest order.';
+    await composer.fill(prompt);
+    await composer.press('Enter');
+    await expect(main.getByText('Queued in this session')).toBeVisible();
+    expect(JSON.parse(messages[0])).toMatchObject({ followUp: true, datasetId: 'my_spans', question: prompt });
+    expect(messages).toHaveLength(1);
+    state.running = false;
+    await expect(main.getByText('Answer 2')).toBeVisible({ timeout: 8500 });
+    await expect(main.getByText(report.headline)).toBeVisible();
+    await expect(composer).toBeEditable();
+    state.hideMessages = true;
+    await composer.fill(prompt);
+    await composer.press('Enter');
+    await expect(main.getByText('Queued in this session')).toBeVisible();
+    expect(messages).toHaveLength(2);
+    expect(messages[1]).not.toBe(messages[0]);
+    state.hideMessages = false;
+    await expect(main.getByText('Answer 3')).toBeVisible({ timeout: 8500 });
+    const side = page.getByRole('complementary', { name: 'Recent sessions' });
+    await side.getByRole('button', { name: 'New investigation' }).click();
+    await side.getByRole('button', { name: /checkout get slower/ }).click();
+    await expect(main.getByRole('article')).toHaveCount(3);
+    await expect(main.getByText(prompt, { exact: true })).toHaveCount(2);
+    await expect(main.getByText('private result')).toHaveCount(0);
+    await page.setViewportSize({ width: 430, height: 820 });
+    await page.getByRole('button', { name: 'Collapse panel' }).click();
+    await page.screenshot({ path: test.info().outputPath('mobile.png') });
+    await expect(composer).toBeInViewport();
+    expect(await main.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(2);
+    expect(posts).toHaveLength(1);
+    expect(messages).toHaveLength(2);
+    expect(await page.pageErrors()).toEqual([]);
+  });
+}
+
+test('checking a lost follow-up response reads the same session without retrying the write', async ({ page }) => {
+  const { state, posts, messages } = await setup(page, true, true);
+  const first = page.getByLabel('Server investigation question');
+  await first.fill(question);
+  await first.press('Enter');
+  await expect(page.getByText(report.headline)).toBeVisible();
+  const follow = page.getByLabel('Follow up in this investigation');
+  state.lostMessage = true;
+  await follow.fill('What happened?');
+  await follow.press('Enter');
+  await expect(page.getByText(/Your message may have arrived/)).toBeVisible();
+  await page.getByRole('button', { name: 'Check session' }).click();
+  await expect(page.getByText('Answer 2')).toBeVisible();
+  expect(state.decisions).toEqual(['approve']);
+  expect(messages).toHaveLength(1);
+  expect(posts).toHaveLength(1);
 });
