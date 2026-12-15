@@ -19,7 +19,7 @@ const last = { seq: 2, inboxProgress: { lastMessageSeq: 1, messageDone: true },
   transcript: [{ role: 'assistant', content: JSON.stringify(report) }] };
 const snapshot = { state: 'idle', lastSettled: 2, turns: [first, last] };
 
-function mockApi(...results: Response[]) {
+function mockApi(...results: (Response | Promise<Response>)[]) {
   vi.stubGlobal('window', { CRIBL_API_URL: '/api/v1' });
   const api = vi.fn(async () => {
     const next = results.shift();
@@ -226,6 +226,27 @@ describe('stopping a running answer', () => {
       await expect(interruptAnswer(selection, target, signal)).rejects.toThrow(/requires access|unavailable|failed|did not confirm/);
       expect(api.mock.calls.length).toBe(status === 200 ? 4 : 3);
     }
+  });
+
+  it('verifies the stopped turn even when a proxied stream never acknowledges disposal', async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const receipt = new Response(new ReadableStream({ cancel }));
+    const api = mockApi(saved(), read(running), receipt, read(stopped));
+    await interruptAnswer(selection, target, signal);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(api).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not resume polling on a late receipt after the operator stops waiting', async () => {
+    const controller = new AbortController();
+    const receipt = Promise.withResolvers<Response>();
+    const api = mockApi(saved(), read(running), receipt.promise);
+    const result = interruptAnswer(selection, target, controller.signal);
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(3));
+    controller.abort();
+    receipt.resolve(Response.json({}));
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(api).toHaveBeenCalledTimes(3);
   });
 
   it('replays a stopped question followed by a valid report without running a tool', async () => {

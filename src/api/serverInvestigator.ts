@@ -123,7 +123,9 @@ async function request(action: string, path: string, signal: AbortSignal, payloa
   // The cancellation receipt alone cannot tell us which answer was
   // interrupted. Confirm the same turn in the session before continuing.
   if (stopping && response.ok) {
-    await response.body?.cancel().catch(() => {});
+    // A proxied stream may not acknowledge disposal promptly. Only the
+    // session read below establishes whether the interruption succeeded.
+    void response.body?.cancel().catch(() => {});
     return [];
   }
   if (stopping || response.status !== (creating ? 202 : 200)) {
@@ -482,7 +484,9 @@ export function reviewGaps(message: string, createdAt: unknown, cards: ServerExc
 
 async function readConversation(selection: Selection, signal: AbortSignal) {
   if (!validId(selection.sessionId)) throw new Error('Invalid session ID.');
+  signal.throwIfAborted();
   const rows = await request('Reading the investigation', sessions + '/' + selection.sessionId, signal);
+  signal.throwIfAborted();
   if (rows.length !== 1) throw new Error('Could not find this session. Refresh recent sessions.');
   const snapshot = rows[0];
   return { snapshot, ...conversation(snapshot, selection.message) };

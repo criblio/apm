@@ -3,7 +3,7 @@ import { InvestigatorTranscript, type InvestigatorToolCallEntry, type Investigat
 import { toolEntry } from '../api/serverEvidence';
 import { loadServiceFollowUp } from '../api/serviceFollowUp';
 import { getMetricsRead } from '../api/metricsRead';
-import { AgentPrompt, Alert, Button, Modal, RecommendedAction, Tag } from '@capra/core';
+import { AgentPrompt, Alert, Button, RecommendedAction, Tag } from '@capra/core';
 import { useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
 import {
   decideApproval, interruptAnswer, sendFollowUp, questionScope, questionLimit, startSession, waitForReport,
@@ -122,9 +122,12 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
   const [searches, setSearches] = useState<NonNullable<Approval['search']>[]>([]);
   const pending = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState('');
-  const [queued, setQueued] = useState('');
+  const [queued, setQueued] = useState<{ question: string; deferred: boolean }>();
   const [sendError, setSendError] = useState('');
-  const [confirmStop, setConfirmStop] = useState<{ target: ActiveAnswer; replacement: string }>();
+  const [choice, setChoice] = useState<{ target?: ActiveAnswer; replacement: string }>();
+  const [stopWait, setStopWait] = useState<{ sending: boolean; leave: () => void }>();
+  const confirmation = useRef<HTMLDivElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const [stopError, setStopError] = useState('');
   const waitingFor = useRef<string | undefined>(undefined);
   const reading = useRef(false);
@@ -137,8 +140,12 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
       const result = await waitForReport(selected, signal, search => setSearches(prev => [...prev, search]), turns => {
         if (waitingFor.current && turns.some(turn => turn.messageKey === waitingFor.current)) {
           waitingFor.current = undefined;
-          setQueued('');
+          setQueued(undefined);
         }
+        // A fast follow-up may arrive before ARE publishes its first turn.
+        // Keep observing until we have a specific answer to offer to stop.
+        const target = turns.at(-1)?.active;
+        if (target) setChoice(prev => prev && !prev.target ? { ...prev, target } : prev);
         // A stale snapshot during delivery must not erase earlier replies.
         setExchanges(previous => turns.length < previous.length ? previous : turns);
       }, () => !!waitingFor.current);
@@ -150,7 +157,7 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
   }, [selected, onResult]);
   // Suspend the approval loop before a stop. Only an explicit check
   // resumes it if the cancellation response was lost or ambiguous.
-  const paused = !!confirmStop || !!stopError;
+  const paused = !!choice?.target || !!stopWait || !!stopError;
   const { data, error, loading } = usePanelRead(paused ? null : load, revision);
   const active = loading && !queued && !saving && !sendError ? exchanges.at(-1)?.active : undefined;
   const approval = loading ? undefined : data?.approval;
@@ -158,29 +165,67 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
   const { dataset, question } = scope;
 
   useLayoutEffect(() => {
+    if (choice) confirmation.current?.focus({ preventScroll: true });
+  }, [choice]);
+
+  function keepWorking() {
+    setChoice(undefined);
+    requestAnimationFrame(() => stopButton.current?.focus({ preventScroll: true }));
+  }
+
+  useLayoutEffect(() => {
     if (feed.current && follow.current) feed.current.scrollTop = feed.current.scrollHeight;
   }, [exchanges, queued, loading]);
 
+  function submit(value: string) {
+    const replacement = value.trim();
+    if (!replacement || replacement.length > questionLimit || choice || saving || paused ||
+        queued || approval || error || failure) return;
+    if (loading) {
+      setChoice({ target: active, replacement });
+      return;
+    }
+    void send(replacement);
+  }
+
   async function send(input: string, stop?: ActiveAnswer) {
     if (pending.current || waitingFor.current || approval || error || failure || stopError ||
-        !dataset || !question || (!stop && (paused || !input.trim())) || input.trim().length > questionLimit) return;
+        !dataset || !question || (!stop && !input) || input.length > questionLimit) return;
     const controller = new AbortController();
     pending.current = controller;
     setSaving(true);
     setSendError('');
+    setChoice(undefined);
     let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The host can be slow to settle a fetch even after abort. Release
+    // this view independently and never let a late receipt send a draft.
+    function leave() {
+      if (pending.current !== controller || controller.signal.aborted) return;
+      controller.abort();
+      clearTimeout(timer);
+      pending.current = null;
+      setSaving(false);
+      setStopWait(undefined);
+      setStopError(stopped
+        ? 'The answer stopped. Your follow-up may have arrived. Check this session before resending.'
+        : 'Stopped waiting for Cribl. The answer may still be running.' + (input ? ' Your follow-up was not sent.' : ''));
+    }
     try {
       if (stop) {
+        setStopWait({ sending: false, leave });
+        timer = setTimeout(leave, 15_000);
         await interruptAnswer(selected, stop, controller.signal);
         if (controller.signal.aborted) return;
         stopped = true;
         if (!input) return;
+        setStopWait({ sending: true, leave });
       }
       const sent = await sendFollowUp(selected.sessionId, dataset, input, controller.signal);
       if (controller.signal.aborted) return;
       follow.current = true;
       waitingFor.current = sent.messageKey;
-      setQueued(sent.question);
+      setQueued({ question: sent.question, deferred: !stop && (!!choice?.target || loading) });
       setDraft('');
       onRunning(selected.sessionId, question);
       // Do not interrupt a poll or an in-flight decision to start another
@@ -195,11 +240,12 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
         setSendError(err instanceof Error ? err.message : 'Could not confirm your follow-up.');
       }
     } finally {
-      pending.current = null;
+      clearTimeout(timer);
+      if (pending.current === controller) pending.current = null;
       if (!controller.signal.aborted) {
         setSaving(false);
         if (stop) {
-          setConfirmStop(undefined);
+          setStopWait(undefined);
           setRevision(n => n + 1);
         }
       }
@@ -239,7 +285,9 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
         {exchanges.length ? exchanges.map(exchange => (
           <Exchange key={exchange.messageKey ?? 'original:1'} exchange={exchange} renderToolCard={renderToolCard} />
         )) : <Exchange exchange={{ ...scope, cards: [] }} renderToolCard={renderToolCard} />}
-        {queued && <div className={s.question}><p>{queued}</p><span role="status" className={s.muted}>Queued in this session</span></div>}
+        {queued && <div className={s.question}><p>{queued.question}</p><span role="status" className={s.muted}>
+          {queued.deferred ? 'Queued in this session' : 'Sent · Waiting for the agent'}
+        </span></div>}
         {loading && <div role="status" className={s.progress}>
           <strong>Investigating…</strong>
           <p>Scoped Searches run automatically while this session is open. Return from Recent sessions to resume.</p>
@@ -265,28 +313,49 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
           }}>Check session</Button>
         </div>}
         <AgentPrompt layout="inline" state="default" aria-label="Follow up in this investigation"
-          value={draft} onChange={setDraft} onSubmit={value => send(value)}
-          disabled={saving || paused || !!approval || !!error || !!failure || !!queued}
+          value={draft} onChange={setDraft} onSubmit={submit}
+          disabled={saving || paused || !!choice || !!approval || !!error || !!failure || !!queued}
           placeholder={loading ? 'Add context or redirect the investigation…' : 'Ask a follow-up about this investigation…'} />
-        <div className={s.row}>
+        {stopWait ? <div className={s.row}>
+          <span role="status" className={s.muted}>
+            {stopWait.sending ? 'Answer stopped. Sending your follow-up…' : 'Waiting for Cribl to confirm the stop…'}
+          </span>
+          <Button size="sm" onClick={stopWait.leave}>Stop waiting</Button>
+        </div> : !choice && !stopError && <div className={s.row}>
           <span className={s.muted}>{draft.length > questionLimit ? 'Shorten your question to 2,000 characters.'
             : approval ? 'Resolve the pending request before sending another message.'
-            : queued ? 'The agent may finish its current answer before addressing your message.'
-            : loading ? 'Enter queues a message while the agent works.'
+            : queued?.deferred ? 'The agent may finish its current answer before addressing your message.'
+            : queued ? 'Your message was accepted. Waiting for it to appear in this session.'
+            : loading ? 'Press Enter or click Send to choose whether to interrupt the agent.'
             : 'Continue in this session · ' + dataset + ' · Keep secrets out of messages.'}</span>
-          {active && <Button size="sm" variant="secondary" disabled={draft.trim().length > questionLimit}
-            onClick={() => setConfirmStop({ target: active, replacement: draft.trim() })}>
+          {active && <Button ref={stopButton} size="sm" variant="secondary" disabled={draft.trim().length > questionLimit}
+            onClick={() => setChoice({ target: active, replacement: draft.trim() })}>
             {draft.trim() ? 'Stop and send' : 'Stop answer'}
           </Button>}
-        </div>
-        {confirmStop && <Modal isOpen title="Stop the current answer?" isDismissible={!saving}
-          cancelButtonText="Keep working" confirmButtonText={confirmStop.replacement ? 'Stop and send' : 'Stop answer'}
-          onClose={() => { if (!pending.current) setConfirmStop(undefined); }}
-          onConfirm={() => send(confirmStop.replacement, confirmStop.target)}>
-          <p>Stop the answer to “{confirmStop.target.question}” in this investigation?</p>
-          <p>Unfinished work may be lost. Searches already submitted can keep running.</p>
-          {confirmStop.replacement && <p>After the stop is confirmed, send “{confirmStop.replacement}” in this session.</p>}
-        </Modal>}
+        </div>}
+        {choice && <div role="dialog" aria-label={choice.replacement ? 'Send follow-up' : 'Stop the current answer?'}
+          ref={confirmation} tabIndex={-1}
+          className={s.review} onKeyDown={event => { if (event.key === 'Escape') keepWorking(); }}>
+          <div className={s.stopDetails}>
+            {choice.target ? <>
+              <strong>{choice.replacement ? 'Let the agent finish or redirect it now?' : 'Stop the current answer?'}</strong>
+              <p>Current question · {choice.target.question}</p>
+              {choice.replacement && <p>Your message · {choice.replacement}</p>}
+              <p className={s.muted}>{choice.replacement && 'Queue lets the agent finish. '}Stopping may discard unfinished work. Submitted searches can keep running.</p>
+            </> : <p role="status">{loading
+              ? 'You can queue now. Stop and send becomes available when Cribl identifies the active answer.'
+              : 'The session changed. Check the latest answer before sending.'}</p>}
+          </div>
+          <div className={s.actions}>
+            <Button size="sm" onClick={keepWorking}>{choice.replacement ? 'Keep editing' : 'Keep working'}</Button>
+            {choice.replacement && (choice.target || loading) &&
+              <Button size="sm" onClick={() => send(choice.replacement)}>Queue message</Button>}
+            {(choice.target || loading) && <Button size="sm" variant="primary" disabled={!choice.target}
+              onClick={() => { if (choice.target) void send(choice.replacement, choice.target); }}>
+              {choice.replacement ? 'Stop and send' : 'Stop answer'}
+            </Button>}
+          </div>
+        </div>}
       </div>}
     </>
   );

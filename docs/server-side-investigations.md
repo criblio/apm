@@ -47,23 +47,28 @@ proxy, web search or MCP integration is required.
    until it needs another decision. Select the session in **Recent sessions**
    on the left to resume, including approval of eligible pending Searches.
    On narrow screens, expand the picker above the report.
-6. In **Server**, type a follow-up in the composer under the conversation
-   and press **Enter**. You can add context while the agent works or ask
-   about a completed report. The message stays in the same session.
-   **Queued in this session** means ARE acknowledged the send. It may
-   finish the current answer before reading your message. Sending a message
-   does not cancel an active tool. Wait until the message appears in the
-   transcript before sending another. Resolve any pending action first.
+6. In **Server**, type a follow-up and press **Enter** or click the
+   **Send** arrow. After a completed report, the follow-up sends directly.
+   During an investigation, choose **Queue message** to let the agent
+   finish, **Stop and send** to redirect it, or **Keep editing** to return
+   to the draft. Escape also dismisses the choice. Until Cribl identifies
+   the active answer you can queue a message or wait for **Stop and send**.
+   **Queued in this session** means ARE acknowledged a queued message.
+   Wait until it appears in the transcript before sending another.
+   Resolve any pending action first.
    A follow-up shares the original dataset and the session's Search budget.
    Start a new investigation to switch datasets.
 7. When the session shows an unfinished answer, choose **Stop answer** to
    interrupt it. To redirect it, type the new guidance first and choose
    **Stop and send**. Review the current question and any replacement
-   before confirming. **Keep working** dismisses the confirmation.
+   before confirming. **Keep working** dismisses a stop without a draft.
    Unfinished work may be lost. Previously submitted Search jobs may
    keep running. APM retains recorded evidence and labels the stopped
    answer. The control waits for a visible active question and is hidden
-   during queued delivery and approval review.
+   during queued delivery and approval review. You can leave the session
+   or choose **Stop waiting** while Cribl responds. APM also stops waiting
+   after 15 seconds. This ends the local wait. The server may have already
+   acted. Choose **Check session** before retrying.
 
 **Refresh** reads the list. **Check again** resumes the selected session.
 Neither starts another session. If a write loses its response, check the

@@ -62,7 +62,7 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
   const calls: string[] = [];
   const messages: string[] = [];
   const state = { listStatus: 200, readStatus: 200, drop: false, running: false, enabled, denySave: false, approval,
-    stopped: false, loseStop: false, sample: false, lostMessage: false, hideMessages: false, evidence: false, incomplete: false, unsafe: false, lostDecision: false, decisions: [] as string[], writes: 0 };
+    stopped: false, loseStop: false, awaitingTurn: false, sample: false, lostMessage: false, hideMessages: false, evidence: false, incomplete: false, unsafe: false, lostDecision: false, decisions: [] as string[], writes: 0 };
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
     window.CRIBL_API_URL = location.origin + '/api/v1';
@@ -124,6 +124,9 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
       return route.fulfill({ status: state.listStatus, json: { items, count: items.length } });
     }
     expect(path).toBe(list + '/one');
+    if (state.awaitingTurn) return route.fulfill({ json: { items: [{
+      state: 'working', lastSettled: 0, turns: [],
+    }] } });
     const body = JSON.stringify({ query, earliest: '-30m', latest: 'now' });
     const turns = [
       { seq: 1, inboxProgress: { lastMessageSeq: 1, messageDone: false },
@@ -400,7 +403,13 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(sample.locator('pre')).toContainText('project _time');
     const prompt = 'Focus on the slowest order.';
     await composer.fill(prompt);
-    await composer.press('Enter');
+    if (theme === 'dark') await main.getByRole('button', { name: 'Send', exact: true }).click();
+    else await composer.press('Enter');
+    const choice = main.getByRole('dialog', { name: 'Send follow-up' });
+    await expect(choice.getByRole('button', { name: 'Stop and send' })).toBeEnabled();
+    await expect(choice).toContainText(prompt);
+    expect(messages).toHaveLength(0);
+    await choice.getByRole('button', { name: 'Queue message' }).click();
     await expect(main.getByText('Queued in this session')).toBeVisible();
     expect(JSON.parse(messages[0])).toMatchObject({ followUp: true, datasetId: 'my_spans', question: prompt });
     expect(messages).toHaveLength(1);
@@ -411,7 +420,7 @@ for (const theme of ['light', 'dark'] as const) {
     state.hideMessages = true;
     await composer.fill(prompt);
     await composer.press('Enter');
-    await expect(main.getByText('Queued in this session')).toBeVisible();
+    await expect(main.getByText('Sent · Waiting for the agent')).toBeVisible();
     expect(messages).toHaveLength(2);
     expect(messages[1]).not.toBe(messages[0]);
     state.hideMessages = false;
@@ -468,10 +477,11 @@ for (const redirect of [false, true]) {
     await action.click();
     const confirm = page.getByRole('dialog');
     await expect(confirm).toContainText(question);
-    await confirm.getByRole('button', { name: 'Keep working' }).press('Enter');
+    await confirm.getByRole('button', { name: redirect ? 'Keep editing' : 'Keep working' }).press('Enter');
     await expect(confirm).toHaveCount(0);
     expect(state.stopped).toBe(false);
-    await action.press('Enter');
+    if (redirect) await composer.press('Enter');
+    else await action.press('Enter');
     if (redirect) await expect(confirm).toContainText(instruction);
     await confirm.screenshot({ path: test.info().outputPath(redirect ? 'redirect.png' : 'stop.png') });
     await confirm.getByRole('button', { name: label }).click();
@@ -495,6 +505,87 @@ for (const redirect of [false, true]) {
     expect(calls.slice(cancel + 1, send)).toContain('GET ' + list + '/one');
     await expect(page.getByText(/Answer stopped/)).toBeVisible();
     expect(await page.pageErrors()).toEqual([]);
+  });
+}
+
+test('Send before the first tool result waits for a verified answer before offering interruption', async ({ page }) => {
+  await page.setViewportSize({ width: 430, height: 820 });
+  const { state, calls, messages } = await setup(page);
+  state.running = state.awaitingTurn = true;
+  const first = page.getByLabel('Server investigation question');
+  await first.fill(question);
+  await first.press('Enter');
+  const main = page.getByRole('region', { name: 'Server investigation', exact: true });
+  const composer = main.getByLabel('Follow up in this investigation');
+  await composer.fill('Check payment calls first.');
+  const arrow = main.getByRole('button', { name: 'Send', exact: true });
+  await arrow.click();
+  const choice = main.getByRole('dialog', { name: 'Send follow-up' });
+  const stop = choice.getByRole('button', { name: 'Stop and send' });
+  await expect(stop).toBeDisabled();
+  await expect(choice.getByRole('button', { name: 'Queue message' })).toBeEnabled();
+  state.awaitingTurn = false;
+  await expect(stop).toBeEnabled({ timeout: 8000 });
+  await expect(stop).toBeInViewport();
+  await expect(choice.getByRole('button', { name: 'Queue message' })).toBeInViewport();
+  await expect(choice).toContainText(question);
+  await page.keyboard.press('Escape');
+  await expect(choice).toHaveCount(0);
+  await expect(composer).toContainText('Check payment calls first.');
+  expect(messages).toHaveLength(0);
+  expect(calls.some(c => c.endsWith('/cancel'))).toBe(false);
+  await arrow.click();
+  await choice.screenshot({ path: test.info().outputPath('choice-mobile.png') });
+  await stop.click();
+  await expect(main.getByText('Answer 2')).toBeVisible();
+  expect(calls.filter(c => c.endsWith('/cancel'))).toHaveLength(1);
+  expect(messages).toHaveLength(1);
+});
+
+for (const timeout of [false, true]) {
+  test('a stalled interruption leaves navigation usable until ' + (timeout ? 'timeout' : 'Stop waiting'), async ({ page }) => {
+    await page.clock.install();
+    const { state, messages, calls } = await setup(page);
+    state.running = state.sample = true;
+    const gate = Promise.withResolvers<void>();
+    let attempts = 0;
+    await page.route('**/one/cancel', async route => {
+      attempts++;
+      await gate.promise;
+      await route.fulfill({ json: {} }).catch(() => {});
+    });
+    const first = page.getByLabel('Server investigation question');
+    await first.fill(question);
+    await first.press('Enter');
+    const composer = page.getByLabel('Follow up in this investigation');
+    await expect(page.getByText('46.25 ms')).toBeVisible();
+    await composer.fill('Look at the trace instead.');
+    await composer.press('Enter');
+    const choice = page.getByRole('dialog');
+    await choice.getByRole('button', { name: 'Stop and send' }).click();
+    await expect.poll(() => attempts).toBe(1);
+    await expect(choice).toHaveCount(0);
+    await expect(page.getByText('Waiting for Cribl to confirm the stop…')).toBeVisible();
+    const side = page.getByRole('complementary', { name: 'Recent sessions' });
+    await side.getByRole('button', { name: 'Collapse panel' }).click();
+    await side.getByRole('button', { name: 'Show investigations' }).click();
+    if (timeout) await page.clock.fastForward(15_100);
+    else await page.getByRole('button', { name: 'Stop waiting' }).press('Enter');
+    await expect(page.getByText(/Your follow-up was not sent/)).toBeVisible();
+    await expect(composer).toContainText('Look at the trace instead.');
+    state.stopped = true;
+    state.running = false;
+    const before = calls.length;
+    gate.resolve();
+    await page.clock.fastForward(3000);
+    expect(calls).toHaveLength(before);
+    await page.getByRole('button', { name: 'Check session' }).click();
+    await expect(page.getByText(/Answer stopped/)).toBeVisible();
+    await expect(page.getByText('46.25 ms')).toBeVisible();
+    await expect(composer).toBeEditable();
+    expect(attempts).toBe(1);
+    expect(messages).toHaveLength(0);
+    expect(state.decisions).toHaveLength(0);
   });
 }
 
