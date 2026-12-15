@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openCopilotPrompt } from '../helpers/apmApp';
+import { installPreviewBase, openCopilotPrompt } from '../helpers/apmApp';
 
 const list = '/api/v1/agents/apm/sessions';
 const question = 'Why did checkout get slower in the last 30 minutes?';
@@ -58,6 +58,7 @@ function evidence(sample = false) {
 }
 
 async function setup(page: Page, enabled = true, approval = false, listSize = 0) {
+  await installPreviewBase(page);
   const posts: string[] = [];
   const calls: string[] = [];
   const messages: string[] = [];
@@ -179,6 +180,7 @@ for (const theme of ['light', 'dark'] as const) {
     await composer.fill(question);
     await composer.press('Enter');
     await expect(page.getByText(report.headline)).toBeVisible();
+    await expect(page).toHaveURL(/\/investigate\/one$/);
     expect(JSON.parse(posts[0])).toMatchObject({ datasetId: 'my_spans', question, earliest: '-30m', latest: 'now' });
     expect(JSON.parse(posts[0]).preamble).toContain("tostring(resource.attributes['service.name'])");
     await expect(page.getByText(report.evidence[0].finding)).toBeVisible();
@@ -193,6 +195,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByText(report.headline)).toBeVisible();
     await page.getByRole('button', { name: 'New investigation' }).click();
     await expect(composer).toBeEditable();
+    await expect(page).toHaveURL(/\/investigate$/);
     expect(posts).toHaveLength(1);
     expect(await page.pageErrors()).toEqual([]);
   });
@@ -555,6 +558,16 @@ for (const redirect of [false, true]) {
     const send = calls.indexOf('POST ' + list + '/one/messages');
     expect(calls.slice(cancel + 1, send)).toContain('GET ' + list + '/one');
     await expect(page.getByText(/Answer stopped/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByText(/Answer stopped/)).toBeVisible();
+    await expect(page.getByText('Answer 2')).toBeVisible();
+    await expect(composer).toBeEditable();
+    await composer.fill('What about retries?');
+    await composer.press('Enter');
+    await expect(page.getByText('Answer 3')).toBeVisible();
+    expect(messages.map(m => JSON.parse(m).question)).toEqual([instruction, 'What about retries?']);
+    expect(calls.filter(c => c.endsWith('/cancel'))).toHaveLength(1);
+    expect(posts).toHaveLength(1);
     expect(await page.pageErrors()).toEqual([]);
   });
 }
@@ -662,3 +675,82 @@ for (const lost of [false, true]) {
     expect(state.decisions).toHaveLength(0);
   });
 }
+
+for (const theme of ['light', 'dark'] as const) {
+  test('a direct link opens history with a usable composer and redacted copy actions in ' + theme, async ({ page }) => {
+    await page.setViewportSize({ width: 1540, height: 1000 });
+    const { posts, messages, calls, state } = await setup(page);
+    posts.push(JSON.stringify({ datasetId: 'my_spans', question, earliest: '-30m', latest: 'now' }));
+    state.stopped = true;
+    messages.push(JSON.stringify({ datasetId: 'my_spans', question: 'What changed in payment?', followUp: true, messageKey: 'privateKey' }));
+    await page.addInitScript(() => {
+      let copied = '';
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async (text: string) => { copied = text; },
+        readText: async () => copied,
+      } });
+    });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto('/investigate/one');
+    if (theme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
+    const main = page.getByRole('region', { name: 'Server investigation', exact: true });
+    await expect(main.getByText('Answer 2')).toBeVisible();
+    await expect(main.getByText(/Answer stopped/)).toHaveCount(1);
+    await expect(main.getByLabel('Follow up in this investigation')).toBeEditable();
+    await expect(main.getByRole('button', { name: /Resume/ })).toHaveCount(0);
+    await main.getByRole('button', { name: 'Copy link' }).press('Enter');
+    await expect(main.getByText(/Link copied/)).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(page.url());
+    await main.getByRole('button', { name: 'Copy diagnostics' }).press('Enter');
+    await expect(main.getByText(/Diagnostics copied/)).toBeVisible();
+    const summary = await page.evaluate(() => navigator.clipboard.readText());
+    expect(summary).not.toMatch(/private|payment|my_spans|checkout|sessionId|tool_call_id/i);
+    expect(JSON.parse(summary).turns).toEqual([
+      { seq: 1, lastMessageSeq: 1, messageDone: false, interrupted: false, events: ['question 1', 'tool result'] },
+      { seq: 2, lastMessageSeq: 1, messageDone: true, interrupted: true, events: [] },
+      { seq: 3, lastMessageSeq: 2, messageDone: true, interrupted: false, events: ['question 2', 'assistant'] },
+    ]);
+    await main.screenshot({ path: test.info().outputPath('linked-' + theme + '.png') });
+    await page.getByRole('button', { name: 'New investigation' }).click();
+    await expect(page).toHaveURL(/\/investigate$/);
+    await expect(page.getByLabel('Server investigation question', { exact: true })).toBeEditable();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/investigate\/one$/);
+    await expect(main.getByText('Answer 2')).toBeVisible();
+    expect(calls.filter(c => c.endsWith('/one'))).toEqual(['GET ' + list + '/one', 'GET ' + list + '/one']);
+    expect(calls.every(c => c.startsWith('GET '))).toBe(true);
+  });
+}
+
+test('a link never approves a held Search on load and offers manual copy if clipboard access fails', async ({ page }) => {
+  const { posts, calls, state } = await setup(page, true, true);
+  posts.push(JSON.stringify({ datasetId: 'my_spans', question }));
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await page.goto('/investigate/one');
+  await expect(page.getByText('Waiting for Search')).toBeVisible();
+  await page.getByRole('button', { name: 'Copy link' }).click();
+  await expect(page.getByLabel('Text to copy')).toHaveValue(page.url());
+  await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  expect(calls.every(c => c.startsWith('GET '))).toBe(true);
+  await page.getByRole('button', { name: 'Enable scoped Searches' }).click();
+  await expect(page.getByText(report.headline)).toBeVisible();
+  expect(state.decisions).toEqual(['approve']);
+});
+
+test('disabled, inaccessible and malformed session links stay inert', async ({ page }) => {
+  const { calls, state } = await setup(page, false);
+  await page.goto('/investigate/one');
+  await expect(page.getByText(/This link needs server investigations/)).toBeVisible();
+  expect(calls).toHaveLength(0);
+  state.enabled = true;
+  state.readStatus = 403;
+  await page.reload();
+  await expect(page.getByText(/This account cannot open/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy link' })).toBeDisabled();
+  state.readStatus = 404;
+  await page.getByRole('button', { name: 'Check again' }).click();
+  await expect(page.getByText(/Investigation unavailable/)).toBeVisible();
+  await page.goto('/investigate/a%2Fb');
+  await expect(page.getByText(/Invalid session ID/)).toBeVisible();
+  expect(calls.filter(c => c !== 'GET ' + list)).toEqual(['GET ' + list + '/one', 'GET ' + list + '/one']);
+});

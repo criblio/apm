@@ -83,3 +83,13 @@ export async function runQuery(
 ): Promise<Record<string, unknown>[]> {
   return runSearch(criblCredentialsFromEnv(), kql, { earliest, latest, limit, timeoutMs });
 }
+
+/** Match the installed shell's base URI for relative assets on nested preview URLs. */
+export async function installPreviewBase(page: Page) {
+  await page.route('**/investigate/*', async route => {
+    if (route.request().resourceType() !== 'document') return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.text()).replace('<head>', '<head><base href="/">');
+    await route.fulfill({ response, body });
+  });
+}

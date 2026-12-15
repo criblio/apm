@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useNavigationType, useParams } from 'react-router-dom';
 import { InvestigatorTranscript, type InvestigatorToolCallEntry, type InvestigatorTranscriptProps } from '@criblio/app-utils/investigator';
 import { toolEntry } from '../api/serverEvidence';
 import { loadServiceFollowUp } from '../api/serviceFollowUp';
@@ -13,6 +14,8 @@ import { investigationLaunch } from '../hooks/useInvestigate';
 import { usePanelRead } from '../hooks/usePanelRead';
 import StatusBanner from './StatusBanner';
 import InvestigationsSidebar, { type SessionPreview } from './InvestigationsSidebar';
+import InvestigationActions from './InvestigationActions';
+import { investigationPath } from '../routes/paths';
 import type { InvestigationSeed } from '../api/agentContext';
 import s from './ServerInvestigator.module.css';
 
@@ -109,12 +112,17 @@ function Exchange({ exchange, renderToolCard }: { exchange: ServerExchange; rend
   </>;
 }
 
-function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
+function SessionReport({ selected: selection, onNew, onResult, onRunning, renderToolCard }: {
   renderToolCard: CardRenderer;
   selected: Selection;
+  onNew: () => void;
   onResult: (id: string, result: InvestigationResult) => void;
   onRunning: (id: string, title: string) => void;
 }) {
+  const [diagnostics, setDiagnostics] = useState('');
+  const [participating, setParticipating] = useState(false);
+  const selected = useMemo(() => ({ ...selection, onDiagnostics: setDiagnostics,
+    reopen: participating ? undefined : selection.reopen }), [selection, participating]);
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState('');
@@ -232,6 +240,7 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
       if (controller.signal.aborted) return;
       follow.current = true;
       waitingFor.current = sent.messageKey;
+      if (selected.reopen) setParticipating(true);
       setQueued({ question: sent.question, deferred: !stop && (!!choice?.target || loading) });
       setDraft('');
       onRunning(selected.sessionId, question);
@@ -278,6 +287,7 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
 
   return (
     <>
+      <InvestigationActions sessionId={selected.sessionId} diagnostics={diagnostics} onNew={onNew} />
       <div className={s.reading} ref={feed} onScroll={event => {
         const el = event.currentTarget;
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 36;
@@ -295,7 +305,10 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
         {queued && <div className={s.question}><p>{queued.question}</p><span role="status" className={s.muted}>
           {queued.deferred ? 'Queued in this session' : 'Sent · Waiting for the agent'}
         </span></div>}
-        {loading && <div role="status" className={s.progress}>
+        {loading && selected.reopen && <div role="status">
+          {exchanges.length ? 'Checking for new activity…' : 'Opening saved investigation…'}
+        </div>}
+        {loading && !selected.reopen && <div role="status" className={s.progress}>
           <strong>Investigating…</strong>
           <p>Scoped Searches run automatically while this session is open. Return from Recent sessions to resume.</p>
         </div>}
@@ -303,11 +316,21 @@ function SessionReport({ selected, onResult, onRunning, renderToolCard }: {
           <StatusBanner kind="error">{error || failure}</StatusBanner>
           <Button variant="secondary" onClick={() => { setFailure(''); setRevision(n => n + 1); }}>Check again</Button>
         </>}
+        {!loading && !error && !failure && data?.pollingPaused && <div className={s.row}>
+          <span role="status" className={s.muted}>No recent progress. Automatic updates paused. The agent may still be working.</span>
+          <Button size="sm" onClick={() => setRevision(n => n + 1)}>Check again</Button>
+        </div>}
         {!loading && !error && !failure && approval &&
           <section className={s.review} aria-label="Review request">
-            <h2>Request outside the allowed scope</h2>
-            <p>APM stopped because this request failed the Search checks. Reject it to let the agent continue without this action.</p>
+            {approval.search ? <>
+              <h2>Waiting for Search</h2>
+              <p>Opening a link leaves pending Searches on hold. Enable scoped Searches to continue this answer.</p>
+            </> : <>
+              <h2>Request outside the allowed scope</h2>
+              <p>APM stopped because this request failed the Search checks. Reject it to let the agent continue without this action.</p>
+            </>}
             <div className={s.actions}>
+              {approval.search && <Button disabled={saving} onClick={() => setParticipating(true)}>Enable scoped Searches</Button>}
               <Button disabled={saving} onClick={reject}>Reject</Button>
             </div>
           </section>}
@@ -380,7 +403,10 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
   seed?: InvestigationSeed;
   onSeedConsumed: () => void;
 }) {
-  const [launch] = useState(() => investigationLaunch.get());
+  const { sessionId } = useParams();
+  const navigate = useNavigate();
+  const navigation = useNavigationType();
+  const [launch, setLaunch] = useState(() => sessionId ? null : investigationLaunch.get());
   const [context, setContext] = useState(launch?.seed ?? seed);
   useEffect(() => { if (seed) onSeedConsumed(); }, [seed, onSeedConsumed]);
   const [revision, setRevision] = useState(0);
@@ -389,7 +415,7 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
   const onResult = useCallback((id: string, result: InvestigationResult) => {
     setPreviews(old => new Map(old).set(id, {
       title: result.question ?? result.report?.headline ?? '',
-      status: result.historyOnly ? 'Partial' : result.interrupted ? 'Stopped' : result.approval ? 'Review'
+      status: result.historyOnly || result.pollingPaused ? 'Partial' : result.interrupted ? 'Stopped' : result.approval ? 'Review'
         : result.missingResults || result.reviewGaps ? 'Partial' : 'Done',
     }));
     refresh();
@@ -400,7 +426,14 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
   const dataset = useDataset();
   const datasetError = useDatasetLoadError();
   const [draft, setDraft] = useState(launch?.seed.question ?? seed?.question ?? '');
-  const [selected, setSelected] = useState<Selection>();
+  // Only an explicit send or picker action enables automatic approvals.
+  // A bookmark and Back/Forward can observe, without prompts in history.
+  const [interactive, setInteractive] = useState<Selection>();
+  const selected = useMemo<Selection | undefined>(() => {
+    if (!sessionId) return;
+    return navigation !== 'POP' && interactive?.sessionId === sessionId
+      ? interactive : { sessionId, reopen: 'link' };
+  }, [sessionId, navigation, interactive]);
   const [starting, setStarting] = useState(!!launch);
   const [error, setError] = useState('');
   const pending = useRef<AbortController | null>(null);
@@ -410,17 +443,21 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
   // across StrictMode effects and never submit a seed on mount.
   const opened = useCallback((session: Selection, question: string) => {
     onRunning(session.sessionId, question);
-    setSelected(session);
+    startTransition(() => {
+      setInteractive(session);
+      navigate(investigationPath(session.sessionId), { replace: true });
+    });
     setContext(undefined);
     setDraft('');
     refresh();
-  }, [refresh, onRunning]);
+  }, [refresh, onRunning, navigate]);
   useEffect(() => {
     if (!launch) return;
     investigationLaunch.set(null);
     let active = true;
     void launch.result.then(result => {
       if (!active) return;
+      setLaunch(null);
       setStarting(false);
       if ('session' in result) opened(result.session, launch.seed.question);
       else setError(result.error);
@@ -431,7 +468,12 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
   function select(id?: string) {
     setError('');
     if (!id) { setDraft(''); setContext(undefined); }
-    setSelected(id ? { sessionId: id } : undefined);
+    // Commit the view and route together so leaving a transcript never
+    // starts a second reader for the outgoing session.
+    startTransition(() => {
+      setInteractive(id ? { sessionId: id, reopen: 'picker' } : undefined);
+      navigate(investigationPath(id), { replace: id === sessionId });
+    });
   }
 
   async function submit(question: string) {
@@ -457,13 +499,8 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
       <InvestigationsSidebar activeId={selected?.sessionId} previews={previews} disabled={starting}
         revision={revision} refresh={refresh} select={select} />
       <section className={s.main} data-conversation={!!selected} aria-label="Server investigation">
-        {selected ? <>
-          <div className={s.row}>
-            <h2>Server investigation</h2>
-            <div className={s.startNew}><Button variant="secondary" size="sm" onClick={() => select()}>New investigation</Button></div>
-          </div>
-          <SessionReport key={selected.sessionId} selected={selected} onResult={onResult} onRunning={onRunning} renderToolCard={renderToolCard} />
-        </> : (
+        {selected ? <SessionReport key={selected.sessionId} selected={selected} onNew={() => select()}
+          onResult={onResult} onRunning={onRunning} renderToolCard={renderToolCard} /> : (
           <div className={s.start}>
             <div className={s.eyebrow}>Server investigation</div>
             <h2>What changed in your services?</h2>

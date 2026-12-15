@@ -332,6 +332,19 @@ describe('ARE per-call decisions', () => {
   const read = (item = held()) => Response.json({ items: [item] });
   const saved = () => Response.json({ dataset: 'my_spans', areInvestigations: true });
 
+  it('backs off after a picker approval if the server keeps returning the same held call', async () => {
+    vi.useFakeTimers();
+    try {
+      const api = mockApi(read(), read(), saved(), Response.json({ items: [{ id: 'a1', status: 'approved' }] }),
+        ...Array.from({ length: 6 }, () => read()));
+      const pending = waitForReport({ sessionId: 'stalled', reopen: 'picker' }, new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(62_000);
+      expect(await pending).toMatchObject({ pollingPaused: true });
+      expect(api).toHaveBeenCalledTimes(10);
+      expect(api.mock.calls.filter((call: unknown[]) => (call[1] as RequestInit)?.method === 'POST')).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('can account for an approval receipt and a new question in one turn', async () => {
     const follow = JSON.stringify({ datasetId: 'my_spans', question: 'Next?', followUp: true, messageKey: 'two' });
     const approved = held();
@@ -470,5 +483,67 @@ describe('ARE per-call decisions', () => {
     expect(() => sessionResult(held(undefined, { id: '../other' }))).toThrow(/approval/);
     expect(() => sessionResult(held(undefined, { id: 'other' }))).toThrow(/match/);
     expect(() => sessionResult(held(), 'other')).toThrow(/verify/);
+  });
+});
+
+describe('reopening server investigations', () => {
+  const signal = new AbortController().signal;
+  const link = { sessionId: 'one', reopen: 'link' } as const;
+  const read = (value: object) => Response.json({ items: [value] });
+  const active = (committedAt: string) => ({
+    state: 'working', createdAt: '2020-01-01T00:00:00Z', lastSettled: 1, turns: [{ ...first, committedAt }],
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('reads old unfinished, inactive and completed history once, preserving the composer scope', async () => {
+    const old = active(new Date(Date.now() - 301_000).toISOString());
+    const api = mockApi(read(old), read({ ...old, state: 'inactive' }), read(snapshot));
+    for (const reopen of ['picker', 'link'] as const) {
+      const result = await waitForReport({ ...link, reopen }, signal);
+      expect(result).toMatchObject({ pollingPaused: true, dataset: 'my_spans' });
+    }
+    expect((await waitForReport(link, signal)).report).toEqual(report);
+    expect(api).toHaveBeenCalledTimes(3);
+  });
+
+  it('doubles the wait for unchanged recent activity, then stops without re-rendering the same evidence', async () => {
+    vi.useFakeTimers();
+    const current = active(new Date().toISOString());
+    const api = mockApi(...Array.from({ length: 6 }, () => read(current)));
+    const history = vi.fn();
+    const pending = waitForReport(link, signal, undefined, history);
+    for (const [i, ms] of [2000, 4000, 8000, 16000, 32000].entries()) {
+      await vi.advanceTimersByTimeAsync(ms - 1);
+      expect(api).toHaveBeenCalledTimes(i + 1);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(await pending).toMatchObject({ pollingPaused: true });
+    expect(api).toHaveBeenCalledTimes(6);
+    expect(history).toHaveBeenCalledOnce();
+  });
+
+  it('uses the most recent turn of an old conversation and resets the delay on progress', async () => {
+    vi.useFakeTimers();
+    const current = active(new Date().toISOString());
+    const progress = { ...current, lastSettled: 2, turns: [...current.turns, {
+      ...last, committedAt: new Date(Date.now() + 5000).toISOString(), transcript: [],
+      inboxProgress: first.inboxProgress,
+    }] };
+    const api = mockApi(read(current), read(current), read(progress), read({
+      ...snapshot, lastSettled: 3, turns: [...progress.turns, { ...last, seq: 3 }],
+    }));
+    const pending = waitForReport({ ...link, reopen: 'picker' }, signal);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(api).toHaveBeenCalledTimes(4);
+    expect((await pending).report).toEqual(report);
+  });
+
+  it('provides structural diagnostics even when the turn sequence cannot be trusted', async () => {
+    const onDiagnostics = vi.fn();
+    mockApi(read({ ...snapshot, turns: [{ ...first, seq: 12 }, last] }));
+    await expect(waitForReport({ ...link, onDiagnostics }, signal)).rejects.toThrow(/incomplete/);
+    const summary = onDiagnostics.mock.calls[0][0];
+    expect(JSON.parse(summary).turns[0]).toMatchObject({ seq: 12, events: ['question 1', 'tool call', 'tool result'] });
+    expect(summary).not.toMatch(/private|my_spans|Checking|error rate|No change/);
   });
 });

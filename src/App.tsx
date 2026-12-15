@@ -70,7 +70,7 @@ export default function App() {
             <Route path="/alerts" element={contained('Alerts', <AlertsPage />)} />
             <Route path="/incident/:incidentId" element={contained('Incident', <IncidentPage />)} />
             <Route path="/errors" element={contained('Errors', <ErrorsPage />)} />
-            <Route path="/investigate" element={contained('Investigator', <InvestigatePage />)} />
+            <Route path="/investigate/:sessionId?" element={contained('Investigator', <InvestigatePage />)} />
             <Route path={CONFIGURATION_PATH} element={contained('Configuration', <SettingsPage />)} />
             <Route path="/trace/:traceId" element={contained('Trace', <TraceView />)} />
             <Route path="/compare" element={contained('Trace Compare', <ComparePage />)} />

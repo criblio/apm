@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { installPreviewBase } from '../helpers/apmApp';
 import { activeAlertFor, incidentFor, issueFor, serviceCell } from '../../eval/serviceCells';
 import { checkEvidence, checkHealth, checkMetric, checkServiceRow, openMetric, openService, servicesTable } from '../../eval/surfaces';
 
@@ -433,6 +434,7 @@ test('service logs remain usable without request metrics, with an explicit denie
 });
 
 async function serverFixture(page: Page, incomplete = false) {
+  await installPreviewBase(page);
   const { history, mode, jobs, queries } = await fixture(page);
   mode.review = incomplete;
   const posts: string[] = [];
@@ -467,7 +469,10 @@ async function serverFixture(page: Page, incomplete = false) {
     }
     const list = posts.length ? [{ sessionId: 'serviceinvestigation', createdAt: new Date().toISOString(),
       state: incomplete ? 'idle' : 'working' }] : [];
-    return route.fulfill({ json: { items: detail ? [{ state: 'working' }] : list } });
+    return route.fulfill({ json: { items: detail ? [{ ...list[0], lastSettled: 1, turns: [
+      { seq: 1, committedAt: new Date().toISOString(), inboxProgress: { lastMessageSeq: 1, messageDone: false },
+        transcript: [{ role: 'user', content: posts[0] }] },
+    ] }] : list } });
   });
   return { posts, history, jobs, queries };
 }
@@ -543,7 +548,10 @@ test('Investigate starts one server session for the clicked service and selected
   expect(request.metricPlan.baseline).toMatchObject({ earliest: '-1800s', latest: '-15m' });
   expect(request.preamble).toContain("tostring(resource.attributes['service.name'])");
   await expect(main).toContainText(request.question);
+  await expect(page).toHaveURL(/\/investigate\/serviceinvestigation$/);
   await page.reload();
-  await expect(page.getByLabel('Server investigation question', { exact: true })).toBeEditable();
+  await expect(main).toContainText(request.question);
+  await expect(main).toContainText('-15m to now');
+  await expect(main.getByLabel('Follow up in this investigation')).toBeEditable();
   expect(posts).toHaveLength(1);
 });

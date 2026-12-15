@@ -17,8 +17,8 @@
  *     waterfall.
  */
 import { useCallback, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { Breadcrumb, Breadcrumbs, PageHeader, ToggleButtonGroup } from '@capra/core';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Alert, Breadcrumb, Breadcrumbs, PageHeader, ToggleButtonGroup } from '@capra/core';
 import {
   InvestigatorChat,
 } from '@criblio/app-utils/investigator';
@@ -137,13 +137,14 @@ interface LocationState {
 export default function InvestigatePage() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { sessionId } = useParams();
   const provider = useServerInvestigations();
   const state = location.state as LocationState | null;
-  const seed = state?.seed;
+  const seed = sessionId ? undefined : state?.seed;
   const enabled = useStore(areInvestigations);
   const failed = useDatasetLoadError();
   const [copilot, setCopilot] = useState(false);
-  const server = enabled === true && !copilot;
+  const server = enabled === true && (!copilot || !!sessionId);
   // Clear the seed from location state once the shell consumes it
   // so a reload doesn't re-fire the same investigation.
   const handleSeedConsumed = useCallback(() => {
@@ -167,11 +168,18 @@ export default function InvestigatePage() {
             selectionMode="single"
             disallowEmptySelection
             selectedKeys={new Set([server ? 'server' : 'copilot'])}
-            onSelectionChange={keys => setCopilot([...keys][0] === 'copilot')}
+            onSelectionChange={keys => {
+              const browser = [...keys][0] === 'copilot';
+              if (browser && sessionId) navigate('/investigate', { replace: true });
+              setCopilot(browser);
+            }}
             items={[{ key: 'copilot', text: 'Copilot' }, { key: 'server', text: 'Server' }]}
           />
         }
       />
+      {sessionId && !enabled && <Alert appearance="warning" layout="section">
+        This link needs server investigations. Check APM Configuration and reload the link.
+      </Alert>}
       {server && <ServerInvestigator renderToolCard={renderApmToolCard} seed={seed} onSeedConsumed={handleSeedConsumed} />}
       <div hidden={server} className={s.browser}>
         <InvestigatorChat<InvestigationSeed>

@@ -77,6 +77,37 @@ times and states. The picker adds titles as you open questions during
 this visit. Search filters these titles, dates and states. **Load older**
 expands the visible list.
 
+### Open a saved investigation
+
+Use **Copy link** to bookmark the selected server session. The link uses
+the installed app path plus `/investigate/<sessionId>`. It contains no
+question, dataset or evidence. Treat the link as internal. Cribl checks
+the signed-in account's access when opening it. The list comes from that
+account's APM agent session API. APM does not publish transcripts to app
+KV or grant other members access when you copy a link.
+
+Opening a link, using Back or reloading displays the saved history. Type
+directly into the follow-up box to continue a verified conversation.
+Finished answers need one transcript read. For unfinished answers with
+activity in the last five minutes, APM checks after 2, 4, 8, 16 and 32
+seconds. A new turn resets the delay. Missing timestamps get the same
+bounded checks. If updates pause, **Check again** reads the current state.
+Leaving the page stops these checks without stopping the agent.
+
+Opening a URL alone never submits a question or decides a tool request.
+If the agent is waiting for an eligible Search, **Enable scoped Searches**
+lets it proceed under the usual limits. Selecting a session in **Recent
+sessions** also enables eligible Searches. An unverifiable conversation
+still opens as read-only history when possible.
+
+For troubleshooting, **Copy diagnostics** copies a JSON timeline with
+turn and inbox sequence numbers, completion and interruption flags,
+pending approval count and event types. Repeated question numbers
+identify repeated message envelopes. The timeline includes up to 64
+recent turns and 32 events per turn. It omits question text, tool inputs,
+results, account and session IDs. If clipboard access fails, select and
+copy the text shown below the controls.
+
 The flag defaults to off. Disabling it hides history and restores browser
 Copilot for new visits. Existing sessions remain on the server. The
 [correlation hook](../src/hooks/useServerInvestigations.ts) remains

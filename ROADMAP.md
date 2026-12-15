@@ -169,6 +169,11 @@ diagnosis and response, and P3 requires new telemetry or investment.
    and absolute incident time across Alerts → Services → Traces → Logs →
    Metrics and back. A second responder should open the same evidence
    without needing the sender's privileges or receiving sensitive query text.
+   Server investigations now have direct links. Verify cross-member access
+   with two accounts and evaluate read-only sharing for authorized APM
+   responders in the workspace. Keep control of running sessions with the
+   owner. Check dataset restrictions, revocation, retention and workspace
+   isolation before expanding visibility across an organization.
 3. **Starter dashboards before a general editor.** [Grafana variables](https://grafana.com/docs/grafana/latest/visualizations/dashboards/variables/)
    and [reusable panels](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/manage-library-panels/)
    are the comparison. [Overview](src/routes/OverviewPage.tsx), [service detail](src/routes/ServiceDetailPage.tsx)

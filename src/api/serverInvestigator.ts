@@ -6,6 +6,7 @@ import { loadAppSettings } from './storedSettings';
 import { buildTelemetryPreamble, tightenEarliestFromPrompt, type InvestigationSeed } from './agentContext';
 import { DEFAULT_DATASET } from '../datasetDefault';
 import { getMetricsRead } from './metricsRead';
+import { investigationDiagnostics } from './investigationDiagnostics';
 import {
   promEdgeLatencyGauge, promEdgeReqErr, promOpLatencyGauge, promOpReqErr, promServiceLatencyGauge, promServiceReqErr,
 } from './metricNames';
@@ -33,6 +34,8 @@ export interface Session {
 
 export interface Selection {
   sessionId: string;
+  reopen?: 'link' | 'picker';
+  onDiagnostics?: (summary: string) => void;
   // Only available immediately after a send. Never put prompts in routes or storage.
   message?: string;
 }
@@ -115,9 +118,15 @@ async function request(action: string, path: string, signal: AbortSignal, payloa
     throw new Error(action + ' failed to reach Cribl.' + retry);
   }
   if (response.status === 401 || response.status === 403) {
+    if (!payload && path.startsWith(sessions + '/')) {
+      throw new Error('This account cannot open that investigation. Check the workspace and the account that started it.');
+    }
     throw new Error(action + ' requires access to the APM agent. Sign in again or ask an administrator to check your app permissions.');
   }
   if (response.status === 404) {
+    if (!payload && path.startsWith(sessions + '/')) {
+      throw new Error('Investigation unavailable. Check the link, workspace and account that started it.');
+    }
     throw new Error(action + ' is unavailable. Check the installed APM agent and session access.');
   }
   // The cancellation receipt alone cannot tell us which answer was
@@ -316,6 +325,7 @@ export interface InvestigationResult {
   approval?: Approval;
   interrupted?: boolean;
   historyOnly?: string;
+  pollingPaused?: boolean;
 }
 
 interface Exchange {
@@ -533,6 +543,7 @@ async function readConversation(selection: Selection, signal: AbortSignal) {
   if (snapshot.sessionId !== undefined && snapshot.sessionId !== selection.sessionId) {
     throw new Error('Cribl returned a different session. Refresh recent sessions.');
   }
+  selection.onDiagnostics?.(investigationDiagnostics(snapshot));
   return { snapshot, ...conversation(snapshot, selection.message) };
 }
 
@@ -585,8 +596,7 @@ export async function interruptAnswer(selection: Selection, target: ActiveAnswer
   throw new Error('Cribl did not confirm that this answer stopped. Check the session before trying again.');
 }
 
-async function readSession(selection: Selection, signal: AbortSignal, onEvidence?: EvidenceSink) {
-  const view = await readConversation(selection, signal);
+async function readEvidence(view: Awaited<ReturnType<typeof readConversation>>, signal: AbortSignal, onEvidence?: EvidenceSink) {
   const { snapshot, groups, result } = view;
   if (!onEvidence || !groups.length) return result;
   const exchanges: ServerExchange[] = [];
@@ -636,7 +646,7 @@ const attempted = new Set<string>();
 // Revalidate the request and the installation before deciding. Never
 // change the session's approval mode or retry a decision POST.
 export async function decideApproval(selection: Selection, shown: Approval, decision: Decision, signal: AbortSignal) {
-  const current = await readSession(selection, signal);
+  const { result: current } = await readConversation(selection, signal);
   const pending = current?.approval;
   if (!pending || pending.id !== shown.id || pending.search?.dataset !== shown.search?.dataset ||
       pending.search?.query !== shown.search?.query || pending.search?.earliest !== shown.search?.earliest ||
@@ -657,15 +667,43 @@ export async function decideApproval(selection: Selection, shown: Approval, deci
   }
 }
 
+// ARE commits complete turns. Opening a saved conversation should not
+// keep fetching an unchanged transcript, even when its state says working.
+function lastActivity(snapshot: Record<string, unknown>) {
+  const last = Array.isArray(snapshot.turns) ? snapshot.turns.at(-1) : undefined;
+  const at = record(last) && text(last.committedAt) ? last.committedAt : snapshot.createdAt;
+  return text(at) ? Date.parse(at) : NaN;
+}
+
 export async function waitForReport(selection: Selection, signal: AbortSignal,
   onSearch?: (search: NonNullable<Approval['search']>) => void, onEvidence?: EvidenceSink,
   awaitingMessage?: () => boolean) {
   let lastDecision: string | undefined;
   const deadline = Date.now() + 300_000;
+  let previous: string | undefined;
+  let unchanged = 0;
   for (let attempt = 0; Date.now() < deadline; attempt++) {
     signal.throwIfAborted();
-    const result = await readSession(selection, signal, onEvidence);
+    const view = await readConversation(selection, signal);
+    const { snapshot, groups } = view;
+    const awaitingReceipt = lastDecision && view.result?.approval?.id === lastDecision;
+    if (selection.reopen && (!view.result || awaitingReceipt)) {
+      const at = lastActivity(snapshot);
+      const progress = [snapshot.state, snapshot.lastSettled, at].join('/');
+      unchanged = progress === previous ? unchanged + 1 : 0;
+      previous = progress;
+      if (!unchanged) await readEvidence(view, signal, onEvidence);
+      // A new session may still be waiting for its first timestamp.
+      if (snapshot.state === 'inactive' || (!lastDecision && Date.now() - at > 300_000) || unchanged >= 5) {
+        return { ...questionScope(groups[0]?.message), pollingPaused: true };
+      }
+      await pause(signal, 2000 * 2 ** unchanged);
+      continue;
+    }
+    const result = await readEvidence(view, signal, onEvidence);
     const pending = result?.approval;
+    // A bookmark or browser navigation alone never authorizes a write.
+    if (selection.reopen === 'link' && pending) return result;
     if (pending?.search) {
       if (lastDecision !== pending.id) {
         await decideApproval(selection, pending, 'approve', signal);
