@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { serverEvidence } from '../serverEvidence';
+import { serverEvidence, traceEvidence } from '../serverEvidence';
 import { reviewGaps, serviceMetricPlan } from '../serverInvestigator';
 
 const jobs = '/m/default_search/search/jobs';
@@ -29,6 +29,20 @@ const response = [{ isFinished: true, totalEventCount: 1, job }, {
 const results = rest('read', jobs + '/job1/results?offset=0&limit=25', response);
 
 describe('server evidence replay', () => {
+  it('separates related records from timed spans only when both trace and span IDs match', () => {
+    const span = response[1];
+    const log = { trace_id: span.trace_id, span_id: span.span_id, service_name: span.service_name };
+    const mixed = [log, span, log];
+    const ui = { kind: 'search', rows: mixed };
+    expect(traceEvidence(ui)).toMatchObject({ spans: [span], related: 2 });
+    expect(ui.rows).toHaveLength(3);
+    for (const other of [
+      { ...log, span_id: 'orphan' }, { ...log, trace_id: 'other' }, { ...log, name: 'unfinished' },
+      { ...log, start_time_unix_nano: 1000 }, { ...span, end_time_unix_nano: null },
+    ]) expect(traceEvidence({ kind: 'search', rows: [span, other] })).toBeUndefined();
+    expect(traceEvidence({ kind: 'search', rows: [log] })).toBeUndefined();
+  });
+
   it('requires matching current and prior measurements plus a real service waterfall, including on older reports', async () => {
     const plan = serviceMetricPlan('cart', '-6h', 'now')!;
     const message = JSON.stringify({ service: 'cart', datasetId: 'spans', metricsRead: true,

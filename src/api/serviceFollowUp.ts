@@ -2,7 +2,7 @@ import { getCurrentDataset } from '@criblio/app-utils/dataset';
 import type { InvestigatorToolCallEntry } from '@criblio/app-utils/investigator';
 import { executeToolCall, type RunSearchUi } from './agentTools';
 import { serviceMetricPlan, verifyScope, type ReviewGaps } from './serverInvestigator';
-import { isTraceEvidence, toolEntry } from './serverEvidence';
+import { traceEvidence, toolEntry } from './serverEvidence';
 import { getMetricsRead } from './metricsRead';
 import { currentQuerySignal } from './queryGeneration';
 import { serviceRequestSample, traceSpans } from './queries';
@@ -54,8 +54,9 @@ export async function loadServiceFollowUp(gap: ReviewGaps, cancel: AbortSignal,
     earliest: String(Math.max(start, time - 60)), latest: String(Math.min(end, time + 60)), limit: 25,
   });
   const ui = trace.result?.ui;
-  if (!ui || !isTraceEvidence(ui) || ui.rows[0].trace_id !== request.trace_id ||
-      !ui.rows.some(row => row.service_name === service && row.name === request.name)) {
+  const path = ui && traceEvidence(ui);
+  if (!path || path.traceId !== request.trace_id ||
+      !path.spans.some(row => row.service_name === service && row.name === request.name)) {
     throw new Error('The trace did not return the sampled request. Check the trace in Search.');
   }
   show(trace);

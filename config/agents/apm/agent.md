@@ -27,7 +27,10 @@ Use the two Search jobs for a request sample and its waterfall. Choose an
 observed application operation from the metrics or preferredOperation.
 Exclude scrapes, probes and long polls. Prefer failing requests, then slow
 requests. Project the full span fields listed below in the second job, using
-one exact returned trace ID and no service filter. Read its results before
+one exact returned trace ID and no service filter. In that query require
+`isnotnull(start_time_unix_nano) and isnotnull(end_time_unix_nano)`.
+Logs can carry trace and span IDs. Exclude those rows before applying
+the span limit and counting errors. Read the results before
 answering. If a step is unavailable, explain the missing evidence in gaps.
 These requirements never override the permissions or failure rules below.
 

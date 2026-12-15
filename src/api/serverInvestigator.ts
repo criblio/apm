@@ -1,4 +1,4 @@
-import { isTraceEvidence, serverEvidence } from './serverEvidence';
+import { traceEvidence, serverEvidence } from './serverEvidence';
 import { isProbeOperation } from './telemetry';
 import { apiUrl } from './cribl';
 import { assertReadOnlyKql, kqlDatasetId } from './kqlSafety';
@@ -379,7 +379,7 @@ export function reviewGaps(message: string, createdAt: unknown, cards: Parameter
       }
     }
   }
-  const missingTrace = !screens.some(ui => isTraceEvidence(ui) && ui.rows.some(row =>
+  const missingTrace = !screens.some(ui => traceEvidence(ui)?.spans.some(row =>
     row.service_name === seed.service && !isProbeOperation(String(row.name))));
   if (!missingMetrics.length && !missingTrace) return;
   return { service: seed.service, dataset: seed.datasetId, start, end, missingMetrics, missingTrace,

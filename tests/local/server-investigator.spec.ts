@@ -38,7 +38,8 @@ function evidence() {
     ...calls('create', jobs, [{ items: [job] }], { query: 'dataset="my_spans" | where trace_id=="' + root.trace_id +
       '" | project service_name, trace_id, name, span_id, parent_span_id, start_time_unix_nano, end_time_unix_nano | limit 25',
     earliest: '-30m', latest: 'now' }),
-    ...calls('read', jobs + '/tracejob/results?offset=0&limit=25', [{ isFinished: true, job, totalEventCount: 3 },
+    ...calls('read', jobs + '/tracejob/results?offset=0&limit=25', [{ isFinished: true, job, totalEventCount: 4 },
+      { span_id: child.span_id, trace_id: child.trace_id, service_name: child.service_name, body: 'private result' },
       root, child, child]),
   ];
 }
@@ -302,7 +303,8 @@ for (const theme of ['light', 'dark'] as const) {
     const main = page.getByRole('region', { name: 'Server investigation', exact: true });
     await expect(main.getByText('Authorize', { exact: true })).toBeVisible();
     await expect(main.getByText(/2 spans .* 1 error\b/)).toBeVisible();
-    await expect(main.getByText('1 duplicate span row omitted.')).toBeVisible();
+    await expect(main.getByText(/1 duplicate span row omitted/)).toBeVisible();
+    await expect(main.getByText(/1 related record without span timings omitted/)).toBeVisible();
     await expect(main.getByText(/Investigation summary/)).toBeVisible();
     await expect(main.getByText(/sum_over_time/)).toBeVisible();
     await expect(main.getByText(/private result/)).toHaveCount(0);
@@ -313,7 +315,7 @@ for (const theme of ['light', 'dark'] as const) {
     await sidebar.getByRole('button', { name: 'New investigation' }).click();
     await sidebar.getByRole('button', { name: /checkout get slower/ }).click();
     await expect(main.getByText('Authorize', { exact: true })).toBeVisible();
-    await expect(main.getByText('1 duplicate span row omitted.')).toBeVisible();
+    await expect(main.getByText(/1 related record without span timings omitted/)).toBeVisible();
     expect(posts).toHaveLength(1);
     expect(await page.pageErrors()).toEqual([]);
   });

@@ -48,7 +48,7 @@ import {
 import SpanTree from '../components/SpanTree';
 import ServerInvestigator from '../components/ServerInvestigator';
 import { summarizeTrace, toJaegerTraces } from '../api/transform';
-import { isTraceEvidence } from '../api/serverEvidence';
+import { traceEvidence } from '../api/serverEvidence';
 import s from './InvestigatePage.module.css';
 
 const EMPTY_SUGGESTIONS: string[] = [
@@ -103,13 +103,18 @@ function renderApmToolCard(
 ) {
   if (ui.kind === 'trace') return <TraceCard ui={ui as RenderTraceUi} />;
   if (ui.kind === 'metrics') return <MetricsToolCard ui={ui as MetricsQueryUi} />;
-  if (isTraceEvidence(ui)) {
-    const traces = toJaegerTraces(ui.rows);
+  const path = traceEvidence(ui);
+  if (path) {
+    const traces = toJaegerTraces(path.spans);
     if (traces.length === 1 && traces[0].spans.length > 0) {
+      if (path.related) traces[0].warnings = [
+        ...(traces[0].warnings ?? []),
+        `${path.related} related record${path.related === 1 ? '' : 's'} without span timings omitted.`,
+      ];
       return <TraceCard ui={{
         kind: 'trace',
         traceId: traces[0].traceID,
-        description: ui.description ?? 'Representative trace',
+        description: path.description ?? 'Representative trace',
         trace: traces[0],
       }} />;
     }

@@ -44,16 +44,32 @@ function projection(row: Row) {
   return safe;
 }
 
-// A request sample with only a trace ID cannot be rendered as a waterfall.
-// Use the same test in the renderer and the service coverage check.
-export function isTraceEvidence(ui: ToolResultUi): ui is RunSearchUi {
-  if (ui.kind !== 'search' || !Array.isArray(ui.rows) || !ui.rows.length) return false;
-  const traceId = ui.rows[0].trace_id;
-  return typeof traceId === 'string' && !!traceId && ui.rows.every(row =>
-    row.trace_id === traceId && typeof row.span_id === 'string' && row.span_id &&
-    typeof row.name === 'string' && typeof row.service_name === 'string' &&
-    row.start_time_unix_nano != null && Number.isFinite(Number(row.start_time_unix_nano)) &&
-    row.end_time_unix_nano != null && Number.isFinite(Number(row.end_time_unix_nano)));
+// A lookup by trace ID can also match logs with span IDs. Keep the original
+// Search result intact. Only omit untimed companion records for a known
+// span in this exact trace. Never hide a conflicting or incomplete span.
+export function traceEvidence(ui: ToolResultUi) {
+  if (ui.kind !== 'search' || !Array.isArray(ui.rows) || !ui.rows.length) return;
+  const { rows, description } = ui as RunSearchUi;
+  const traceId = rows[0].trace_id;
+  if (typeof traceId !== 'string' || !traceId) return;
+  const spans: Row[] = [];
+  const related: string[] = [];
+  const timestamp = (v: unknown) => (typeof v === 'number' || typeof v === 'string' && !!v.trim()) &&
+    Number.isFinite(Number(v));
+  for (const row of rows) {
+    if (row.trace_id !== traceId || typeof row.span_id !== 'string' || !row.span_id) return;
+    if (!row.name && !row.kind && !row.status_code && !row.start_time_unix_nano && !row.end_time_unix_nano) {
+      related.push(row.span_id);
+      continue;
+    }
+    if (typeof row.name !== 'string' || !row.name || typeof row.service_name !== 'string' || !row.service_name ||
+        !timestamp(row.start_time_unix_nano) || !timestamp(row.end_time_unix_nano)) return;
+    spans.push(row);
+  }
+  if (!spans.length) return;
+  const ids = new Set(spans.map(row => row.span_id));
+  if (related.some(id => !ids.has(id))) return;
+  return { spans, traceId, description, related: related.length };
 }
 
 async function metricCard(id: string, path: string, body: string, status: string) {
