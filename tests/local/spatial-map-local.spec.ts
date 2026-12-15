@@ -395,8 +395,11 @@ test('3D service previews reuse the three chart series and watch color from the 
       .locator('svg text')
       .filter({ hasText: /^shipping$/ })
       .locator('..');
-    await expect(node.locator('[fill=none][stroke]').first()).toHaveCSS('stroke', watch);
-    await node.dispatchEvent('mouseover', { bubbles: true });
+    // Both views have the same labels. Wait for the new geometry before
+    // hovering the painted surface so the event can't hit the outgoing view.
+    const shape = name === 'Graph' ? 'circle' : 'ellipse';
+    await expect(node.locator(`${shape}[fill=none][stroke]`)).toHaveCSS('stroke', watch);
+    await node.locator(`${shape}[stroke]:not([fill=none])`).hover();
     await expect(map.getByRole('img', { name: /^shipping .* sparkline$/ })).toHaveCount(3);
   }
 });
