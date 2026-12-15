@@ -48,7 +48,9 @@ proxy, web search or MCP integration is required.
    on the left to resume, including approval of eligible pending Searches.
    On narrow screens, expand the picker above the report.
 6. In **Server**, type a follow-up and press **Enter** or click the
-   **Send** arrow. After a completed report, the follow-up sends directly.
+   **Send** arrow. APM checks whether you are continuing a diagnosis or
+   starting a different investigation. Use **Choose scope** while drafting
+   after a report to make that choice yourself.
    During an investigation, choose **Queue message** to let the agent
    finish, **Stop and send** to redirect it, or **Keep editing** to return
    to the draft. Escape also dismisses the choice. Until Cribl identifies
@@ -56,7 +58,9 @@ proxy, web search or MCP integration is required.
    **Queued in this session** means ARE acknowledged a queued message.
    Wait until it appears in the transcript before sending another.
    Resolve any pending action first.
-   A follow-up shares the original dataset and the session's Search budget.
+   **Queue message** always stays in the current session and shares its
+   Search budget. **Stop and send** checks the new request after ARE
+   confirms that the original answer stopped.
    Start a new investigation to switch datasets.
 7. When the session shows an unfinished answer, choose **Stop answer** to
    interrupt it. To redirect it, type the new guidance first and choose
@@ -69,6 +73,32 @@ proxy, web search or MCP integration is required.
    or choose **Stop waiting** while Cribl responds. APM also stops waiting
    after 15 seconds. This ends the local wait. The server may have already
    acted. Choose **Check session** before retrying.
+
+### Changing direction
+
+| What you ask for | What happens |
+|---|---|
+| Explain a finding, compare evidence or look at traces instead of logs | A follow-up uses the current session and its remaining budget. |
+| Investigate a different named service | A fresh session starts with a new service review, metrics comparison when enabled and a representative trace plan. |
+| Start a separate investigation on another topic | A new session receives the new question and telemetry guide. |
+| Repeat this diagnosis from scratch | A new session rechecks the original subject with a fresh tool budget. |
+| An unclear request or an unavailable intent check | APM keeps your draft. Choose **Continue here**, **Start fresh** or **Keep editing**. |
+
+New investigations use the configured dataset and keep the selected time
+range unless your new question supplies a recognized relative range.
+APM leaves the previous history in **Recent sessions**. It does not carry
+the earlier report, operation, known signals, incident or evidence into a
+different investigation. Browser Back returns to the prior conversation.
+
+The automatic check uses the existing Cribl Copilot client. It sends
+the submitted text and current service name when available. It does not
+send prior messages, results, the dataset ID or session identifiers from
+the investigation. A check uses model quota and can take up to eight
+seconds. APM only accepts a new service name copied from the submitted
+text. It builds the actual queries locally. Manual choices and the
+explicit queue action skip this check.
+
+### Checking history
 
 **Refresh** reads the list. **Check again** resumes the selected session.
 Neither starts another session. If a write loses its response, check the
@@ -171,7 +201,7 @@ It sends the first message in `POST /agents/apm/sessions`, then reads
 `GET /agents/apm/sessions/{sessionId}`. The host adds the app prefix.
 The initial message contains the selected dataset ID, question and time
 window. The client confirms the saved dataset and opt-in on send and
-before approval. Subsequent messages go to
+before approval. Messages continuing the same investigation go to
 `POST /agents/apm/sessions/{sessionId}/messages` with a JSON
 `message` string. The app checks the HTTP 202 acknowledgement and
 `items[0].messageId`. A unique key in the message lets APM identify

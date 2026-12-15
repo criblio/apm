@@ -171,6 +171,8 @@
 .history[data-collapsed=false] + .main .startNew { display: none; }
 .history[data-collapsed=true] + .main { grid-column: span 11; }
 @container (max-width: 760px) {
+  .composer .review { gap: token('spacing.sm'); padding: token('spacing.sm'); }
+  .composer .stopDetails { max-height: 18vh; }
   .main, .history, .history[data-collapsed=true], .history[data-collapsed=true] + .main {
     grid-column: span 12;
     padding: token('spacing.sm');

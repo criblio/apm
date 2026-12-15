@@ -547,3 +547,30 @@ describe('reopening server investigations', () => {
     expect(summary).not.toMatch(/private|my_spans|Checking|error rate|No change/);
   });
 });
+
+it('keeps a legacy 13-turn redirect with two tool approvals readable without replaying any write', async () => {
+  const redirect = JSON.stringify({ datasetId: 'my_spans', question: 'Investigate another service instead.',
+    followUp: true, messageKey: 'legacy-redirect' });
+  const turns = Array.from({ length: 13 }, (_, i) => {
+    const seq = i + 1;
+    const transcript: Record<string, unknown>[] = [];
+    if (seq === 1 || seq === 5) transcript.push({ role: 'user', content: seq === 1 ? prompt : redirect });
+    if ([1, 2, 3, 5, 7, 8, 9, 11, 12].includes(seq)) transcript.push({ role: 'assistant', tool_calls: [{}] });
+    if (seq === 5 || seq === 9) transcript.push({ kind: 'heldCall', approvalId: 'hold' + seq, toolCallId: 'call' + seq });
+    if (seq === 13) transcript.push({ role: 'assistant', content: JSON.stringify(report) });
+    if (![4, 5, 9, 13].includes(seq)) {
+      for (let n = 0; n < (seq === 2 ? 4 : seq === 3 ? 2 : 1); n++) {
+        transcript.push({ role: 'tool', tool_call_id: 'call' + (seq - 1), content: 'fixture' });
+      }
+    }
+    return { seq, interrupted: seq === 4, transcript, inboxProgress: {
+      lastMessageSeq: seq < 5 ? 1 : seq === 5 ? 2 : seq <= 9 ? 3 : 4, messageDone: [4, 5, 9, 13].includes(seq),
+    } };
+  });
+  const api = mockApi(Response.json({ items: [{ state: 'idle', lastSettled: 13, approvals: [], turns }] }));
+  const history = vi.fn();
+  const result = await waitForReport({ sessionId: 'old', reopen: 'link' }, new AbortController().signal, undefined, history);
+  expect(history.mock.calls[0][0]).toMatchObject([{ interrupted: true }, { messageKey: 'legacy-redirect', report }]);
+  expect(result.report).toEqual(report);
+  expect(api).toHaveBeenCalledExactlyOnceWith('/api/v1/agents/apm/sessions/old', expect.objectContaining({ method: 'GET' }));
+});

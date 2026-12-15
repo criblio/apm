@@ -62,7 +62,9 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
   const posts: string[] = [];
   const calls: string[] = [];
   const messages: string[] = [];
+  const classifications: string[] = [];
   const state = { listStatus: 200, readStatus: 200, drop: false, running: false, enabled, denySave: false, approval,
+    intent: { mode: 'continue', service: '' },
     stopped: false, loseStop: false, awaitingTurn: false, sample: false, lostMessage: false, hideMessages: false, evidence: false, incomplete: false, unsafe: false, lostDecision: false, decisions: [] as string[], writes: 0 };
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
@@ -71,6 +73,14 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
   await page.route('**/api/v1/**', route => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
+    if (path.endsWith('/ai/q/agents/local_search')) {
+      const body = req.postDataJSON();
+      classifications.push(body.messages[0].content);
+      expect(body.tools.map((tool: { id: string }) => tool.id)).toEqual(['route_investigation']);
+      const fn = { name: 'route_investigation', arguments: JSON.stringify(state.intent) };
+      return route.fulfill({ contentType: 'application/x-ndjson',
+        body: JSON.stringify({ role: 'assistant', tool_calls: [{ id: 'decision', function: fn }] }) + '\n' });
+    }
     if (path.endsWith('/kvstore/settings/app')) {
       if (req.method() === 'PUT') {
         state.writes++;
@@ -156,7 +166,7 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
     await expect(page.getByText('Cribl APM Copilot')).toBeVisible();
     expect(calls).toHaveLength(0);
   }
-  return { state, posts, calls, messages };
+  return { state, posts, calls, messages, classifications };
 }
 
 for (const theme of ['light', 'dark'] as const) {
@@ -753,4 +763,151 @@ test('disabled, inaccessible and malformed session links stay inert', async ({ p
   await page.goto('/investigate/a%2Fb');
   await expect(page.getByText(/Invalid session ID/)).toBeVisible();
   expect(calls.filter(c => c !== 'GET ' + list)).toEqual(['GET ' + list + '/one', 'GET ' + list + '/one']);
+});
+
+for (const running of [true, false]) {
+  test('switching subject starts a clean service review ' + (running ? 'after a confirmed stop' : 'from completed history'), async ({ page }) => {
+    await page.setViewportSize({ width: 1480, height: 980 });
+    const { state, calls, posts, messages, classifications } = await setup(page);
+    state.running = running;
+    const service = running ? 'ad' : 'inventory-sync.v2';
+    const replacement = running ? 'Investigate the ad service instead.' : 'Can you do the same review for inventory-sync.v2 over the last 40 minutes?';
+    state.intent = { mode: 'review_service', service };
+    posts.push(JSON.stringify({
+      datasetId: 'my_spans', question, service: 'checkout', serviceReview: { preferredOperation: 'PlaceOrder' },
+      earliest: '-6h', latest: 'now', knownSignals: ['private result'], incidentId: 'oldIncident', operation: 'PlaceOrder',
+      topology: [{ parent: 'checkout', child: 'payment' }],
+    }));
+    const fresh: string[] = [];
+    await page.route('**/agents/apm/sessions', route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      calls.push('create');
+      fresh.push(route.request().postDataJSON().message);
+      return route.fulfill({ status: 202, json: { items: [{ sessionId: 'new-review' }] } });
+    });
+    await page.route('**/agents/apm/sessions/new-review', route => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({ json: { items: [{ sessionId: 'new-review', state: 'working', lastSettled: 1,
+        turns: [{ seq: 1, inboxProgress: { lastMessageSeq: 1, messageDone: false },
+          transcript: [{ role: 'user', content: fresh[0] }] }] }] } });
+    });
+    await page.goto('/investigate/one');
+    const main = page.getByRole('region', { name: 'Server investigation', exact: true });
+    if (!running) await expect(main.getByText(report.headline)).toBeVisible();
+    const composer = main.getByLabel('Follow up in this investigation');
+    await composer.fill(replacement);
+    await composer.press('Enter');
+    if (running) {
+      const dialog = main.getByRole('dialog');
+      await expect(dialog).toContainText(question);
+      expect(classifications).toHaveLength(0);
+      await dialog.getByRole('button', { name: 'Stop and send' }).click();
+    }
+    await expect(page).toHaveURL(/\/investigate\/new-review$/);
+    await expect(main.getByText(replacement, { exact: true })).toBeVisible();
+    await expect(main.getByText(question)).toHaveCount(0);
+    expect(classifications).toHaveLength(1);
+    expect(JSON.parse(classifications[0])).toMatchObject({ currentService: 'checkout', message: replacement });
+    expect(classifications[0]).not.toMatch(/private result|oldIncident|my_spans|PlaceOrder|slower in the last/);
+    expect(messages).toHaveLength(0);
+    expect(fresh).toHaveLength(1);
+    const seed = JSON.parse(fresh[0]);
+    const earliest = running ? '-6h' : '-40m';
+    expect(seed).toMatchObject({ datasetId: 'my_spans', service, question: replacement, earliest, latest: 'now',
+      serviceReview: { task: expect.stringContaining('six PromQL') }, metricsRead: true });
+    expect(seed.metricPlan.current.queries).toHaveLength(4);
+    expect(seed.metricPlan.baseline.queries).toHaveLength(2);
+    expect(seed.metricPlan.current.earliest).toBe(earliest);
+    expect(seed.metricPlan.baseline.latest).toBe(earliest);
+    for (const query of [...seed.metricPlan.current.queries, ...seed.metricPlan.baseline.queries]) {
+      expect(query).toContain('="' + service + '"');
+      expect(query).not.toContain('checkout');
+    }
+    expect(seed.preamble).toContain("resource.attributes['service.name']");
+    for (const key of ['followUp', 'messageKey', 'operation', 'knownSignals', 'topology', 'incidentId']) {
+      expect(seed).not.toHaveProperty(key);
+    }
+    expect(seed.serviceReview).not.toHaveProperty('preferredOperation');
+    expect(calls.filter(call => call.endsWith('/cancel'))).toHaveLength(running ? 1 : 0);
+    if (running) {
+      const cancel = calls.indexOf('POST ' + list + '/one/cancel');
+      expect(calls.slice(cancel + 1, calls.indexOf('create'))).toContain('GET ' + list + '/one');
+    }
+    await page.goBack();
+    await expect(page).toHaveURL(/\/investigate\/one$/);
+    await expect(main.getByText(running ? /Answer stopped/ : report.headline)).toBeVisible();
+    expect(fresh).toHaveLength(1);
+    expect(classifications).toHaveLength(1);
+  });
+}
+
+test('uncertain scope preserves the draft and requires an explicit choice before writing', async ({ page }) => {
+  const { state, posts, messages, classifications } = await setup(page);
+  state.intent = { mode: 'review_service', service: 'invented' };
+  posts.push(JSON.stringify({ datasetId: 'my_spans', question }));
+  await page.goto('/investigate/one');
+  await page.evaluate(() => document.body.classList.add('dark'));
+  const main = page.getByRole('region', { name: 'Server investigation', exact: true });
+  const composer = main.getByLabel('Follow up in this investigation');
+  const ambiguous = 'Could we check the other one?';
+  await composer.fill(ambiguous);
+  await composer.press('Enter');
+  const dialog = main.getByRole('dialog', { name: 'Choose investigation scope' });
+  await expect(dialog).toBeVisible();
+  await dialog.screenshot({ path: test.info().outputPath('scope.png') });
+  expect(messages).toHaveLength(0);
+  expect(posts).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await expect(composer).toContainText(ambiguous);
+  await main.getByRole('button', { name: 'Choose scope' }).press('Enter');
+  await dialog.getByRole('button', { name: 'Continue here' }).press('Enter');
+  await expect(main.getByText('Answer 2')).toBeVisible();
+  expect(classifications).toHaveLength(1);
+  expect(messages).toHaveLength(1);
+  expect(JSON.parse(messages[0])).toMatchObject({ question: ambiguous, followUp: true });
+});
+
+test('a lost restart receipt never resends the replacement in either session', async ({ page }) => {
+  const { posts, calls, state, messages } = await setup(page);
+  posts.push(JSON.stringify({ datasetId: 'my_spans', question }));
+  state.intent = { mode: 'new_question', service: '' };
+  state.drop = true;
+  await page.goto('/investigate/one');
+  const composer = page.getByLabel('Follow up in this investigation');
+  await composer.fill('New topic. Investigate the database outage.');
+  await composer.press('Enter');
+  await expect(page.getByText(/run may have started/)).toBeVisible();
+  await page.getByRole('button', { name: 'Check session' }).click();
+  await expect(composer).toContainText('database outage');
+  expect(calls.filter(c => c.startsWith('POST'))).toEqual(['POST ' + list]);
+  expect(messages).toHaveLength(0);
+});
+
+test('abandoning intent detection after stopping never sends a late model decision', async ({ page }) => {
+  const { state, posts, calls, messages } = await setup(page);
+  state.running = true;
+  let release!: () => void;
+  const response = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/ai/q/agents/local_search', async route => {
+    await response;
+    await route.fallback();
+  });
+  const initial = page.getByLabel('Server investigation question');
+  await initial.fill(question);
+  await initial.press('Enter');
+  const composer = page.getByLabel('Follow up in this investigation');
+  await expect(page.getByRole('button', { name: 'Stop answer', exact: true })).toBeVisible();
+  await composer.fill('Investigate the email service instead.');
+  await composer.press('Enter');
+  await page.getByRole('dialog').getByRole('button', { name: 'Stop and send' }).click();
+  await expect(page.getByText(/Checking whether this is a new investigation/)).toBeVisible();
+  await page.getByRole('button', { name: 'Stop waiting' }).click();
+  release();
+  await expect(page.getByText(/The answer stopped. Your follow-up was not sent/)).toBeVisible();
+  await page.getByRole('button', { name: 'Check session' }).click();
+  await expect(page.getByText(/Answer stopped/)).toBeVisible();
+  await expect(composer).toContainText('email service');
+  expect(calls.filter(c => c.startsWith('POST'))).toEqual(['POST ' + list, 'POST ' + list + '/one/cancel']);
+  expect(messages).toHaveLength(0);
+  expect(posts).toHaveLength(1);
 });

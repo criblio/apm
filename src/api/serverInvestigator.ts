@@ -308,6 +308,7 @@ export function questionScope(message?: string) {
   if (!record(seed)) return {};
   return {
     question: text(seed.question) ? seed.question : undefined,
+    service: text(seed.service) && seed.service.length <= 200 ? seed.service : undefined,
     dataset: validId(seed.datasetId) ? seed.datasetId : undefined,
     earliest: text(seed.earliest) ? seed.earliest : undefined,
     latest: text(seed.latest) ? seed.latest : undefined,
@@ -316,6 +317,7 @@ export function questionScope(message?: string) {
 
 export interface InvestigationResult {
   question?: string;
+  service?: string;
   dataset?: string;
   earliest?: string;
   latest?: string;

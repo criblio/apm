@@ -4,10 +4,11 @@ import { InvestigatorTranscript, type InvestigatorToolCallEntry, type Investigat
 import { toolEntry } from '../api/serverEvidence';
 import { loadServiceFollowUp } from '../api/serviceFollowUp';
 import { getMetricsRead } from '../api/metricsRead';
+import { freshInvestigation, interpretInvestigation, type InvestigationIntent } from '../api/investigationIntent';
 import { AgentPrompt, Alert, Button, RecommendedAction, Tag } from '@capra/core';
 import { useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
 import {
-  decideApproval, interruptAnswer, sendFollowUp, questionScope, questionLimit, startSession, waitForReport,
+  decideApproval, interruptAnswer, sendFollowUp, questionScope, questionLimit, startSession, verifyScope, waitForReport,
   type ActiveAnswer, type Approval, type InvestigationResult, type Selection, type ServerExchange, type ServerReport,
 } from '../api/serverInvestigator';
 import { investigationLaunch } from '../hooks/useInvestigate';
@@ -112,10 +113,11 @@ function Exchange({ exchange, renderToolCard }: { exchange: ServerExchange; rend
   </>;
 }
 
-function SessionReport({ selected: selection, onNew, onResult, onRunning, renderToolCard }: {
+function SessionReport({ selected: selection, onNew, onRestart, onResult, onRunning, renderToolCard }: {
   renderToolCard: CardRenderer;
   selected: Selection;
   onNew: () => void;
+  onRestart: (session: Selection, title: string) => void;
   onResult: (id: string, result: InvestigationResult) => void;
   onRunning: (id: string, title: string) => void;
 }) {
@@ -133,6 +135,8 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
   const [queued, setQueued] = useState<{ question: string; deferred: boolean }>();
   const [sendError, setSendError] = useState('');
   const [choice, setChoice] = useState<{ target?: ActiveAnswer; replacement: string }>();
+  const [clarify, setClarify] = useState('');
+  const [delivery, setDelivery] = useState<'routing' | 'creating'>();
   const [stopWait, setStopWait] = useState<{ sending: boolean; leave: () => void }>();
   const confirmation = useRef<HTMLDivElement>(null);
   const stopButton = useRef<HTMLButtonElement>(null);
@@ -180,8 +184,8 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
   const { dataset, question } = scope;
 
   useLayoutEffect(() => {
-    if (choice) confirmation.current?.focus({ preventScroll: true });
-  }, [choice]);
+    if (choice || clarify) confirmation.current?.focus({ preventScroll: true });
+  }, [choice, clarify]);
 
   function keepWorking() {
     setChoice(undefined);
@@ -194,7 +198,7 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
 
   function submit(value: string) {
     const replacement = value.trim();
-    if (!replacement || replacement.length > questionLimit || data?.historyOnly || choice || saving || paused ||
+    if (!replacement || replacement.length > questionLimit || data?.historyOnly || choice || clarify || saving || paused ||
         queued || approval || error || failure) return;
     if (loading) {
       setChoice({ target: active, replacement });
@@ -203,7 +207,7 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
     void send(replacement);
   }
 
-  async function send(input: string, stop?: ActiveAnswer) {
+  async function send(input: string, stop?: ActiveAnswer, override?: InvestigationIntent) {
     if (pending.current || waitingFor.current || data?.historyOnly || approval || error || failure || stopError ||
         !dataset || !question || (!stop && !input) || input.length > questionLimit) return;
     const controller = new AbortController();
@@ -211,7 +215,10 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
     setSaving(true);
     setSendError('');
     setChoice(undefined);
+    setClarify('');
     let stopped = false;
+    let destination: 'new' | 'current' | undefined;
+    let switched = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The host can be slow to settle a fetch even after abort. Release
     // this view independently and never let a late receipt send a draft.
@@ -222,9 +229,16 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
       pending.current = null;
       setSaving(false);
       setStopWait(undefined);
-      setStopError(stopped
-        ? 'The answer stopped. Your follow-up may have arrived. Check this session before resending.'
-        : 'Stopped waiting for Cribl. The answer may still be running.' + (input ? ' Your follow-up was not sent.' : ''));
+      setDelivery(undefined);
+      if (!stopped) {
+        setStopError('Stopped waiting for Cribl. The answer may still be running.' + (input ? ' Your follow-up was not sent.' : ''));
+      } else if (destination === 'new') {
+        setStopError('The answer stopped. Check Recent sessions before retrying. A new investigation may have started.');
+      } else if (destination === 'current') {
+        setStopError('The answer stopped. Your follow-up may have arrived. Check this session before resending.');
+      } else {
+        setStopError('The answer stopped. Your follow-up was not sent.');
+      }
     }
     try {
       if (stop) {
@@ -234,8 +248,37 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
         if (controller.signal.aborted) return;
         stopped = true;
         if (!input) return;
+        clearTimeout(timer);
         setStopWait({ sending: true, leave });
       }
+      let intent = override;
+      if (!intent) {
+        setDelivery('routing');
+        if (!stop) await verifyScope(dataset, controller.signal);
+        intent = await interpretInvestigation(input, scope.service, controller.signal);
+        if (controller.signal.aborted) return;
+        setDelivery(undefined);
+      }
+      if (intent.mode === 'clarify') {
+        setClarify(input);
+        return;
+      }
+      if (stop) timer = setTimeout(leave, 15_000);
+      if (intent.mode !== 'continue') {
+        // A different subject needs its own ARE history and query budget.
+        // Never retry a lost creation receipt as a same-session follow-up.
+        const seed = freshInvestigation(input, { ...scope, question }, intent);
+        destination = 'new';
+        setDelivery('creating');
+        const session = await startSession(dataset, seed.question, controller.signal, seed);
+        if (controller.signal.aborted) return;
+        if (session.sessionId === selected.sessionId) throw new Error('Cribl returned the original session. Check Recent sessions.');
+        switched = true;
+        if (stopped) onResult(selected.sessionId, { question, interrupted: true });
+        onRestart(session, seed.question);
+        return;
+      }
+      destination = 'current';
       const sent = await sendFollowUp(selected.sessionId, dataset, input, controller.signal);
       if (controller.signal.aborted) return;
       follow.current = true;
@@ -258,7 +301,8 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
     } finally {
       clearTimeout(timer);
       if (pending.current === controller) pending.current = null;
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && !switched) {
+        setDelivery(undefined);
         setSaving(false);
         if (stop) {
           setStopWait(undefined);
@@ -351,9 +395,23 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
         </div>}
         <AgentPrompt layout="inline" state="default" aria-label="Follow up in this investigation"
           value={draft} onChange={setDraft} onSubmit={submit}
-          disabled={saving || paused || !!choice || !!approval || !!error || !!failure || !!queued}
+          disabled={saving || paused || !!choice || !!clarify || !!approval || !!error || !!failure || !!queued}
           placeholder={loading ? 'Add context or redirect the investigation…' : 'Ask a follow-up about this investigation…'} />
-        {stopWait ? <div className={s.row}>
+        {clarify ? <div role="dialog" aria-label="Choose investigation scope" ref={confirmation} tabIndex={-1}
+          className={s.review} onKeyDown={event => { if (event.key === 'Escape') setClarify(''); }}>
+          <strong>Use this conversation or start fresh?</strong>
+          <p>A fresh investigation keeps the dataset and selected time range. The earlier conversation stays in Recent sessions.</p>
+          <div className={s.actions}>
+            <Button size="sm" onClick={() => setClarify('')}>Keep editing</Button>
+            <Button size="sm" onClick={() => send(clarify, undefined, { mode: 'continue' })}>Continue here</Button>
+            <Button size="sm" onClick={() => send(clarify, undefined, { mode: 'new_question' })}>Start fresh</Button>
+          </div>
+        </div> : delivery ? <div className={s.row}>
+          <span role="status" className={s.muted}>
+            {delivery === 'routing' ? 'Checking whether this is a new investigation…' : 'Starting a fresh investigation…'}
+          </span>
+          {stopWait && <Button size="sm" onClick={stopWait.leave}>Stop waiting</Button>}
+        </div> : stopWait ? <div className={s.row}>
           <span role="status" className={s.muted}>
             {stopWait.sending ? 'Answer stopped. Sending your follow-up…' : 'Waiting for Cribl to confirm the stop…'}
           </span>
@@ -364,7 +422,10 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
             : queued?.deferred ? 'The agent may finish its current answer before addressing your message.'
             : queued ? 'Your message was accepted. Waiting for it to appear in this session.'
             : loading ? 'Press Enter or click Send to choose whether to interrupt the agent.'
-            : 'Continue in this session · ' + dataset + ' · Keep secrets out of messages.'}</span>
+            : 'Copilot checks for a change of subject. New investigations start fresh · ' + dataset}</span>
+          {!loading && !saving && !queued && !approval && !error && !failure && draft.trim() &&
+            <Button size="sm" variant="tertiary" disabled={draft.trim().length > questionLimit}
+              onClick={() => setClarify(draft.trim())}>Choose scope</Button>}
           {active && <Button ref={stopButton} size="sm" variant="secondary" disabled={draft.trim().length > questionLimit}
             onClick={() => setChoice({ target: active, replacement: draft.trim() })}>
             {draft.trim() ? 'Stop and send' : 'Stop answer'}
@@ -378,7 +439,7 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
               <strong>{choice.replacement ? 'Let the agent finish or redirect it now?' : 'Stop the current answer?'}</strong>
               <p>Current question · {choice.target.question}</p>
               {choice.replacement && <p>Your message · {choice.replacement}</p>}
-              <p className={s.muted}>{choice.replacement && 'Queue lets the agent finish. '}Stopping may discard unfinished work. Submitted searches can keep running.</p>
+              <p className={s.muted}>{choice.replacement && 'Queue stays here. Copilot starts new subjects fresh on Stop and send. '}Stopping may discard work. Submitted searches can keep running.</p>
             </> : <p role="status">{loading
               ? 'You can queue now. Stop and send becomes available when Cribl identifies the active answer.'
               : 'The session changed. Check the latest answer before sending.'}</p>}
@@ -386,7 +447,7 @@ function SessionReport({ selected: selection, onNew, onResult, onRunning, render
           <div className={s.actions}>
             <Button size="sm" onClick={keepWorking}>{choice.replacement ? 'Keep editing' : 'Keep working'}</Button>
             {choice.replacement && (choice.target || loading) &&
-              <Button size="sm" onClick={() => send(choice.replacement)}>Queue message</Button>}
+              <Button size="sm" onClick={() => send(choice.replacement, undefined, { mode: 'continue' })}>Queue message</Button>}
             {(choice.target || loading) && <Button size="sm" variant="primary" disabled={!choice.target}
               onClick={() => { if (choice.target) void send(choice.replacement, choice.target); }}>
               {choice.replacement ? 'Stop and send' : 'Stop answer'}
@@ -445,12 +506,12 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
     onRunning(session.sessionId, question);
     startTransition(() => {
       setInteractive(session);
-      navigate(investigationPath(session.sessionId), { replace: true });
+      navigate(investigationPath(session.sessionId), { replace: !sessionId });
     });
     setContext(undefined);
     setDraft('');
     refresh();
-  }, [refresh, onRunning, navigate]);
+  }, [refresh, onRunning, navigate, sessionId]);
   useEffect(() => {
     if (!launch) return;
     investigationLaunch.set(null);
@@ -500,7 +561,7 @@ export default function ServerInvestigator({ seed, onSeedConsumed, renderToolCar
         revision={revision} refresh={refresh} select={select} />
       <section className={s.main} data-conversation={!!selected} aria-label="Server investigation">
         {selected ? <SessionReport key={selected.sessionId} selected={selected} onNew={() => select()}
-          onResult={onResult} onRunning={onRunning} renderToolCard={renderToolCard} /> : (
+          onRestart={opened} onResult={onResult} onRunning={onRunning} renderToolCard={renderToolCard} /> : (
           <div className={s.start}>
             <div className={s.eyebrow}>Server investigation</div>
             <h2>What changed in your services?</h2>
