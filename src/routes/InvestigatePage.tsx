@@ -211,9 +211,10 @@ function TraceCard({ ui }: { ui: RenderTraceUi }) {
             {ui.trace && (() => {
               const summary = summarizeTrace(ui.trace);
               const durMs = (summary.duration / 1000).toFixed(1);
-              return ` · ${summary.spanCount} spans · ${durMs}ms · ${summary.errorCount} errors`;
+              return ` · ${summary.spanCount} spans · ${durMs}ms · ${summary.errorCount} error${summary.errorCount === 1 ? '' : 's'}`;
             })()}
           </div>
+          {ui.trace?.warnings?.length ? <div className={s.toolCallMeta}>{ui.trace.warnings.join(' ')}</div> : null}
         </div>
       </div>
       {ui.error && <div className={s.toolResultError}>{ui.error}</div>}

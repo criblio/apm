@@ -180,6 +180,7 @@ export default function TraceView() {
             {' · '}
             {loadingLogs ? 'loading logs…' : `${logs.length} log entries`}
           </div>
+          {trace.warnings?.length ? <div className={s.subtitle}>{trace.warnings.join(' ')}</div> : null}
           <div className={s.traceIdMono}>{trace.traceID}</div>
         </div>
         <div className={s.stats}>

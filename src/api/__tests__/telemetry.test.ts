@@ -79,6 +79,24 @@ it('groups partial sessions without dropping traces, fusing conflicts or changin
   ]));
 });
 
+it('counts repeated projected spans once without hiding other traces or conflicting evidence', () => {
+  const row = { trace_id: 'first', span_id: 'child', parent_span_id: 'parent', name: 'read',
+    service_name: 'inventory', start_time_unix_nano: 2000, end_time_unix_nano: 4000, status_code: '2' };
+  const root = { ...row, span_id: 'parent', parent_span_id: '', start_time_unix_nano: 1000, status_code: '0' };
+  const [trace, other] = toJaegerTraces([root, row, { ...root }, { ...row, _time: 7 }, { ...row, trace_id: 'other' }]);
+  expect(summarizeTrace(trace)).toMatchObject({ spanCount: 2, errorCount: 1 });
+  expect(trace.spans[1].references[0].spanID).toBe('parent');
+  expect(trace.warnings).toEqual(['2 duplicate span rows omitted.']);
+  expect(summarizeTrace(other)).toMatchObject({ spanCount: 1, errorCount: 1 });
+  expect(other.warnings).toBeNull();
+
+  const different = { ...row, status_code: '0' };
+  const [conflict] = toJaegerTraces([row, different, { ...different }, { ...row, parent_span_id: 'another' },
+    { ...row, attributes: { 'session.id': 'client' } }, { ...row, end_time_unix_nano: 5000 }]);
+  expect(conflict.spans).toHaveLength(5);
+  expect(conflict.warnings).toEqual(['1 duplicate span row omitted.']);
+});
+
 it('does not invent edges between messaging systems with the same destination', () => {
   const from = { msg_dest: 'jobs', msg_system: 'a', svc: 'origin', msg_op: 'send' };
   const to = { ...from, msg_system: 'b', svc: 'destination', msg_op: 'process' };

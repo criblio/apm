@@ -105,7 +105,9 @@ Pass earliest and latest separately. This example inventories spans, so
 compute inbound request rates separately using SERVER and CONSUMER spans.
 Use CLIENT spans for outbound attempts. Compare equal intervals and include
 denominators. A missing downstream span can mean timeout or missing telemetry.
-Check the caller and follow trace_id and parent_span_id. For logs check
+Check the caller and follow trace_id and parent_span_id. Within a trace, count
+identical copies of the same span_id only once, including error counts.
+Report conflicting copies as a gap. For logs check
 severity_number and body, then correlate on trace_id. Prefer aggregates
 and avoid returning raw records. If the resource attribute is absent, check
 the accelerated service_name column and confirm coverage before filtering.

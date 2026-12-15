@@ -31,14 +31,15 @@ function evidence() {
   const root = { service_name: 'checkout', trace_id: 'c'.repeat(32), span_id: 'd'.repeat(16),
     parent_span_id: '', start_time_unix_nano: 1700000000000000000, end_time_unix_nano: 1700000000450000000,
     name: 'SubmitOrder', kind: 2, status_code: '0', body: 'private result' };
+  const child = { ...root, service_name: 'payment', span_id: 'e'.repeat(16), parent_span_id: root.span_id,
+    name: 'Authorize', status_code: '2', start_time_unix_nano: 1700000000020000000, end_time_unix_nano: 1700000000430000000 };
   return [
     ...calls('trend', base + 'query?' + params, [{ isFinished: true, totalEventCount: samples.length }, ...samples]),
     ...calls('create', jobs, [{ items: [job] }], { query: 'dataset="my_spans" | where trace_id=="' + root.trace_id +
       '" | project service_name, trace_id, name, span_id, parent_span_id, start_time_unix_nano, end_time_unix_nano | limit 25',
     earliest: '-30m', latest: 'now' }),
-    ...calls('read', jobs + '/tracejob/results?offset=0&limit=25', [{ isFinished: true, job, totalEventCount: 2 }, root,
-      { ...root, service_name: 'payment', span_id: 'e'.repeat(16), parent_span_id: root.span_id, name: 'Authorize',
-        start_time_unix_nano: 1700000000020000000, end_time_unix_nano: 1700000000430000000 }]),
+    ...calls('read', jobs + '/tracejob/results?offset=0&limit=25', [{ isFinished: true, job, totalEventCount: 3 },
+      root, child, child]),
   ];
 }
 
@@ -300,6 +301,8 @@ for (const theme of ['light', 'dark'] as const) {
     await composer.press('Enter');
     const main = page.getByRole('region', { name: 'Server investigation', exact: true });
     await expect(main.getByText('Authorize', { exact: true })).toBeVisible();
+    await expect(main.getByText(/2 spans .* 1 error\b/)).toBeVisible();
+    await expect(main.getByText('1 duplicate span row omitted.')).toBeVisible();
     await expect(main.getByText(/Investigation summary/)).toBeVisible();
     await expect(main.getByText(/sum_over_time/)).toBeVisible();
     await expect(main.getByText(/private result/)).toHaveCount(0);
@@ -310,6 +313,7 @@ for (const theme of ['light', 'dark'] as const) {
     await sidebar.getByRole('button', { name: 'New investigation' }).click();
     await sidebar.getByRole('button', { name: /checkout get slower/ }).click();
     await expect(main.getByText('Authorize', { exact: true })).toBeVisible();
+    await expect(main.getByText('1 duplicate span row omitted.')).toBeVisible();
     expect(posts).toHaveLength(1);
     expect(await page.pageErrors()).toEqual([]);
   });

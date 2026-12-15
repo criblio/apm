@@ -197,6 +197,7 @@ async function renderTraceTool(
       `Duration: ${durMs}ms`,
       `Spans: ${summary.spanCount}`,
       `Error spans: ${summary.errorCount}`,
+      ...(trace.warnings ?? []),
       `Services involved: ${services}`,
     ].join(' · ');
 

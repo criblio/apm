@@ -75,6 +75,31 @@ interface OtelSpanRow {
   resource_attributes?: unknown;
 }
 
+// A trace can contain repeated Search rows. Only compare the span fields
+// on an ID collision. Ingestion metadata such as _time can differ across
+// copies, and an ID alone cannot distinguish conflicting observations.
+function distinctSpanRows(rows: OtelSpanRow[]) {
+  const seen = new Map<string, OtelSpanRow | Set<string>>();
+  const signature = (r: OtelSpanRow) => JSON.stringify([
+    r.parent_span_id, r.service_name, r.name, r.kind, r.start_time_unix_nano, r.end_time_unix_nano,
+    r.status_code, r.status_message, r.attributes, r.resource_attributes, r.events,
+  ]);
+  return rows.filter(row => {
+    if (!row.span_id || row.start_time_unix_nano == null || row.end_time_unix_nano == null) return true;
+    const prior = seen.get(row.span_id);
+    if (!prior) {
+      seen.set(row.span_id, row);
+      return true;
+    }
+    const variants = prior instanceof Set ? prior : new Set([signature(prior)]);
+    seen.set(row.span_id, variants);
+    const key = signature(row);
+    if (variants.has(key)) return false;
+    variants.add(key);
+    return true;
+  });
+}
+
 /**
  * Group otel span rows by trace_id and produce Jaeger-shaped traces.
  */
@@ -98,7 +123,8 @@ export function toJaegerTraces(rows: Record<string, unknown>[]): JaegerTrace[] {
     const pidMap = new Map<string, string>(); // processKey → pN
     let pidCounter = 1;
 
-    const jaegerSpans: JaegerSpan[] = spans.map((s) => {
+    const unique = distinctSpanRows(spans);
+    const jaegerSpans: JaegerSpan[] = unique.map((s) => {
       const svcName = s.service_name || 'unknown';
       const resource = attributes(s.resource_attributes);
       const instanceId = resource['service.instance.id'];
@@ -147,7 +173,9 @@ export function toJaegerTraces(rows: Record<string, unknown>[]): JaegerTrace[] {
       };
     });
 
-    traces.push({ traceID, spans: jaegerSpans, processes, warnings: null });
+    const omitted = spans.length - unique.length;
+    const warnings = omitted ? [`${omitted} duplicate span row${omitted === 1 ? '' : 's'} omitted.`] : null;
+    traces.push({ traceID, spans: jaegerSpans, processes, warnings });
   }
 
   return traces;
