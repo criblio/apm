@@ -890,15 +890,8 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
     const arr = [...operations];
     const { key, dir } = opSort;
     arr.sort((a, b) => {
-      let av: number | string = 0;
-      let bv: number | string = 0;
-      if (key === 'operation') {
-        av = a.operation;
-        bv = b.operation;
-      } else {
-        av = a[key] ?? 0;
-        bv = b[key] ?? 0;
-      }
+      const av = a[key] ?? 0;
+      const bv = b[key] ?? 0;
       if (av < bv) return dir === 'asc' ? -1 : 1;
       if (av > bv) return dir === 'asc' ? 1 : -1;
       return 0;

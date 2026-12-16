@@ -12,11 +12,11 @@ permissions:
 
 jobs:
   release:
-    # Playwright 1.59 lacks Chromium dependencies for Ubuntu 26.04.
     runs-on: ubuntu-24.04
     concurrency:
       group: apm-live-validation-${{ github.repository }}
-      cancel-in-progress: false
+      # Preserve each pending build when several dependency PRs arrive together.
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
       - name: Verify tag matches package.json version

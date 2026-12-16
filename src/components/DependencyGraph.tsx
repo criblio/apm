@@ -22,12 +22,7 @@ import type { EdgeKind } from '../api/types';
  *  - Size = log of request count (traffic volume).
  *  - Health = offset halo ring drawn only for non-healthy buckets; the
  *    common healthy case stays visually calm.
- *
- * We deliberately read d3's mutable node/link arrays out of refs during
- * render — that's how d3-force and React cooperate without copying arrays
- * every tick. The eslint rule flags it but the pattern is intentional.
  */
-/* eslint-disable react-hooks/refs */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import NodeTooltip from './NodeTooltip';
 import EdgeTooltip from './EdgeTooltip';
@@ -184,7 +179,7 @@ export default function DependencyGraph({
     return Math.max(10, Math.min(34, 10 + Math.log10(volume + 1) * 6));
   }, [services, prevServices]);
 
-  const { simNodesRef, simLinksRef, tick, pinNode, releaseNode } = useForceLayout({
+  const { simNodes, simLinks, tick, pinNode, releaseNode } = useForceLayout({
     nodes,
     links,
     width,
@@ -206,7 +201,7 @@ export default function DependencyGraph({
   useEffect(() => {
     if (didFitRef.current || tick < 30) return;
     didFitRef.current = true;
-    const sn = simNodesRef.current;
+    const sn = simNodes;
     if (sn.length === 0) return;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const n of sn) {
@@ -215,11 +210,11 @@ export default function DependencyGraph({
       if (n.y != null) { minY = Math.min(minY, n.y - r); maxY = Math.max(maxY, n.y + r); }
     }
     if (isFinite(minX)) fitToBounds({ minX, minY, maxX, maxY });
-  }, [tick, fitToBounds, simNodesRef, nodeRadius]);
+  }, [tick, fitToBounds, simNodes, nodeRadius]);
 
   const focusId = pinned ?? hovered;
   const focusNode = focusId
-    ? simNodesRef.current.find((n) => n.id === focusId)
+    ? simNodes.find((n) => n.id === focusId)
     : null;
 
   // Position the tooltip next to the focused node, keeping it inside the
@@ -354,7 +349,7 @@ export default function DependencyGraph({
         {/* Everything inside this group is affected by pan+zoom. */}
         <g transform={`translate(${transform.tx},${transform.ty}) scale(${transform.scale})`}>
         <g>
-          {simLinksRef.current.map((l) => {
+          {simLinks.map((l) => {
             const sx = (l.source as SimNode).x ?? 0;
             const sy = (l.source as SimNode).y ?? 0;
             const tx = (l.target as SimNode).x ?? 0;
@@ -457,7 +452,7 @@ export default function DependencyGraph({
         </g>
 
         <g>
-          {simNodesRef.current.map((n) => {
+          {simNodes.map((n) => {
             const r = nodeRadius(n);
             const x = n.x ?? 0;
             const y = n.y ?? 0;

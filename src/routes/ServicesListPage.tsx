@@ -424,7 +424,7 @@ function ServiceCatalog() {
       && (filter === 'all' || group(healthByService.get(row.service)!.bucket) === filter));
     const { key, dir } = sort;
     arr.sort((a, b) => {
-      let av: number | string = 0, bv: number | string = 0;
+      let av: number | string, bv: number | string;
       if (key === 'health') {
         av = status[healthByService.get(a.service)!.bucket][0];
         bv = status[healthByService.get(b.service)!.bucket][0];

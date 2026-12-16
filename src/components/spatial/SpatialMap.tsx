@@ -501,7 +501,7 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
   const [notice, setNotice] = useState('');
   const [asking, setAsking] = useState(false);
   const agent = useRef<AbortController | null>(null);
-  const history = useRef<Selection[]>([]);
+  const [history, setHistory] = useState<Selection[]>([]);
   const dragging = useRef(false);
   const all = useMemo(
     () => catalog(services, previous, edges, inventory),
@@ -570,7 +570,7 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
         : requested;
   const go = (next: Selection) => {
     cancel();
-    if (!dragging.current) history.current = [...history.current.slice(-19), view];
+    if (!dragging.current) setHistory((prior) => [...prior.slice(-19), view]);
     dragging.current = next.position !== undefined;
     setRequested(next);
   };
@@ -741,10 +741,11 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
             go={go}
             paused={loading || asking || (!!error && wantsDetail)}
             undo={
-              history.current.length
+              history.length
                 ? () => {
                     cancel();
-                    setRequested(history.current.pop());
+                    setRequested(history.at(-1));
+                    setHistory(history.slice(0, -1));
                   }
                 : undefined
             }
