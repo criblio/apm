@@ -46,7 +46,9 @@ test('Copilot interprets changes of subject independently of the service name', 
   await page.route(/\/ai\/q\/agents\/local_search/, route => {
     const req = route.request().postDataJSON();
     const input = JSON.parse(req.messages[0].content);
-    if (requests >= examples.length || req.tools.length !== 1 || req.tools[0].id !== 'route_investigation' ||
+    const context = req.context;
+    if (!Array.isArray(context?.resources?.availableDatasets) || context.resources.availableDatasets.length ||
+        Object.keys(context.files ?? {}).length || requests >= examples.length || req.tools.length !== 1 || req.tools[0].id !== 'route_investigation' ||
         req.messages.length !== 1 || input.currentService !== 'checkout' || input.message !== examples[requests][0]) {
       return route.abort();
     }
@@ -58,8 +60,14 @@ test('Copilot interprets changes of subject independently of the service name', 
     const prompt = apmFrame(page).getByLabel('Follow up in this investigation');
     await prompt.fill(text);
     await prompt.press('Enter');
-    await expect.poll(() => actions.length, { timeout: 12_000 }).toBe(index + 1);
-    expect.soft(actions[index]).toBe(expected);
+    // Keep every case independent. A manual fallback must fail that case
+    // without shifting the remaining response indexes or hiding other failures.
+    const before = actions.length;
+    const fallback = apmFrame(page).getByRole('dialog', { name: 'Choose investigation scope' });
+    await expect.poll(async () => actions.length > before || await fallback.isVisible(),
+      { timeout: 12_000 }).toBe(true);
+    expect.soft(actions[before] ?? 'clarify', 'Synthetic case ' + (index + 1)).toBe(expected);
+    expect.soft(actions.length - before).toBe(1);
   }
   expect(requests).toBe(examples.length);
 });

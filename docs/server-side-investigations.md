@@ -95,7 +95,8 @@ the submitted text and current service name when available. It does not
 send prior messages, results, the dataset ID or session identifiers from
 the investigation. A check uses model quota and can take up to eight
 seconds. APM only accepts a new service name copied from the submitted
-text. It builds the actual queries locally. Manual choices and the
+text. Put names containing spaces in quotes, such as “Investigate
+"billing worker" instead.” It builds the actual queries locally. Manual choices and the
 explicit queue action skip this check.
 
 ### Checking history

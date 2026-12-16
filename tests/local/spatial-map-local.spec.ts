@@ -68,6 +68,7 @@ async function mapFixture(
       url = new URL(req.url());
     if (url.pathname.endsWith('/ai/q/agents/local_search')) {
       counts.guide++;
+      expect(req.postDataJSON().context).toEqual({ resources: { availableDatasets: [] }, files: {} });
       const context = JSON.parse(req.postDataJSON().messages[0].content);
       if (req.postDataJSON().tools[0].id === 'suggest_map') {
         const action =

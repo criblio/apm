@@ -23,7 +23,7 @@ describe('server investigation intent', () => {
     const intent = await interpretInvestigation(input, original.service, signal, send);
     expect(intent).toEqual(redirect);
     expect(request.tools?.map(t => t.id)).toEqual(['route_investigation']);
-    expect(request.context).toEqual({});
+    expect(request.context).toEqual({ resources: { availableDatasets: [] }, files: {} });
     expect(JSON.parse(request.messages[0].content!)).toEqual({
       task: expect.any(String), currentService: original.service, message: input,
     });
@@ -50,6 +50,14 @@ describe('server investigation intent', () => {
     for (const text of ['Review order-worker', 'Review worker.backend', 'Review workers']) {
       expect(await interpretInvestigation(text, undefined, signal, route)).toEqual({ mode: 'clarify' });
     }
+  });
+
+  it('keeps surrounding prose out of metrics and accepts quoted multi-word identifiers', async () => {
+    const route = reply(frame({ mode: 'review_service', service: 'sales service' }));
+    expect(await interpretInvestigation('Check the sales service.', undefined, signal, route)).toEqual({ mode: 'clarify' });
+    expect(await interpretInvestigation('Check "sales service".', undefined, signal, route)).toEqual({
+      mode: 'review_service', service: 'sales service',
+    });
   });
 
   it('retains evidence for a comparison or a change of method', async () => {

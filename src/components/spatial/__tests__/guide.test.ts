@@ -34,6 +34,7 @@ describe('Map guide', () => {
       mode: 'host',
       key: inventory.items[0].key,
     });
+    expect(request?.context).toEqual({ resources: { availableDatasets: [] }, files: {} });
     expect(request?.tools?.map((t) => t.id)).toEqual(['navigate_map']);
     expect(JSON.stringify(request?.messages)).toContain('checkout');
     expect(JSON.stringify(request?.messages)).not.toMatch(/private-instance|private-host|12345678/);

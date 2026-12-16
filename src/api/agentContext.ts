@@ -1764,19 +1764,20 @@ that never reaches the user. When in doubt, ship the finding.
  * only carries the available datasets list — the native UI sends
  * much more, but the core investigation works fine with just this.
  */
-export function buildAgentContext(datasetId: string): {
+export function buildAgentContext(datasetId?: string): {
   resources: { availableDatasets: Array<{ id: string; description: string }> };
   files: Record<string, unknown>;
 } {
   return {
     resources: {
-      availableDatasets: [
+      // Copilot requires resources even when a routing tool needs no dataset.
+      availableDatasets: datasetId ? [
         {
           id: datasetId,
           description:
             'OpenTelemetry traces, logs, and metrics from the Cribl APM application',
         },
-      ],
+      ] : [],
     },
     files: {},
   };

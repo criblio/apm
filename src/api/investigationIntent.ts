@@ -1,5 +1,5 @@
 import { streamAgent, type AgentRequest } from './agent';
-import { tightenEarliestFromPrompt, type InvestigationSeed } from './agentContext';
+import { buildAgentContext, tightenEarliestFromPrompt, type InvestigationSeed } from './agentContext';
 
 export type InvestigationIntent =
   | { mode: 'continue' | 'clarify' | 'repeat' | 'new_question' }
@@ -14,6 +14,7 @@ const task = [
   'continue: explanation, narrowing, change of method, comparison, following a dependency or inspecting evidence of this case.',
   'Mentioning another service does not by itself change the subject. Looking at traces instead of logs is a continuation.',
   'review_service: an independent diagnosis, switching the primary service, correcting the target or doing the same review for another named service. Copy its exact name from message, excluding surrounding prose.',
+  'For review_service, return only the literal identifier. For example, "check the billing-api service" means "billing-api". Preserve dots, hyphens, case and digits. A name with spaces must be quoted.',
   'new_question: a separate investigation with a different subject such as a new incident, or a specific new task that does not need a full service review.',
   'repeat: explicitly start the current investigation over from scratch. Keep the existing subject.',
   'clarify: the target is ambiguous, for example an unresolved reference to "the other one".',
@@ -24,7 +25,7 @@ const task = [
 // dataset, job IDs, API choices or model-authored query goes through here.
 export function intentRequest(message: string, currentService?: string): AgentRequest {
   return {
-    sessionId: crypto.randomUUID(), stream: true, context: {},
+    sessionId: crypto.randomUUID(), stream: true, context: buildAgentContext(),
     messages: [{ role: 'user', content: JSON.stringify({ task, currentService, message }) }],
     tools: [{
       id: tool, description: 'Select how to handle this message. This choice runs no queries.',
@@ -32,7 +33,10 @@ export function intentRequest(message: string, currentService?: string): AgentRe
         type: 'object', additionalProperties: false, required: ['mode', 'service'],
         properties: {
           mode: { type: 'string', enum: ['continue', 'review_service', 'new_question', 'repeat', 'clarify'] },
-          service: { type: 'string', maxLength: 200 },
+          service: {
+            type: 'string', maxLength: 200,
+            description: 'Exact service identifier only, excluding articles, the noun service and punctuation around the name. Empty for other modes.',
+          },
         },
       },
     }],
@@ -46,6 +50,9 @@ function decision(raw: string, input: string): InvestigationIntent {
   if (mode === 'review_service') {
     if (typeof service !== 'string' || !service || service.length > 200 || service.trim() !== service ||
         /[\r\n\t"{}|\\]/.test(service)) return clarify;
+    // Require explicit boundaries for multi-word names so prose cannot
+    // silently become part of the service label in a new metrics query.
+    if (/\s/u.test(service) && !['"', "'", '`'].some(q => input.includes(q + service + q))) return clarify;
     // Reject invented targets and fragments of longer resource names.
     const name = service.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const part = '[\\p{L}\\p{N}_/@+-]';

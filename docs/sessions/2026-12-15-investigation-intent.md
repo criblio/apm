@@ -48,3 +48,19 @@ APM_EVAL_INVESTIGATION_INTENT=1 npx playwright test tests/investigation-intent.s
 
 A local simulation verifies the evaluation wiring. It does not measure
 live model accuracy.
+
+## December 16 staging verification
+
+The initial six synthetic cases reached the manual choice. Copilot returned
+HTTP 200 with an in-stream validation error for a missing
+`context.resources` field. The original browser mock accepted the
+malformed request. Routing and the map guide now share the regular
+Copilot context builder with an empty dataset list and empty files.
+
+The first corrected request also revealed that the model could include
+a surrounding noun in a service name. The tool now requests an exact
+identifier. Multi-word names must be quoted, or the user chooses how to
+proceed. Four diagnostic requests with the revised body successfully
+handled a short name, a dotted name, a comparison and a new question.
+The live test checks each outcome separately so a manual fallback does
+not hide later failures.

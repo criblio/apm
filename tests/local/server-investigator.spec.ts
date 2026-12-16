@@ -75,6 +75,7 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
     const path = new URL(req.url()).pathname;
     if (path.endsWith('/ai/q/agents/local_search')) {
       const body = req.postDataJSON();
+      expect(body.context).toEqual({ resources: { availableDatasets: [] }, files: {} });
       classifications.push(body.messages[0].content);
       expect(body.tools.map((tool: { id: string }) => tool.id)).toEqual(['route_investigation']);
       const fn = { name: 'route_investigation', arguments: JSON.stringify(state.intent) };
