@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
       # Framework packages are public on npmjs; no registry token or
       # framework checkout is required.
-      - uses: criblio/cribl-search-app-framework/.github/actions/release-build@a1644a2c185b021f211624fd69206deafc881df5
+      - uses: criblio/cribl-search-app-framework/.github/actions/release-build@3b41eed6442ea3a9abe6094b2acb6b9ec49831fd
       - name: Retain the exact tested candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
