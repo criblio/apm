@@ -11,6 +11,7 @@
  * once we've mapped each one (Capra uses `<SvgIcon>` components
  * from a fixed catalog — not 1:1 with our current set).
  */
+import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { VerticalNavigation } from '@capra/core';
 import { CONFIGURATION_PATH } from '../routes/paths';
@@ -167,6 +168,13 @@ function pathMatches(pathname: string, item: NavItem): boolean {
 export default function Sidebar() {
   const location = useLocation();
   const navigate = useNavigate();
+  const [narrow] = useState(() => window.matchMedia('(max-width: 760px)'));
+  const [collapsed, setCollapsed] = useState(narrow.matches);
+  useEffect(() => {
+    const resize = () => setCollapsed(narrow.matches);
+    narrow.addEventListener('change', resize);
+    return () => narrow.removeEventListener('change', resize);
+  }, [narrow]);
 
   // VerticalNavigation.Item renders a plain <a> when given `href` —
   // it does NOT participate in the Capra RouterProvider bridge, so
@@ -182,7 +190,7 @@ export default function Sidebar() {
   // favor of Capra's uniform spacing.
   const allItems = sections.flat();
   return (
-    <VerticalNavigation defaultCollapsed={window.matchMedia('(max-width: 760px)').matches}>
+    <VerticalNavigation collapsed={collapsed} onCollapseChange={setCollapsed}>
       <VerticalNavigation.ItemList>
         {allItems.map((item) => (
           <VerticalNavigation.Item

@@ -12,3 +12,15 @@
  * clear provisioning.
  */
 export const CONFIGURATION_PATH = '/configuration';
+
+export function investigationPath(sessionId?: string) {
+  return sessionId ? '/investigate/' + encodeURIComponent(sessionId) : '/investigate';
+}
+
+// The shell synchronizes path changes, but the iframe's /app-ui/ address
+// is not the public bookmark. Only carry the install ID and session ID.
+export function investigationLink(sessionId: string, base: string, origin: string) {
+  const install = /^\/app-ui\/([a-zA-Z0-9_-]+)\/?$/.exec(base);
+  const prefix = install ? '/apps/a/' + install[1] : base.replace(/\/$/, '');
+  return new URL(prefix + investigationPath(sessionId), origin).href;
+}

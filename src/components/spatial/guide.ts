@@ -1,4 +1,5 @@
 import { streamAgent, type AgentRequest, type AgentToolCall } from '../../api/agent';
+import { buildAgentContext } from '../../api/agentContext';
 import { needsAttention } from '../../utils/health';
 import { formatDurationUs } from '../../utils/spans';
 import { inside, type Selection, type World } from './model';
@@ -207,7 +208,7 @@ async function requestMap(
   const request: AgentRequest = {
     sessionId: crypto.randomUUID(),
     stream: true,
-    context: {},
+    context: buildAgentContext(),
     messages: [
       {
         role: 'user',

@@ -22,6 +22,12 @@ including query text. These grants apply to the UI and every backend function.
 The lifecycle preview reports counts only. Provisioning changes still
 require the permissions of the person or CLI applying them.
 
+The [embedded ADE Investigator](docs/server-side-investigations.md) has
+separate grants to read datasets, query metrics, submit Search jobs, read
+their results and delete jobs. The metrics GET route can also run general
+inline and saved queries. Wildcard paths cannot restrict access to the
+selected dataset or jobs the agent created. Review these grants before installing.
+
 ## Getting started
 
 Four steps from install to your services on screen.
@@ -83,9 +89,18 @@ the unit you drill into from the Alerts page.
 - **Service Map** shows parent/child calls, messaging edges and database
   peers observed on client spans. Peer latency is measured at the caller.
   The default **3D** view spreads call stages horizontally and separates
-  branches in depth. Drag to orbit or use **Play**. **Callers** isolates
+  branches in depth. Drag to orbit or toggle **Orbit**. **Callers** isolates
   the upstream path. Graph and Isometric remain available. Browsers
   without WebGL 2 open Graph automatically.
+  - **Traffic** moves dots from caller to callee. Faster dots indicate
+    more calls relative to other paths in the same lookback. They represent
+    aggregate volume. Pause them independently of the camera. Traffic starts
+    paused when the browser requests reduced motion.
+  - Larger waves show higher path p95 latency. Yellow, amber and red paths
+    show observed errors above 0%, at least 1% and at least 5%, respectively.
+    Path colors describe the selected window. Service alerts separately
+    consider changes from baseline. Select a service to see calls, errors
+    and p95 by connection under **Dependencies**. Dashed paths show messaging.
   - **Placement** uses observed Kubernetes attributes when available.
     Choose a workload and switch between **Workload** and **Nodes** to
     see where that service's pods run. **Inside pod** shows the selected
@@ -111,8 +126,8 @@ the unit you drill into from the Alerts page.
   timeline humans annotate directly (notes, status, severity,
   close/reopen).
 - **Errors** — error-class rollup with noise filtering.
-- **Investigate** — open Copilot from an alert or incident, or ask a question
-  in your browser. Review the proposed queries and findings before acting.
+- **Investigate** — start from a service, alert, incident or trace, or ask a
+  question directly. Use browser Copilot or the optional server Investigator.
 
 ## Working across instrumentation changes
 
@@ -144,9 +159,20 @@ scheduled searches, lookups, dataset configuration and any enabled
 notifications. If a request returns 403, ask an administrator to check
 product permissions and the installed app’s Strict mode setting.
 
-Autonomous investigations are disabled. APM declares no external proxy
-destinations. See [upgrade and cleanup](docs/server-side-investigations.md)
-for workspaces that used the former integration.
+For manual server investigations, open **Configuration → Setup → Server-side
+investigations** and confirm the switch for this installation. In **Investigate**,
+enter a question and press **Enter**. Clicking **Investigate** on a service
+or alert starts a session immediately using its context and time range.
+For service questions, the agent starts with metrics, then samples spans
+on the configured dataset. Keep the session open for automatic approval
+of bounded KQL jobs. Review the charts, trace waterfall and summary.
+A **Partial** session has missing or unreadable results.
+Reopen a session from **Recent sessions** to resume. Cribl retains questions and
+reports, so keep secrets out of prompts. Browser Copilot is available in both
+configurations. Automatic investigations are off and APM declares no external
+proxy destinations.
+See [upgrade and cleanup](docs/server-side-investigations.md) for workspaces
+that used the former integration.
 
 Share links under `/apps/a/apm/` with members who have access. Safari
 opens the app entry screen when following a shared link.

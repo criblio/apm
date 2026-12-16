@@ -101,7 +101,7 @@ export async function runPreflight(
 
   let current: ServiceSummary[];
   let prior: ServiceSummary[];
-  let recentDeploys: RecentDeploy[] = [];
+  let recentDeploys: RecentDeploy[];
   try {
     // Prior window assumes latest=now (as before). An unparseable
     // `earliest` (absolute time, snapped `-1d@d`) has no defined prior

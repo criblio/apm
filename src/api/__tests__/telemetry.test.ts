@@ -1,11 +1,20 @@
 import { beforeAll, expect, it } from 'vitest';
 import { setCurrentDataset } from '@criblio/app-utils/backend-state';
-import { attributeChoices, attributeRole, metricMatches, protocol, sampleWindows, sessionGroups } from '../telemetry';
+import { attributeChoices, attributeRole, metricMatches, preferredApplicationOperation, protocol, sampleWindows, sessionGroups } from '../telemetry';
 import { summarizeTrace, toJaegerTraces, toMessagingEdges } from '../transform';
 import { newFilterRow, rowToKql } from '../../spotlight/filterModel';
 import * as Q from '../queries';
 
 beforeAll(() => setCurrentDataset('arbitrary'));
+
+it('prefers an observed failing application operation over slow probes and successful traffic', () => {
+  const op = (operation: string, errors: number, p95Us: number) =>
+    ({ operation, requests: 10, errors, p95Us, errorRate: errors / 10, p50Us: 1, p99Us: p95Us });
+  const probes = [op('GET /metrics', 6, 3000), op('GET /healthz', 3, 8000)];
+  expect(preferredApplicationOperation(probes)).toBeUndefined();
+  expect(preferredApplicationOperation([...probes, op('POST /purchase', 0, 2450), op('store.Batch/Get', 1, 800)]))
+    .toBe('store.Batch/Get');
+});
 
 it('keeps mixed namespaces and exposes a bounded cross-key filter without inferring a prefix', () => {
   const fields = ['product.id', 'app.product.id', 'demo.product.id', 'custom.product_id'];
@@ -77,6 +86,24 @@ it('groups partial sessions without dropping traces, fusing conflicts or changin
     expect.objectContaining({ key: 'span.kind', value: 'client' }),
     expect.objectContaining({ key: 'span.protocol', value: 'db' }),
   ]));
+});
+
+it('counts repeated projected spans once without hiding other traces or conflicting evidence', () => {
+  const row = { trace_id: 'first', span_id: 'child', parent_span_id: 'parent', name: 'read',
+    service_name: 'inventory', start_time_unix_nano: 2000, end_time_unix_nano: 4000, status_code: '2' };
+  const root = { ...row, span_id: 'parent', parent_span_id: '', start_time_unix_nano: 1000, status_code: '0' };
+  const [trace, other] = toJaegerTraces([root, row, { ...root }, { ...row, _time: 7 }, { ...row, trace_id: 'other' }]);
+  expect(summarizeTrace(trace)).toMatchObject({ spanCount: 2, errorCount: 1 });
+  expect(trace.spans[1].references[0].spanID).toBe('parent');
+  expect(trace.warnings).toEqual(['2 duplicate span rows omitted.']);
+  expect(summarizeTrace(other)).toMatchObject({ spanCount: 1, errorCount: 1 });
+  expect(other.warnings).toBeNull();
+
+  const different = { ...row, status_code: '0' };
+  const [conflict] = toJaegerTraces([row, different, { ...different }, { ...row, parent_span_id: 'another' },
+    { ...row, attributes: { 'session.id': 'client' } }, { ...row, end_time_unix_nano: 5000 }]);
+  expect(conflict.spans).toHaveLength(5);
+  expect(conflict.warnings).toEqual(['1 duplicate span row omitted.']);
 });
 
 it('does not invent edges between messaging systems with the same destination', () => {

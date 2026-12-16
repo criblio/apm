@@ -1,14 +1,12 @@
 /**
  * Reusable "Investigate" button used throughout the app. Clicking
- * navigates to /investigate with an InvestigationSeed passed via
- * router state; the InvestigatePage picks it up on mount, renders
- * it as a seed user message, and fires the agent loop immediately.
+ * uses the same single-click handoff as service map edges.
  *
  * Stop event propagation by default so embedding this inside
  * clickable parents (table rows, tooltip cards, edges) doesn't
  * trigger a parent click too.
  */
-import { useNavigate } from 'react-router-dom';
+import { useInvestigate } from '../hooks/useInvestigate';
 import type { MouseEvent } from 'react';
 import type { InvestigationSeed } from '../api/agentContext';
 import s from './InvestigateButton.module.css';
@@ -33,11 +31,11 @@ export default function InvestigateButton({
   title,
   className,
 }: InvestigateButtonProps) {
-  const navigate = useNavigate();
+  const investigate = useInvestigate();
   const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     e.preventDefault();
-    navigate('/investigate', { state: { seed } });
+    investigate(seed);
   };
   const cls = [
     s.btn,

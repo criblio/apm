@@ -4,7 +4,7 @@ test('a secondary query failure is explicit and does not take down Overview', as
   let injectedFailures = 0;
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
-    window.CRIBL_API_URL = 'http://127.0.0.1:4173/api/v1';
+    window.CRIBL_API_URL = location.origin + '/api/v1';
   });
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -55,7 +55,7 @@ test.describe('Alerts 30s silent poll', () => {
     const primary = { calls: 0 };
     await page.addInitScript(() => {
       window.CRIBL_BASE_PATH = '/';
-      window.CRIBL_API_URL = 'http://127.0.0.1:4173/api/v1';
+      window.CRIBL_API_URL = location.origin + '/api/v1';
     });
     await page.route('**/api/v1/**', async (route) => {
       const request = route.request();
@@ -140,7 +140,7 @@ test('a sibling panel failure on Service Detail survives the page load and a ran
   let alertHistoryCalls = 0;
   await page.addInitScript(() => {
     window.CRIBL_BASE_PATH = '/';
-    window.CRIBL_API_URL = 'http://127.0.0.1:4173/api/v1';
+    window.CRIBL_API_URL = location.origin + '/api/v1';
   });
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();

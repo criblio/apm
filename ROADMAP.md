@@ -169,6 +169,11 @@ diagnosis and response, and P3 requires new telemetry or investment.
    and absolute incident time across Alerts → Services → Traces → Logs →
    Metrics and back. A second responder should open the same evidence
    without needing the sender's privileges or receiving sensitive query text.
+   Server investigations now have direct links. Verify cross-member access
+   with two accounts and evaluate read-only sharing for authorized APM
+   responders in the workspace. Keep control of running sessions with the
+   owner. Check dataset restrictions, revocation, retention and workspace
+   isolation before expanding visibility across an organization.
 3. **Starter dashboards before a general editor.** [Grafana variables](https://grafana.com/docs/grafana/latest/visualizations/dashboards/variables/)
    and [reusable panels](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/manage-library-panels/)
    are the comparison. [Overview](src/routes/OverviewPage.tsx), [service detail](src/routes/ServiceDetailPage.tsx)
@@ -195,7 +200,7 @@ diagnosis and response, and P3 requires new telemetry or investment.
 | 3 | [Grafana notification policies](https://grafana.com/docs/grafana/latest/alerting/fundamentals/notifications/notification-policies/). Incidents have status, severity, notes and a timeline. | Add previewable rules, owner-based routing, maintenance, silences and deduplicated fire and recovery delivery through admin-managed Cribl targets. Test denied targets, delivery retries and audit history. |
 | 4 | [Datadog SLO alerts](https://docs.datadoghq.com/monitors/types/slo/) and [Grafana Cloud SLO](https://grafana.com/docs/grafana-cloud/observe-and-act/alert-and-measure-reliability/slo/). Noise counts do not measure a reliability objective. | Define good and total requests, coverage, remaining budget and multi-window burn rates. Steady failures can spend a budget. Keep SLO alerts separately opt-in. |
 | 5 | [Grafana Explore](https://grafana.com/docs/grafana/latest/visualizations/explore/logs-integration/) and [Dynatrace workload diagnosis](https://docs.dynatrace.com/docs/observe/infrastructure-observability/kubernetes-app/use-cases/troubleshoot-health-problems). APM offers [log search](src/routes/LogsPage.tsx), metric charts and per-instance views. | Add bounded live tail, exemplars and pivots to host, pod, restart and resource saturation evidence. Verify a pod restart and a downstream slowdown produce distinct explanations. |
-| 6 | The [browser Investigator](src/routes/InvestigatePage.tsx) has preflight and interactive tools. | Rank hypotheses with evidence and counterevidence, show confidence and next checks, and test abstention. Review ARE integration only after the trust and permissions work. Keep server investigations disconnected. |
+| 6 | The [Investigator](src/routes/InvestigatePage.tsx) offers browser Copilot and manual server reports with evidence, gaps and confidence. | Evaluate abstention and attribution against real faults. Validate incident links and server permissions before automating investigations. |
 
 ### P3 — Expand coverage when the data supports it
 
@@ -222,7 +227,7 @@ regardless of its category below.
 | P0.3 — Resilience and data integrity | Cancellation, batched reads, partial-result UI and error boundaries exist. | Add fake-clock tests for partial ingestion, stale caches, retries, timeouts, navigation and late responses. Define freshness per panel, keep the last good value labeled with its age, and surface failed jobs, queue time and export lag without exposing customer data. Never label unknown as healthy. |
 | P1.1 — Install safety and permissions | Browser, CLI and backend share settings parsing. Lifecycle hooks and a read-only [ownership preview](src/api/searchOwnership.ts) exist. | Test interrupted handoff, configuration revision conflicts and schema migrations. Review acceleration and changes explicitly. Preserve edited searches and notification bindings. Narrow dataset and saved-search grants when SEARCH-17151 and SEARCH-17152 permit. Verify restricted users on fresh install and upgrade. |
 | P1.2 — Performance and scale | Scheduled results and metric fast paths reduce scans. The seven-day scan has taken 153–165 seconds. | Budget jobs per page and per schedule, deduplicate in-flight queries, prioritize interactive work, measure queue and result age, and test incremental long-range rollups. Compare p95 page readiness, bytes scanned and worker contention before and after. Reproduce regex, lookup, export and wide-field issues against the installed version before assuming platform limits. |
-| P2 — Investigation safety | The browser provides tools. The provider hook stays disconnected. | Bound bytes, redact and isolate untrusted telemetry, test hostile input, document data egress and enforce least privilege before adding ARE or code access. Keep incident retention and reconciliation independent of any model provider. |
+| P2 — Investigation safety | The [ADE agent](docs/server-side-investigations.md) supports opt-in manual sessions with automatic approval of bounded Searches and resumable reports. Automatic triggers remain off. | Validate backend and member isolation, enforce dataset and job scope, test hostile input and review data egress before automating investigations. Keep incident retention and reconciliation independent of any model provider. |
 
 ## Roadmap audit
 

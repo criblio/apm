@@ -11,7 +11,7 @@ import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { alertStateKql, type AlertDebounce } from '@criblio/app-utils/alert-state';
 import { streamFilterKqlClause, streamFilterSpanKqlClause } from './streamFilter';
 import { errorBaselineKql } from './errorBaseline';
-import { attributeExpr, semanticExpr } from './telemetry';
+import { attributeExpr, PROBE_OPERATION_PATTERN, semanticExpr } from './telemetry';
 import { getLowVolumeMode } from './lowVolumeMode';
 import { controllers } from './kubernetes';
 import {
@@ -385,11 +385,19 @@ export function findTraces(params: FindTracesParams): string {
  * Get all spans for a set of trace IDs. Used both for search result expansion
  * and the single-trace detail view.
  */
-export function traceSpans(traceIds: string[], opts?: QueryOpts): string {
+export function traceSpans(traceIds: string[], opts?: QueryOpts & { waterfallOnly?: boolean }): string {
   if (traceIds.length === 0 || traceIds.length > 1_000) {
     throw new Error('traceSpans requires between 1 and 1000 trace IDs');
   }
   const inList = traceIds.map((id) => kqlStringLiteral(kqlTraceId(id))).join(', ');
+  if (opts?.waterfallOnly) {
+    return `${spansBase()}
+    | where trace_id in (${inList})
+    | project trace_id, span_id, parent_span_id, name, kind,
+              start_time_unix_nano, end_time_unix_nano,
+              status_code=${statusCodeExpr(opts)}, service_name=${svcExpr(opts)}
+    | sort by start_time_unix_nano asc | limit 25`;
+  }
   return `${spansBase()}
     | where trace_id in (${inList})
     | project _time, trace_id, span_id, parent_span_id, name, kind,
@@ -399,6 +407,19 @@ export function traceSpans(traceIds: string[], opts?: QueryOpts): string {
               service_name=${svcExpr(opts)},
               resource_attributes=resource.attributes
     | sort by start_time_unix_nano asc`;
+}
+
+/** Bounded request sample for an explicit follow-up on an incomplete service review. */
+export function serviceRequestSample(service: string, operation?: string) {
+  return `${spansBase()}
+    ${entrySpanKindClause()}
+    | where ${svcExpr()} == ${kqlStringLiteral(service)} and isnotempty(tostring(trace_id))
+    ${operation ? '| where name == ' + kqlStringLiteral(operation)
+      : '| where case(tolower(tostring(name)) matches regex ' + kqlStringLiteral(PROBE_OPERATION_PATTERN) + ', 1, 0) == 0'}
+    | extend duration_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
+             status_code=${statusCodeExpr()}
+    | sort by status_code desc, duration_ms desc
+    | project _time, trace_id, name, status_code, duration_ms | limit 5`;
 }
 
 /**

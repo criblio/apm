@@ -17,7 +17,7 @@ import { Button, Card, Menu, Tag, type TagColor } from '@capra/core';
 import { ChevronDown } from '@capra/icons';
 import StatusBanner from '../components/StatusBanner';
 import InvestigateButton from '../components/InvestigateButton';
-import { buildAlertSeed } from '../api/agentContext';
+import { buildAlertSeed, eventWindow } from '../api/agentContext';
 import { runQuery } from '../api/cribl';
 import * as Q from '../api/queries';
 import { entityColor } from '@criblio/app-utils/viz';
@@ -435,8 +435,7 @@ export default function IncidentPage() {
                 service: incident.rootService || incident.services[0]?.service || '',
                 signalType: episodes.get(incident.rootService)?.signalTypes.values().next().value ?? 'error_rate',
                 errorRate: episodes.get(incident.rootService)?.peakErrorRate ?? 0,
-                // eslint-disable-next-line react-hooks/purity -- live window from incident age (capped like the page queries)
-                earliest: `-${Math.min(48, Math.max(2, Math.ceil((incident.openedAtMs > 0 ? Date.now() - incident.openedAtMs : 0) / 3_600_000) + 1))}h`,
+                ...eventWindow(incident.openedAtMs, isOngoing ? null : incident.openedAtMs + durationMs),
               }),
               incidentId: incident.incidentId,
               knownSignals: [

@@ -27,6 +27,8 @@ export interface InvestigationSeed {
   question: string;
   /** Optional: service name to scope the investigation. */
   service?: string;
+  /** Services requests a metrics comparison and a representative application trace. */
+  serviceReview?: { preferredOperation?: string };
   /** Optional: operation name to scope further. */
   operation?: string;
   /** Optional: known anomaly signals (error rate delta, latency
@@ -38,9 +40,7 @@ export interface InvestigationSeed {
   /** Time range the user is looking at. Defaults to -15m/now. */
   earliest?: string;
   latest?: string;
-  /** When the investigation is launched from an incident, its id — the
-   *  create flow commits an `investigation_linked` incident event so
-   *  the run shows up on the incident's page (P4.4 Phase 4-lite). */
+  /** Source incident for context. Manual sessions never write incident events. */
   incidentId?: string;
 }
 
@@ -54,6 +54,15 @@ export interface AlertSeedInput {
   errorRate: number;
   earliest?: string;
   latest?: string;
+}
+
+/** Search takes Unix seconds. Round outwards so the last event is included. */
+export function eventWindow(startMs: number, endMs?: number | null) {
+  if (!Number.isFinite(startMs) || startMs <= 0) return { earliest: '-1h', latest: 'now' };
+  return {
+    earliest: String(Math.floor(startMs / 1000)),
+    latest: endMs && endMs >= startMs ? String(Math.floor(endMs / 1000) + 1) : 'now',
+  };
 }
 
 /**
@@ -76,43 +85,35 @@ export function buildAlertSeed(input: AlertSeedInput): InvestigationSeed {
   };
 }
 
-/**
- * The static context preamble — dataset description, field mappings,
- * KQL dialect notes. Independent of the specific investigation, so
- * it's cached once and injected into every seeded prompt.
- */
-function staticPreamble(datasetId: string): string {
-  return `## Cribl APM Context
+/** Shared by browser seeds and the embedded ARE agent. Keep this free
+ * of provider-specific tools, model output contracts and example services. */
+export function buildTelemetryPreamble(datasetId: string) {
+  return `### Cribl APM telemetry and Search
 
-You are investigating a question from the Cribl APM app, which is built on
-top of Cribl Search. The app already knows how this data is shaped, so use
-the context below instead of discovering it yourself. Do NOT call
-\`get_dataset_context\` or use regex extraction on \`_raw\` — every field
-below is available as a structured column.
+A service is the logical application component identified by the OpenTelemetry
+resource attribute service.name. The supplied service is a value of that
+field. The span's name is the operation. Check field population and exact
+service values in the requested time range. To discover active services and
+classify requests, use a bounded aggregate such as
 
-### Traces vs spans (important)
+\`\`\`kql
+dataset="${datasetId}" | where isnotnull(end_time_unix_nano)
+| extend svc=tostring(resource.attributes['service.name']), span_kind=tolower(tostring(kind))
+| summarize spans=count(), errors=countif(tostring(status.code)=="2") by svc, span_kind
+| sort by spans desc | limit 25
+\`\`\`
 
-This dataset contains **spans**, not traces. A trace is the set of all spans
-that share the same \`trace_id\`. When the user asks about a "trace", they
-mean "show me the spans with this trace_id as a tree / waterfall" — never
-query individual spans in isolation if the user is trace-oriented.
-
-When you find a relevant trace (e.g. a root-cause error propagates through
-a specific trace_id, or the user asks to see a slow/erroring trace), call
-the \`render_trace\` tool with the \`traceId\` so the UI can show the full
-waterfall to the user. Keep \`trace_id\` and \`_time\` in representative span
-results so the waterfall can reuse the event time. For older traces without
-a search result, supply the narrowest known earliest and latest bounds.
-If a waterfall times out, use the evidence you have and state the gap.
-Do not start another broad scan just to replace it.
-
-### Dataset
-
-- ID: \`${datasetId}\`
-- Start \`run_search\` queries with \`dataset="${datasetId}"\` using double
-  quotes. Pass earliest and latest as separate tool arguments.
-- This dataset can contain the following OpenTelemetry records.
-  Native metrics may be available only through \`run_metrics_query\`.
+Pass earliest and latest separately. This example inventories spans, so
+compute inbound request rates separately using SERVER and CONSUMER spans.
+Use CLIENT spans for outbound attempts. Compare equal intervals and include
+denominators. A missing downstream span can mean timeout or missing telemetry.
+Check the caller and follow trace_id and parent_span_id. Within a trace, count
+identical copies of the same span_id only once, including error counts.
+Report conflicting copies as a gap. For logs check
+severity_number and body, then correlate on trace_id. Prefer aggregates
+and avoid returning raw records. If the resource attribute is absent, check
+the accelerated service_name column and confirm coverage before filtering.
+A limited sample cannot establish absence.
 
 | Record type | Identifier | Filter |
 |---|---|---|
@@ -122,33 +123,30 @@ Do not start another broad scan just to replace it.
 | **Span events** | \`span_id\` + \`body\` + \`severity_number\` | \`where isnotnull(span_id) and isnotnull(body)\` |
 
 Read \`resource.attributes['service.name']\` on spans and logs.
-Metrics have separate label mappings described below. Use the
-structured columns directly.
+Look for flattened labels on legacy metric records. Confirm label names
+before filtering. Use structured columns directly. A trace consists of spans
+with the same trace_id. Compare service names on both ends of each edge.
 
-**When to query each type:**
-- For latency, errors and dependencies start with RED metrics and
-  inspect spans for individual requests.
-- "How is metric X trending?" / resource utilization → metrics.
-- "What did service X actually say while it was failing?" → logs.
-- "What happened inside this specific span?" (DB call, kafka commit,
-  exception breadcrumb) → span events.
+### KQL dialect (Cribl Search KQL, NOT standard Kusto)
 
-**Log-silence is a signal too.** A service that's processing
-requests (server spans appear) but emitting suspiciously low log
-volume relative to that request rate may have its logger
-back-pressured by its own SDK. See "Common failure modes" rule on
-log-volume vs request-volume comparison.
+- Aggregation: \`summarize\` (not \`stats\`)
+- Time buckets: \`summarize ... by bin(_time, 60s)\`
+- Computed columns: \`extend svc=tostring(resource.attributes['service.name'])\`
+- Sort: \`sort by field desc\` (not \`order by\`)
+- Conditional count: \`countif(predicate)\` inside summarize
+- String comparison: \`tostring(x)=="value"\`
+- Null check: \`isnotnull(field)\`, \`isempty(str)\`
+- Type coercion: \`tostring()\`, \`toint()\`, \`toreal()\`
 
-### Fast RED numbers — use \`run_metrics_query\` first
+### Metrics for requests, errors and duration
 
-There is a precomputed **metrics store** with span-derived RED
-metrics, queried with the \`run_metrics_query\` tool (PromQL, NOT
-KQL). It returns in ~100ms — far faster than a \`run_search\` span
-scan or the \`$vt_results\` caches below — so for **request rate,
-error rate, and latency percentiles reach for \`run_metrics_query\`
-before writing KQL.** The span/KQL paths remain the fallback when a
-metric doesn't cover the question (specific traces, arbitrary
-attributes, log bodies).
+For service health, use available metrics before KQL. Use the selected
+interval and the immediately preceding equal interval. Distinguish an
+empty series from a zero value. Do not count client reconnects, long-lived
+polling streams or maintenance tasks as interactive request latency.
+Verify a slow or failed inbound request and follow its parent and child
+spans before assigning blame. For requests to read a specific trace, use
+that trace directly.
 
 Key series (all \`criblapm_\` prefixed; core PromQL only — no
 \`label_replace\`, no vector \`or\`):
@@ -161,7 +159,7 @@ Key series (all \`criblapm_\` prefixed; core PromQL only — no
   \`criblapm_op_latency_ms{svc,operation,quantile}\` — precomputed
   latency **gauges** in ms, \`quantile\`∈{p50,p95,p99}; read with
   \`avg_over_time\`:
-  \`avg(avg_over_time(criblapm_request_latency_ms{svc="frontend",quantile="p95"}[15m]))\`.
+  \`avg(avg_over_time(criblapm_request_latency_ms{svc="<service>",quantile="p95"}[15m]))\`.
 - \`criblapm_edge_calls_total{parent,child,outcome}\` +
   \`criblapm_edge_latency_ms{parent,child,quantile}\` — service→service
   RPC edges (downstream dependency health).
@@ -242,7 +240,73 @@ not prove that an end-to-end transaction completed.
 | K8s deployment | \`tostring(resource.attributes['k8s.deployment.name'])\` |
 | Service version | \`tostring(resource.attributes['service.version'])\` |
 | Messaging destination | \`tostring(attributes['messaging.destination.name'])\` |
-| Exception type | inside \`events\` array, each event has \`attributes['exception.type']\` |
+| Exception type | inside \`events\` array, each event has \`attributes['exception.type']\` |`;
+}
+
+/**
+ * The static context preamble — dataset description, field mappings,
+ * KQL dialect notes. Independent of the specific investigation, so
+ * it's cached once and injected into every seeded prompt.
+ */
+function staticPreamble(datasetId: string): string {
+  return `## Cribl APM Context
+
+You are investigating a question from the Cribl APM app, which is built on
+top of Cribl Search. The app already knows how this data is shaped, so use
+the context below instead of discovering it yourself. Do NOT call
+\`get_dataset_context\` or use regex extraction on \`_raw\` — every field
+below is available as a structured column.
+
+### Traces vs spans (important)
+
+This dataset contains **spans**, not traces. A trace is the set of all spans
+that share the same \`trace_id\`. When the user asks about a "trace", they
+mean "show me the spans with this trace_id as a tree / waterfall" — never
+query individual spans in isolation if the user is trace-oriented.
+
+When you find a relevant trace (e.g. a root-cause error propagates through
+a specific trace_id, or the user asks to see a slow/erroring trace), call
+the \`render_trace\` tool with the \`traceId\` so the UI can show the full
+waterfall to the user. Keep \`trace_id\` and \`_time\` in representative span
+results so the waterfall can reuse the event time. For older traces without
+a search result, supply the narrowest known earliest and latest bounds.
+If a waterfall times out, use the evidence you have and state the gap.
+Do not start another broad scan just to replace it.
+
+### Dataset
+
+- ID: \`${datasetId}\`
+- Start \`run_search\` queries with \`dataset="${datasetId}"\` using double
+  quotes. Pass earliest and latest as separate tool arguments.
+- This dataset can contain the following OpenTelemetry records.
+  Native metrics may be available only through \`run_metrics_query\`.
+
+**When to query each type:**
+- For latency, errors and dependencies start with RED metrics and
+  inspect spans for individual requests.
+- "How is metric X trending?" / resource utilization → metrics.
+- "What did service X actually say while it was failing?" → logs.
+- "What happened inside this specific span?" (DB call, kafka commit,
+  exception breadcrumb) → span events.
+
+**Log-silence is a signal too.** A service that's processing
+requests (server spans appear) but emitting suspiciously low log
+volume relative to that request rate may have its logger
+back-pressured by its own SDK. See "Common failure modes" rule on
+log-volume vs request-volume comparison.
+
+### Fast RED numbers — use \`run_metrics_query\` first
+
+There is a precomputed **metrics store** with span-derived RED
+metrics, queried with the \`run_metrics_query\` tool (PromQL, NOT
+KQL). It returns in ~100ms — far faster than a \`run_search\` span
+scan or the \`$vt_results\` caches below — so for **request rate,
+error rate, and latency percentiles reach for \`run_metrics_query\`
+before writing KQL.** The span/KQL paths remain the fallback when a
+metric doesn't cover the question (specific traces, arbitrary
+attributes, log bodies).
+
+${buildTelemetryPreamble(datasetId)}
 
 ### Metric field mappings
 
@@ -301,17 +365,6 @@ Read the top messages by frequency. Repeated occurrences of the
 same stack-trace fragment, GC pause warning, exporter back-pressure
 notice, or downstream-error log are usually the smoking gun the
 trace shape alone can't deliver.
-
-### KQL dialect (Cribl Search KQL, NOT standard Kusto)
-
-- Aggregation: \`summarize\` (not \`stats\`)
-- Time buckets: \`timestats\` or \`summarize ... by bin(_time, 60s)\`
-- Computed columns: \`extend svc=tostring(resource.attributes['service.name'])\`
-- Sort: \`sort by field desc\` (not \`order by\`)
-- Conditional count: \`countif(predicate)\` inside summarize
-- String comparison: \`tostring(x)=="value"\`
-- Null check: \`isnotnull(field)\`, \`isempty(str)\`
-- Type coercion: \`tostring()\`, \`toint()\`, \`toreal()\`
 
 ### Cribl KQL gotchas (the recurring agent-query bugs)
 
@@ -1711,19 +1764,20 @@ that never reaches the user. When in doubt, ship the finding.
  * only carries the available datasets list — the native UI sends
  * much more, but the core investigation works fine with just this.
  */
-export function buildAgentContext(datasetId: string): {
+export function buildAgentContext(datasetId?: string): {
   resources: { availableDatasets: Array<{ id: string; description: string }> };
   files: Record<string, unknown>;
 } {
   return {
     resources: {
-      availableDatasets: [
+      // Copilot requires resources even when a routing tool needs no dataset.
+      availableDatasets: datasetId ? [
         {
           id: datasetId,
           description:
             'OpenTelemetry traces, logs, and metrics from the Cribl APM application',
         },
-      ],
+      ] : [],
     },
     files: {},
   };

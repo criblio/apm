@@ -124,6 +124,7 @@ function buildHomeRowSeed(
       service: svc.service,
       question: `Why did ${svc.service} stop reporting requests? Check its callers and telemetry coverage.`,
       knownSignals: [`No requests observed in ${range}. The prior window had ${prev.requests.toLocaleString()} requests.`],
+      serviceReview: {},
       earliest: range,
       latest: 'now',
     };
@@ -165,6 +166,7 @@ function buildHomeRowSeed(
   return {
     question: hypothesis,
     service: svc.service,
+    serviceReview: {},
     knownSignals: signals,
     earliest: range,
     latest: 'now',
@@ -422,7 +424,7 @@ function ServiceCatalog() {
       && (filter === 'all' || group(healthByService.get(row.service)!.bucket) === filter));
     const { key, dir } = sort;
     arr.sort((a, b) => {
-      let av: number | string = 0, bv: number | string = 0;
+      let av: number | string, bv: number | string;
       if (key === 'health') {
         av = status[healthByService.get(a.service)!.bucket][0];
         bv = status[healthByService.get(b.service)!.bucket][0];

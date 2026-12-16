@@ -37,7 +37,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.goto('/configuration');
     if (colorScheme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
     await expect(page.getByText(/Access denied\. Ask an administrator/)).toBeVisible();
-    await expect(page.getByText(/GoatTown|Server-side investigations/i)).toHaveCount(0);
+    await expect(page.locator('input[aria-labelledby="server-heading"]')).not.toBeChecked();
+    await expect(page.getByText(/GoatTown/i)).toHaveCount(0);
     await expect(page.getByLabel(/connected-app token/i)).toHaveCount(0);
     await expect(page.getByText(/Error alerts compare the last 15 minutes/)).toBeVisible();
     const lowVolume = page.locator('#low-volume input');
@@ -55,7 +56,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.getByRole('button', { name: 'Check backend' }).click();
     await expect(page.getByText(/Last successful check/)).toBeVisible();
     if (colorScheme === 'light') await expect(page.getByText(/Last successful preview .*34 matching/)).toBeVisible();
-    expect(requests.filter(url => /goattown|notification-targets|alerts\/fire/i.test(url))).toEqual([]);
+    expect(requests.filter(url => /goattown|agents\/apm|notification-targets|alerts\/fire/i.test(url))).toEqual([]);
     expect(await page.pageErrors()).toEqual([]);
   });
 }

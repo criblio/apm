@@ -1,0 +1,117 @@
+import { describe, expect, it, vi } from 'vitest';
+import { serverEvidence, traceEvidence } from '../serverEvidence';
+import { reviewGaps, serviceMetricPlan } from '../serverInvestigator';
+
+const jobs = '/m/default_search/search/jobs';
+const query = 'dataset="spans" | project service_name, name, trace_id, span_id, parent_span_id, start_time_unix_nano, end_time_unix_nano, status_code | limit 25';
+const path = '/m/default_search/search/query?' + new URLSearchParams({
+  searchJobSource: 'metrics', query: 'sum(sum_over_time(criblapm_requests_total[5m])) by (outcome)',
+  step: '300', earliest: '-6h', latest: 'now',
+});
+function rest(id: string, path: string, rows: unknown[], body?: object) {
+  const args = { path, method: body ? 'POST' : 'GET', body };
+  return [
+    { role: 'assistant', tool_calls: [{ id, function: { name: 'cribl_api', arguments: JSON.stringify(args) } }] },
+    { role: 'tool', tool_call_id: id, content: '200\n' + rows.map(row => JSON.stringify(row)).join('\n') },
+  ];
+}
+const samples = [{ totalEventCount: 2, job: { status: 'running' }, isFinished: false },
+  { _kind: 'sample', _time: 1700000000, _value: 81, outcome: 'ok' },
+  { _kind: 'sample', _time: 1700000300, _value: 93, outcome: 'ok' }];
+const job = { id: 'job1', timeCreated: 100, status: 'running' };
+const start = rest('create', jobs, [{ items: [job] }], { query, earliest: '-1h', latest: 'now' });
+const poll = rest('get', jobs + '/job1', [{ items: [{ ...job, status: 'completed', timeCompleted: 6240 }] }]);
+const response = [{ isFinished: true, totalEventCount: 1, job }, {
+  service_name: 'cart', name: 'fetch', trace_id: 'a'.repeat(32), span_id: 'b'.repeat(16),
+  start_time_unix_nano: 1700000000000000000, end_time_unix_nano: 1700000000001000000,
+  status_code: 2, body: 'private raw data',
+}];
+const results = rest('read', jobs + '/job1/results?offset=0&limit=25', response);
+
+describe('server evidence replay', () => {
+  it('separates related records from timed spans only when both trace and span IDs match', () => {
+    const span = response[1];
+    const log = { trace_id: span.trace_id, span_id: span.span_id, service_name: span.service_name };
+    const mixed = [log, span, log];
+    const ui = { kind: 'search', rows: mixed };
+    expect(traceEvidence(ui)).toMatchObject({ spans: [span], related: 2 });
+    expect(ui.rows).toHaveLength(3);
+    for (const other of [
+      { ...log, span_id: 'orphan' }, { ...log, trace_id: 'other' }, { ...log, name: 'unfinished' },
+      { ...log, start_time_unix_nano: 1000 }, { ...span, end_time_unix_nano: null },
+    ]) expect(traceEvidence({ kind: 'search', rows: [span, other] })).toBeUndefined();
+    expect(traceEvidence({ kind: 'search', rows: [log] })).toBeUndefined();
+  });
+
+  it('requires matching current and prior measurements plus a real service waterfall, including on older reports', async () => {
+    const plan = serviceMetricPlan('cart', '-6h', 'now')!;
+    const message = JSON.stringify({ service: 'cart', datasetId: 'spans', metricsRead: true,
+      earliest: '-6h', latest: 'now', metricPlan: plan });
+    const at = new Date(1700000000000).toISOString();
+    const reads = [plan.current, plan.baseline].flatMap(group => group.queries.flatMap((q, i) => {
+      const params = new URLSearchParams({ searchJobSource: 'metrics', query: q, earliest: group.earliest, latest: group.latest });
+      if ('step' in group) params.set('step', String(group.step));
+      return rest(group.earliest + i, '/m/default_search/search/query?' + params, samples);
+    }));
+    const { cards } = await serverEvidence([...reads, ...start, ...poll, ...results], 'spans');
+    expect(reviewGaps(message, at, cards)).toBeUndefined();
+    expect(reviewGaps(message, at, cards.slice(1))).toMatchObject({
+      missingMetrics: [0], missingTrace: false, start: 1700000000 - 21600, end: 1700000000,
+    });
+    const scrape = rest('scrape', jobs + '/job1/results', [response[0], { ...response[1], name: 'GET /metrics' }]);
+    const incomplete = await serverEvidence([...reads, ...start, ...poll, ...scrape], 'spans');
+    expect(reviewGaps(message, at, incomplete.cards)).toMatchObject({ missingMetrics: [], missingTrace: true });
+    expect(reviewGaps(message, undefined, [])?.canLoad).toBe(false);
+    expect(reviewGaps(JSON.stringify({ ...JSON.parse(message), operation: 'POST /cart' }), at, [])).toBeUndefined();
+  });
+
+  it('turns matching metrics and completed Search results into Copilot cards without any network requests', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
+    try {
+      const { cards } = await serverEvidence([...rest('metrics', path, samples), ...start, ...poll, ...results], 'spans');
+      expect(cards.map(c => c.result?.ui?.kind)).toEqual(['metrics', 'search']);
+      expect(cards[0].result?.ui).toMatchObject({ step: 300, series: [{ points: [
+        { t: 1700000000000, v: 81 }, { t: 1700000300000, v: 93 },
+      ] }] });
+      expect(cards[1].result?.ui).toMatchObject({ query, durationMs: 6140, rows: [expect.objectContaining({ status_code: '2' })] });
+      expect(JSON.stringify(cards)).not.toContain('private raw data');
+      expect(fetch).not.toHaveBeenCalled();
+    } finally { fetch.mockRestore(); }
+  });
+
+  it('marks a report partial when the agent stops after a running status or skips reading completed results', async () => {
+    expect((await serverEvidence(start, 'spans')).missingResults).toBe(1);
+    expect((await serverEvidence([...start, ...poll], 'spans')).missingResults).toBe(1);
+    expect((await serverEvidence([...start, ...poll, ...results], 'spans')).missingResults).toBe(0);
+  });
+
+  it('reports denied metrics as partial and never displays a private response body', async () => {
+    const [call] = rest('metrics', path, []);
+    const result = await serverEvidence([call, {
+      role: 'tool', tool_call_id: 'metrics', content: '403\nprivate error details',
+    }], 'spans');
+    expect(result.missingResults).toBe(1);
+    expect(result.cards[0].result?.ui?.error).toMatch(/denied/i);
+    expect(JSON.stringify(result.cards)).not.toContain('private error details');
+  });
+
+  it('renders the previous window as an instant measurement and excludes unrequested labels', async () => {
+    const instant = path.replace('step=300&', '').replace('earliest=-6h&latest=now', 'earliest=-43200s&latest=-6h');
+    const body = [{ totalEventCount: 1 }, { ...samples[1], user_id: 'private' }];
+    const result = await serverEvidence(rest('base', instant, body), 'spans');
+    expect(result.cards[0].result?.ui).toMatchObject({ earliest: '-43200s', latest: '-6h',
+      rows: [{ _value: 81, outcome: 'ok' }] });
+    expect(JSON.stringify(result.cards)).not.toContain('private');
+  });
+
+  it('never renders data from another job, wrong dataset, an unknown tool, or an incomplete Search', async () => {
+    expect((await serverEvidence([...start, ...poll, ...results], 'other')).cards).toEqual([]);
+    expect((await serverEvidence(results, 'spans')).cards).toEqual([]);
+    expect((await serverEvidence([...start, ...rest('res', jobs + '/job2/results', response)], 'spans')).cards).toEqual([]);
+    expect((await serverEvidence([...start, ...rest('res', jobs + '/job1/results', response.slice(0, 1))], 'spans')).cards).toEqual([]);
+    expect((await serverEvidence([{ role: 'assistant', content: 'private' }, ...rest('m', path, samples).slice(1)], 'spans')).cards).toEqual([]);
+    const { cards: [card] } = await serverEvidence(rest('m', path, samples.slice(0, 2)), 'spans');
+    expect(card.result?.ui?.error).toMatch(/Incomplete/);
+    expect(card.result?.ui).not.toHaveProperty('series');
+  });
+});

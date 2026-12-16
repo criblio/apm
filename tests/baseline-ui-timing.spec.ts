@@ -67,7 +67,7 @@ async function measure(
   // A nav that hangs (link never clickable, app stuck booting under load)
   // IS a measurement — record it as a failed marker rather than throwing
   // and losing the whole page's data point. navError captures why.
-  let navMs = 0;
+  let navMs: number;
   let found = false;
   let navError: string | null = null;
   try {

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { EdgeKind } from '../api/types';
 /**
  * APM-typed wrapper over the shared d3-force simulation driver
@@ -8,7 +9,6 @@ import type { EdgeKind } from '../api/types';
 import {
   useForceLayout as useForceLayoutGeneric,
   type ForceNode,
-  type UseForceLayoutResult as GenericResult,
 } from '@criblio/app-utils/graph';
 import type { SimulationLinkDatum } from 'd3-force';
 
@@ -45,8 +45,18 @@ interface Options {
   nodeRadius: (n: SimNode) => number;
 }
 
-export type UseForceLayoutResult = GenericResult<SimNode, SimLink>;
+export function useForceLayout(options: Options) {
+  const { simNodesRef, simLinksRef, ...layout } = useForceLayoutGeneric<SimNode, SimLink>(options);
+  const [simNodes, setSimNodes] = useState<SimNode[]>([]);
+  const [simLinks, setSimLinks] = useState<SimLink[]>([]);
 
-export function useForceLayout(options: Options): UseForceLayoutResult {
-  return useForceLayoutGeneric<SimNode, SimLink>(options);
+  // The framework installs new arrays in its effect on topology or size
+  // changes. Publish them in the same batch. D3 mutates positions in place
+  // and layout.tick drives subsequent frames without copying the graph.
+  useEffect(() => {
+    setSimNodes(simNodesRef.current);
+    setSimLinks(simLinksRef.current);
+  }, [options.nodes, options.links, options.width, options.height, simNodesRef, simLinksRef]);
+
+  return { ...layout, simNodes, simLinks };
 }

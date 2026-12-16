@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Button, Switch } from '@capra/core';
+import { useStore } from '@criblio/app-utils/store';
 import StatusBanner from '../components/StatusBanner';
 import ProvisioningPanel from '@criblio/app-utils/provisioning-panel';
 import { APM_PROVISIONER_CONFIG } from '../api/provisioner';
@@ -6,7 +8,7 @@ import DatasetProvisioningPanel from '../components/DatasetProvisioningPanel';
 import MetricsBackfillPanel from '../components/MetricsBackfillPanel';
 import SettingsSetupStatus from './SettingsSetupStatus';
 import SettingsNav, { type NavGroup } from './SettingsNav';
-import { loadAppSettings, saveAppSettings } from '../api/appSettings';
+import { areInvestigations, loadAppSettings, saveAppSettings, SETTINGS_KEY } from '../api/appSettings';
 import { setCurrentDataset, useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
 import { setStreamFilterEnabled } from '../api/streamFilter';
 import { setLowVolumeMode } from '../api/lowVolumeMode';
@@ -35,6 +37,60 @@ const DATASET_SUGGESTIONS = [
 ];
 
 const DATASET_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+function InvestigationSetup() {
+  const enabled = useStore(areInvestigations);
+  const readError = useDatasetLoadError();
+  const [confirm, setConfirm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  async function save() {
+    if (saving || enabled === null || readError || !confirm) return;
+    setSaving(true);
+    setFailed(false);
+    try {
+      await saveAppSettings({ areInvestigations: !enabled });
+      areInvestigations.set(!enabled);
+      setSaved(true);
+      setConfirm(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section id="server-investigations" aria-labelledby="server-heading" className={s.card}>
+      <div className={s.investigationHeader}>
+        <h2 id="server-heading" className={s.sectionTitle}>Server-side investigations</h2>
+        <Switch aria-labelledby="server-heading" checked={!!enabled}
+          disabled={enabled === null || !!readError || saving || confirm}
+          onChange={() => { setConfirm(true); setSaved(false); setFailed(false); }} />
+      </div>
+      <p className={s.sectionHelp}>
+        Open Investigate in Server mode for everyone using this installation. Cribl retains each
+        session. The agent can read metrics and APM automatically approves up to six bounded KQL jobs on the configured dataset.
+        The metrics permission also allows general inline and saved queries. You can still switch to Copilot.
+        Alerts never start an investigation automatically.
+      </p>
+      {readError ? <StatusBanner kind="error">Reload APM to read this setting before changing it.</StatusBanner>
+        : enabled === null ? <span role="status">Loading settings…</span>
+        : confirm ? <>
+          <p>Update <code>{SETTINGS_KEY}</code> for this installation? {enabled
+            ? 'This hides the session history. Existing sessions stay on the server.'
+            : 'Each investigation uses model quota and can run Search jobs without asking again.'}</p>
+          <div className={s.investigationActions}>
+            <Button variant="secondary" disabled={saving} onClick={() => { setConfirm(false); setFailed(false); }}>Cancel</Button>
+            <Button variant="primary" disabled={saving} onClick={save}>{saving ? 'Saving…' : enabled ? 'Disable server investigations' : 'Enable server investigations'}</Button>
+          </div>
+        </> : saved && <span role="status">Saved. Server-side investigations are {enabled ? 'on' : 'off'}.</span>}
+      {failed && <StatusBanner kind="error">Could not confirm the change. Check app permissions and reload before trying again.</StatusBanner>}
+    </section>
+  );
+}
 
 export default function SettingsPage() {
   const currentDataset = useDataset();
@@ -190,6 +246,7 @@ export default function SettingsPage() {
       items: [
         { id: 'provisioning', label: 'Provisioning' },
         { id: 'dataset-acceleration', label: 'Dataset acceleration' },
+        { id: 'server-investigations', label: 'Server-side investigations' },
       ],
     },
     {
@@ -243,9 +300,7 @@ export default function SettingsPage() {
           {/* ── Setup ────────────────────────────────────────── */}
           <h2 className={s.groupHeading}>Setup</h2>
           <p className={s.groupHelp}>
-            One-time install actions. Both must succeed before the
-            rest of the app reads cached data instead of running
-            queries live.
+            Provision scheduled searches, accelerate your dataset and choose whether to use server-side investigations.
           </p>
 
           <div id="provisioning" className={s.card}>
@@ -282,6 +337,8 @@ export default function SettingsPage() {
           <div id="dataset-acceleration" className={s.card}>
             <DatasetProvisioningPanel />
           </div>
+
+          <InvestigationSetup />
 
           <div id="metrics-backfill" className={s.card}>
             <h2 className={s.sectionTitle}>Metrics backfill</h2>

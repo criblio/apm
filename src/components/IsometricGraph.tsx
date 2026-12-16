@@ -14,7 +14,7 @@ import type { EdgeKind } from '../api/types';
  *
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useInvestigate } from '../hooks/useInvestigate';
 import NodeTooltip from './NodeTooltip';
 import EdgeTooltip from './EdgeTooltip';
 import ZoomControls from './ZoomControls';
@@ -95,14 +95,9 @@ export default function IsometricGraph({
   loadOperations,
   lookback,
 }: Props) {
-  const navigate = useNavigate();
+  const investigate = useInvestigate();
 
-  /**
-   * Click handler for dependency edges → launches a Copilot
-   * investigation pre-filled with the edge's context (parent → child,
-   * call count, error rate, kind). Navigates to /investigate with a
-   * seed passed via router state.
-   */
+  // Use the same handoff as service buttons and preserve the caller and callee.
   const investigateEdge = useCallback(
     (info: {
       parent: string;
@@ -134,9 +129,9 @@ export default function IsometricGraph({
         earliest: lookback,
         latest: 'now',
       };
-      navigate('/investigate', { state: { seed } });
+      investigate(seed);
     },
-    [navigate, lookback],
+    [investigate, lookback],
   );
 
   const {
@@ -241,7 +236,7 @@ export default function IsometricGraph({
   // Shared simulation with the 2D graph view. `tick` bumps each frame
   // and is a dependency of the projection/layout memos so they
   // recompute as positions change.
-  const { simNodesRef, simLinksRef, tick, pinNode, releaseNode } = useForceLayout({
+  const { simNodes, simLinks, tick, pinNode, releaseNode } = useForceLayout({
     nodes,
     links,
     width,
@@ -254,7 +249,7 @@ export default function IsometricGraph({
   // node positions change during drag / simulation ticks.
   const projection = useMemo<IsoProjection>(() => {
     const pad = 60;
-    const sim = simNodesRef.current;
+    const sim = simNodes;
     if (sim.length === 0) {
       return { scale: 1, offsetX: width / 2, offsetY: height / 2 };
     }
@@ -299,14 +294,14 @@ export default function IsometricGraph({
     const offsetX = width / 2 - (pxMin + pxMax) * 0.5 * scale;
     const offsetY = height / 2 - (pyMin + pyMax) * 0.5 * scale;
     return { scale, offsetX, offsetY };
-    // simNodesRef.current is mutated by d3 between renders; `tick` bumps
+    // simNodes is mutated by d3 between renders; `tick` bumps
     // each sim step so the memo invalidates appropriately.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tick, width, height]);
+  }, [simNodes, tick, width, height]);
 
   const focusId = pinned ?? hovered;
   const focusNode = focusId
-    ? simNodesRef.current.find((n) => n.id === focusId)
+    ? simNodes.find((n) => n.id === focusId)
     : null;
 
   function pointerSvgCoords(e: React.PointerEvent): { x: number; y: number } {
@@ -377,13 +372,13 @@ export default function IsometricGraph({
       py: number;
       r: number;
     }>();
-    for (const n of simNodesRef.current) {
+    for (const n of simNodes) {
       const { px, py } = projectPoint(n.x ?? 0, n.y ?? 0, projection);
       out.set(n.id, { id: n.id, node: n, px, py, r: nodeRadius(n) * projection.scale });
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tick, projection, nodeRadius]);
+  }, [simNodes, tick, projection, nodeRadius]);
 
   // Sort nodes back-to-front so closer cylinders paint over farther ones.
   // Larger py means lower on the screen (closer to viewer).
@@ -486,7 +481,7 @@ export default function IsometricGraph({
         {/* Edges connect cylinder TOPS (cy - CYL_HEIGHT). Draw below the
             cylinders so they visually sit behind any node they reach. */}
         <g>
-          {simLinksRef.current.map((l) => {
+          {simLinks.map((l) => {
             const srcId = (l.source as SimNode).id;
             const tgtId = (l.target as SimNode).id;
             const src = projectedNodes.get(srcId);

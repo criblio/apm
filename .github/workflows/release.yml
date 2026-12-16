@@ -12,11 +12,11 @@ permissions:
 
 jobs:
   release:
-    # Playwright 1.59 lacks Chromium dependencies for Ubuntu 26.04.
     runs-on: ubuntu-24.04
     concurrency:
       group: apm-live-validation-${{ github.repository }}
-      cancel-in-progress: false
+      # Preserve each pending build when several dependency PRs arrive together.
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
       - name: Verify tag matches package.json version
@@ -29,7 +29,7 @@ jobs:
           fi
       # Framework packages are public on npmjs; no registry token or
       # framework checkout is required.
-      - uses: criblio/cribl-search-app-framework/.github/actions/release-build@56a31ab2f3f289fdfd0e65cd365a3c994b59164e
+      - uses: criblio/cribl-search-app-framework/.github/actions/release-build@a1644a2c185b021f211624fd69206deafc881df5
       - name: Upgrade the shared validation workspace with the exact candidate
         env:
           CRIBL_BASE_URL: ${{ secrets.CRIBL_RELEASE_VALIDATION_BASE_URL }}
@@ -70,7 +70,7 @@ jobs:
         with:
           subject-path: build/apm-*.tgz
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: build/apm-*
           generate_release_notes: true

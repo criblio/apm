@@ -1,0 +1,11 @@
+policies:
+  - object: /m/default_search/search/datasets/*
+    actions: [GET]
+  - object: /m/default_search/search/query
+    actions: [GET]
+  - object: /m/default_search/search/jobs
+    actions: [POST]
+  - object: /m/default_search/search/jobs/*
+    actions: [GET, DELETE]
+  - object: /m/default_search/search/jobs/*/results
+    actions: [GET]

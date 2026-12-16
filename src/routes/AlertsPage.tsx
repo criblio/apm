@@ -5,7 +5,7 @@ import { ChevronDown } from '@capra/icons';
 import StatusBanner from '../components/StatusBanner';
 import AlertTimeline from '../components/AlertTimeline';
 import InvestigateButton from '../components/InvestigateButton';
-import { buildAlertSeed } from '../api/agentContext';
+import { buildAlertSeed, eventWindow } from '../api/agentContext';
 import { runQuery } from '../api/cribl';
 import { usePageLoad } from '@criblio/app-utils/page-load';
 import { useAlertHistory } from '../hooks/useAlertHistory';
@@ -324,6 +324,7 @@ export default function AlertsPage() {
                             service: inc.service,
                             signalType: inc.signalType,
                             errorRate: inc.errorRate,
+                            ...eventWindow(...(timelineSelection ?? [inc.startTime, inc.endTime] as const)),
                           })}
                           title={`Investigate ${inc.service}`}
                         />

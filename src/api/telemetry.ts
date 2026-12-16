@@ -1,6 +1,20 @@
 import { kqlBracketField, kqlFieldKey } from './kqlSafety';
 import { relativeTimeMs } from '@criblio/app-utils/time';
-import type { JaegerTrace } from './types';
+import type { JaegerTrace, OperationSummary } from './types';
+
+// Keep probes in health statistics, but don't use one as the example
+// customer request for a whole service. Explicit operation drills are separate.
+export const PROBE_OPERATION_PATTERN = '^((get|head|options) +)?/?(actuator/)?(metrics|prometheus|healthz?|healthcheck|readyz?|livez?|readiness|liveness)([/?#]|$)';
+const probeOperation = new RegExp(PROBE_OPERATION_PATTERN, 'i');
+export function isProbeOperation(name: string) {
+  return probeOperation.test(name.trim());
+}
+
+export function preferredApplicationOperation(operations: OperationSummary[]) {
+  return operations.filter(op => op.requests > 0 && op.operation && op.operation.length <= 180 &&
+    !/[\r\n]/.test(op.operation) && !isProbeOperation(op.operation))
+    .sort((a, b) => b.errors - a.errors || b.p95Us - a.p95Us || b.requests - a.requests)[0]?.operation;
+}
 
 // Only semantic conventions have global aliases. Keep the observed spellings
 // intact for exact filtering, including when two SDKs emit different names.

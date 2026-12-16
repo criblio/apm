@@ -36,6 +36,7 @@ import { entityColor } from '@criblio/app-utils/viz';
 import { useRangeParam } from '@criblio/app-utils/url-state';
 import DeltaChip from '../components/DeltaChip';
 import InvestigateButton from '../components/InvestigateButton';
+import { preferredApplicationOperation } from '../api/telemetry';
 import type { InvestigationSeed } from '../api/agentContext';
 import type {
   ServiceSummary,
@@ -423,6 +424,7 @@ function buildServiceSeed(
   return {
     question,
     service: serviceName,
+    serviceReview: { preferredOperation: preferredApplicationOperation(operations) },
     knownSignals: signals,
     earliest: range,
     latest: 'now',
@@ -888,15 +890,8 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
     const arr = [...operations];
     const { key, dir } = opSort;
     arr.sort((a, b) => {
-      let av: number | string = 0;
-      let bv: number | string = 0;
-      if (key === 'operation') {
-        av = a.operation;
-        bv = b.operation;
-      } else {
-        av = a[key] ?? 0;
-        bv = b[key] ?? 0;
-      }
+      const av = a[key] ?? 0;
+      const bv = b[key] ?? 0;
       if (av < bv) return dir === 'asc' ? -1 : 1;
       if (av > bv) return dir === 'asc' ? 1 : -1;
       return 0;

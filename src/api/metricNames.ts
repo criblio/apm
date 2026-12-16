@@ -162,8 +162,9 @@ export function promOpLatencyGauge(q: number, range?: string, svc?: string): str
   return `avg(avg_over_time(${METRIC_OP_LATENCY_MS}${sel}[${w(range)}])) by ${by}`;
 }
 /** Edge (parent→child) latency percentile gauge (ms). */
-export function promEdgeLatencyGauge(q: number, range?: string): string {
-  return `avg(avg_over_time(${METRIC_EDGE_LATENCY_MS}{quantile="${QLABEL[q]}"}[${w(range)}])) by (parent, child)`;
+export function promEdgeLatencyGauge(q: number, range?: string, parent?: string): string {
+  const filter = parent ? `parent="${promLabelValue(parent)}",` : '';
+  return `avg(avg_over_time(${METRIC_EDGE_LATENCY_MS}{${filter}quantile="${QLABEL[q]}"}[${w(range)}])) by (parent, child)`;
 }
 /** Messaging edge latency percentile gauge (ms). */
 export function promMessagingLatencyGauge(q: number, range?: string): string {
@@ -218,8 +219,9 @@ export function promStatusClassSeries(bucket: string): string {
 
 // ── Dependency edge reads — System Architecture ──────────────────────
 /** Edge calls AND errors per (parent, child, outcome) in one query. */
-export function promEdgeReqErr(range?: string): string {
-  return `sum(sum_over_time(${METRIC_EDGE_CALLS_TOTAL}[${w(range)}])) by (parent, child, outcome)`;
+export function promEdgeReqErr(range?: string, parent?: string): string {
+  const filter = parent ? `{parent="${promLabelValue(parent)}"}` : '';
+  return `sum(sum_over_time(${METRIC_EDGE_CALLS_TOTAL}${filter}[${w(range)}])) by (parent, child, outcome)`;
 }
 export function promEdgeCalls(range?: string): string {
   return `sum(sum_over_time(${METRIC_EDGE_CALLS_TOTAL}[${w(range)}])) by (parent, child)`;

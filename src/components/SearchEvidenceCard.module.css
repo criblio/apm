@@ -1,0 +1,38 @@
+.card {
+  padding: token('spacing.md');
+  border: 1px solid token('color.border.neutral.subtle');
+  background: token('color.background.panel.solid');
+  color: token('color.foreground.default');
+  border-radius: token('radius.lg');
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: token('spacing.sm');
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.header { display: flex; align-items: center; gap: token('spacing.md'); flex-wrap: wrap; }
+.header strong { font-size: 13px; font-weight: 600; }
+.header button { margin-inline-start: auto; }
+.muted { color: token('color.foreground.subtle'); }
+.error { color: token('color.foreground.danger.default'); font-weight: 600; }
+.scroll { overflow: auto; max-height: 320px; }
+.scroll :is(td, th) {
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  padding: token('spacing.xs') token('spacing.sm');
+}
+.scroll code { font-size: 11px; }
+.number { display: block; text-align: end; }
+.card summary { cursor: pointer; color: token('color.foreground.accent.default'); width: fit-content; }
+.card pre {
+  padding: token('spacing.sm');
+  border-radius: token('radius.md');
+  background: token('color.background.neutral.subtle');
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: token('spacing.sm') 0 0;
+  max-height: 200px;
+  overflow: auto;
+}

@@ -32,8 +32,10 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   `npm run security:static`, `npm run package` and `npm run inspect:pack`
   for release changes. Validate UI through Playwright in a test workspace.
   Include constrained access, empty data, and interrupted requests.
-- The package requires empty external proxies and three GET policies. See
-  [investigation retirement](server-side-investigations.md) for upgrades.
+- The package requires empty external proxies and three app-wide GET grants.
+  Inspect [agent permissions](server-side-investigations.md) separately.
+  Keep the agent definition in `config/agents/apm/` so the SDK packages
+  it with the existing installation.
 
 ## Updating the scaffold
 

@@ -17,12 +17,15 @@
  *     waterfall.
  */
 import { useCallback, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Alert, Breadcrumb, Breadcrumbs, PageHeader, ToggleButtonGroup } from '@capra/core';
 import {
   InvestigatorChat,
 } from '@criblio/app-utils/investigator';
 import MetricsToolCard from '@criblio/app-utils/investigator/metrics-tool-card';
-import { getCurrentDataset } from '@criblio/app-utils/dataset';
+import { getCurrentDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
+import { useStore } from '@criblio/app-utils/store';
+import { areInvestigations } from '../api/appSettings';
 import { useServerInvestigations } from '../hooks/useServerInvestigations';
 // Side effect: pins the analytics surface tag ('criblApmInvestigation')
 // before the shell runs its first loop.
@@ -43,8 +46,11 @@ import {
   type RunSearchUi,
   type ToolResultUi,
 } from '../api/agentTools';
+import SearchEvidenceCard from '../components/SearchEvidenceCard';
 import SpanTree from '../components/SpanTree';
+import ServerInvestigator from '../components/ServerInvestigator';
 import { summarizeTrace, toJaegerTraces } from '../api/transform';
+import { traceEvidence } from '../api/serverEvidence';
 import s from './InvestigatePage.module.css';
 
 const EMPTY_SUGGESTIONS: string[] = [
@@ -99,25 +105,26 @@ function renderApmToolCard(
 ) {
   if (ui.kind === 'trace') return <TraceCard ui={ui as RenderTraceUi} />;
   if (ui.kind === 'metrics') return <MetricsToolCard ui={ui as MetricsQueryUi} />;
-  if (ui.kind === 'search') {
-    const search = ui as RunSearchUi;
-    const completeSpanRows = search.rows.length > 0 && search.rows.every((row) =>
-      typeof row.trace_id === 'string' &&
-      typeof row.span_id === 'string' &&
-      typeof row.name === 'string' &&
-      typeof row.service_name === 'string' &&
-      Number.isFinite(Number(row.start_time_unix_nano)) &&
-      Number.isFinite(Number(row.end_time_unix_nano)),
-    );
-    const traces = completeSpanRows ? toJaegerTraces(search.rows) : [];
+  const path = traceEvidence(ui);
+  if (path) {
+    const traces = toJaegerTraces(path.spans);
     if (traces.length === 1 && traces[0].spans.length > 0) {
+      if (path.related) traces[0].warnings = [
+        ...(traces[0].warnings ?? []),
+        `${path.related} related record${path.related === 1 ? '' : 's'} without span timings omitted.`,
+      ];
       return <TraceCard ui={{
         kind: 'trace',
         traceId: traces[0].traceID,
-        description: search.description ?? 'Representative trace',
+        description: path.description ?? 'Representative trace',
         trace: traces[0],
       }} />;
     }
+  }
+  if (ui.kind === 'search' && !ui.error && Array.isArray(ui.rows) && ui.rows.length &&
+      (ui.description === 'Search evidence' || ui.description === 'Request path' ||
+       ui.rows.some(row => row._time != null || row.duration_ms != null))) {
+    return <SearchEvidenceCard ui={ui as RunSearchUi} />;
   }
   return null;
 }
@@ -130,15 +137,21 @@ interface LocationState {
 export default function InvestigatePage() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { sessionId } = useParams();
   const provider = useServerInvestigations();
   const state = location.state as LocationState | null;
-  const seed = state?.seed;
+  const seed = sessionId ? undefined : state?.seed;
+  const enabled = useStore(areInvestigations);
+  const failed = useDatasetLoadError();
+  const [copilot, setCopilot] = useState(false);
+  const server = enabled === true && (!copilot || !!sessionId);
   // Clear the seed from location state once the shell consumes it
   // so a reload doesn't re-fire the same investigation.
   const handleSeedConsumed = useCallback(() => {
     navigate(location.pathname, { replace: true, state: {} });
   }, [navigate, location.pathname]);
 
+  if (enabled === null && !failed) return <div role="status">Loading investigation settings…</div>;
   if (provider) {
     const View = provider.View;
     return <View seed={seed} onSeedConsumed={handleSeedConsumed}
@@ -146,22 +159,47 @@ export default function InvestigatePage() {
   }
 
   return (
-    <InvestigatorChat<InvestigationSeed>
-      seed={seed}
-      title="Copilot Investigation"
-      subtitle="AI-assisted root-cause analysis on Cribl APM data"
-      emptyStateTitle="Cribl APM Copilot"
-      emptyStateHint="Ask a question about your services, traces, logs, or metrics — or start from one of these:"
-      emptyStateSuggestions={EMPTY_SUGGESTIONS}
-      buildSeedPrompt={buildSeedPrompt}
-      enrichSeed={enrichSeed}
-      toolDefinitions={APM_TOOL_DEFINITIONS}
-      buildContext={buildContext}
-      executeToolCall={executeToolCall}
-      requiresApproval={requiresApproval}
-      renderToolCard={renderApmToolCard}
-      onSeedConsumed={handleSeedConsumed}
-    />
+    <div className={s.workspace}>
+      <PageHeader
+        breadcrumbs={<Breadcrumbs><Breadcrumb>Investigations</Breadcrumb></Breadcrumbs>}
+        actions={enabled &&
+          <ToggleButtonGroup
+            aria-label="Investigation mode"
+            selectionMode="single"
+            disallowEmptySelection
+            selectedKeys={new Set([server ? 'server' : 'copilot'])}
+            onSelectionChange={keys => {
+              const browser = [...keys][0] === 'copilot';
+              if (browser && sessionId) navigate('/investigate', { replace: true });
+              setCopilot(browser);
+            }}
+            items={[{ key: 'copilot', text: 'Copilot' }, { key: 'server', text: 'Server' }]}
+          />
+        }
+      />
+      {sessionId && !enabled && <Alert appearance="warning" layout="section">
+        This link needs server investigations. Check APM Configuration and reload the link.
+      </Alert>}
+      {server && <ServerInvestigator renderToolCard={renderApmToolCard} seed={seed} onSeedConsumed={handleSeedConsumed} />}
+      <div hidden={server} className={s.browser}>
+        <InvestigatorChat<InvestigationSeed>
+          seed={enabled || failed ? undefined : seed}
+          title="Copilot Investigation"
+          subtitle="AI-assisted root-cause analysis on Cribl APM data"
+          emptyStateTitle="Cribl APM Copilot"
+          emptyStateHint="Ask a question about your services, traces, logs, or metrics — or start from one of these:"
+          emptyStateSuggestions={EMPTY_SUGGESTIONS}
+          buildSeedPrompt={buildSeedPrompt}
+          enrichSeed={enrichSeed}
+          toolDefinitions={APM_TOOL_DEFINITIONS}
+          buildContext={buildContext}
+          executeToolCall={executeToolCall}
+          requiresApproval={requiresApproval}
+          renderToolCard={renderApmToolCard}
+          onSeedConsumed={handleSeedConsumed}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -184,9 +222,10 @@ function TraceCard({ ui }: { ui: RenderTraceUi }) {
             {ui.trace && (() => {
               const summary = summarizeTrace(ui.trace);
               const durMs = (summary.duration / 1000).toFixed(1);
-              return ` · ${summary.spanCount} spans · ${durMs}ms · ${summary.errorCount} errors`;
+              return ` · ${summary.spanCount} spans · ${durMs}ms · ${summary.errorCount} error${summary.errorCount === 1 ? '' : 's'}`;
             })()}
           </div>
+          {ui.trace?.warnings?.length ? <div className={s.toolCallMeta}>{ui.trace.warnings.join(' ')}</div> : null}
         </div>
       </div>
       {ui.error && <div className={s.toolResultError}>{ui.error}</div>}

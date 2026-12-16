@@ -33,7 +33,7 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   Check App Settings → Permissions when diagnosing a 403. Show the failed
   action and recovery path while keeping unrelated panels usable.
   `getCriblUser()` provides identity only.
-- Inspection and deployment enforce this exact set with `--only-get-paths`.
+- Inspection and deployment enforce this exact app-wide set with `--only-get-paths`.
   Grants can expose unrelated query definitions and data from any dataset.
   The selected dataset does not limit permissions. Track narrower access
   under SEARCH-17151 and SEARCH-17152. Keep `default_search` literal.
@@ -46,8 +46,19 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   APM's provisioned Search jobs are separate from backend function schedules.
 - Use host fetch for both Cribl and external HTTPS calls. Despite the generic
   pass-through note below, external API calls go through Cribl's proxy.
-  APM enforces empty external proxies. Server investigations are disabled.
-  Keep the provider hook disconnected until the ARE integration is reviewed.
+  APM enforces empty external proxies. The [embedded Investigator](docs/server-side-investigations.md)
+  declares its own Search grants under `config/agents/apm/`. Keep job writes
+  out of the app-wide policy. The agent's GET on `/m/default_search/search/query`
+  permits more than metrics. Keep instructions scoped to PromQL with
+  `searchJobSource=metrics`. Review the agent instructions, policy and
+  `embeddedAgent.test.ts` together. Server mode uses the signed-in member's
+  host fetch after installation opt-in. Start only on explicit submit or an
+  Investigate click. Share the telemetry preamble and preserve the source
+  window. Auto-approve only individually verified, bounded Search jobs on
+  the current dataset in the open session. Never enable session-wide
+  approval, approve a deletion or replay an ambiguous write.
+  Keep automatic alert triggers and incident correlation disconnected until
+  backend authorization, ownership and linking are validated.
 - KV is shared within the app. Namespace personal preferences with the
   member ID. Read text, validate parsed data and finish hydration before
   saving defaults. Distinguish missing keys from failed reads. Write each
