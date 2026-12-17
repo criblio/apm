@@ -42,3 +42,60 @@ agents or adding a dependency to the alert path.
   are needed. Check the backend result once fresh inputs are available.
   Unknown outcomes, unobserved fires and missing membership are coverage
   gaps. Do not retire the writer on the strength of healthy rows alone.
+
+## Installed 0.21.2
+
+[CI passed](https://github.com/criblio/apm/actions/runs/50159707944).
+On 17 December UTC the first scheduled invocation at 21:22 preceded the
+first populated projection and returned `invalid`. The 21:25 projection
+finished in 24 seconds. Its 55 rows covered 17 alerts from 21:21,
+20 memberships from 21:24 and 18 edges. All 17 decisions matched. Six
+of seven incidents matched. One closed incident lacked a member health
+row. There were no fresh fires to assess attachment.
+
+At 21:27 the app read the saved definition successfully (200) but the
+cached query GET was forbidden (403). Direct invocation reproduced the
+failure. Job metadata confirmed `isPrivate: true`. The operator can read
+the cache. The response gave no more specific authorization reason.
+The [Search sharing guide](https://docs.cribl.io/search/sharing/) explains
+how changing scheduled results access exposes subsequent results to all
+Search members. The [app policy guide](https://docs.cribl.io/apps/builder-guide/)
+documents exact paths and child paths. We found no documented way to
+isolate just the changing job IDs with a prefix rule. Do not assume a
+broader route grant overrides Search ownership.
+
+The installed historical tests used two new Server sessions and the
+same windows as the initial benchmark. Both showed the Charge span.
+Both diagnosed the right condition and gave exact counts (0/544,
+252/494). All four initial cases failed at least one strict check.
+
+| Engine | Control | Fault |
+|---|---|---|
+| Server | 62 s, eight measurements, correct label in headline only | 47 s, seven usable measurements. The model dropped the range in the last p95 selector. The UI reported a gap. |
+| Copilot | First attempt had no report after 337 s. A 44 s retry had correct counts and trace, four instant cards and no stepped charts. | 66 s, correct counts and trace, six instant cards and no stepped charts. |
+
+## 0.21.3 follow-up
+
+- Copilot receives the same eight measurement definitions. Server gets
+  the complete encoded GET paths. The benchmark distinguishes diagnosis
+  from the requested conclusion label. A contradictory label, a missing
+  format, instant-only charts or incomplete evidence still fails.
+- Stop the failing comparison timer. Keep the manual endpoint and the
+  scheduled Search projection. The lifecycle timer and KQL writer remain
+  active. Do not change permissions or publish any results.
+- An authorized operator can run the same definition checks and decoder
+  against the private projection using the following command.
+
+```sh
+node --env-file=.env --import tsx eval/replay.ts --cached
+```
+
+  Only counts and evaluation time leave the reader. A partial result or
+  disagreement returns a nonzero status. The distinct 21:31 evaluation
+  reproduced the 17/17 and 6/7 results. Never add repeated samples of
+  the same evaluation to coverage. An operator result does not validate
+  the identity used by a scheduled backend.
+- Require a supported way for the app to read the specific private results
+  before enabling the timer. Verify the actual app identity, fresh output,
+  a cross-window incident attachment with real topology, stale data and
+  recovery before considering a handoff. Keep only one writer.

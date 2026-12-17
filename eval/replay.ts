@@ -1,5 +1,7 @@
 // Standalone, bounded read. No provisioning, injections, closures or agent calls.
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
+import { createNodeHttpClient } from '@criblio/app-utils/provisioner';
+import { compareCached } from '../backend/compareDecisions.js';
 import { kqlDatasetId } from '@criblio/app-utils/kql';
 import { readSettings } from '../scripts/readSettings.js';
 import { DEFAULT_DATASET } from '../src/datasetDefault.js';
@@ -32,6 +34,14 @@ async function preview() {
 
 async function main() {
   const [from, to, focus] = process.argv.slice(2);
+  if (from === '--cached') {
+    const http = await createNodeHttpClient(criblCredentialsFromEnv());
+    const report = await compareCached(path => http.get(path));
+    console.log(JSON.stringify({ identity: 'operator', ...report }));
+    if (!('alerts' in report) || report.state !== 'compared' || !report.alerts?.matched ||
+        report.alerts.different || report.incidents.different || report.correlation.different) process.exitCode = 1;
+    return;
+  }
   if (from === '--preview') return preview();
   const start = Date.parse(from) / 1000;
   const end = Date.parse(to) / 1000;

@@ -2,7 +2,5 @@
 apmLifecycle:
   endpoint: lifecycleStatus
   cronSchedule: '*/15 * * * *'
-# Allow the five-minute cached projection two minutes to finish.
-apmDecisionComparison:
-  endpoint: compareDecisions
-  cronSchedule: '2-59/5 * * * *'
+# compareDecisions remains manual. The app cannot read operator-owned
+# private results. Do not schedule repeated 403s or publish results implicitly.

@@ -1,6 +1,11 @@
 # Comparing Search and TypeScript decisions
 
-**0.21.2 branch proposal.** This is a local, offline test of the first
+**Deployment update.** [Staging results and operator replay](2026-12-17-parity-deployment.md)
+cover the installed 0.21.2 and the 0.21.3 change to manual comparison.
+The schedule discussed below was tested on 0.21.2 and denied access to
+private results.
+
+**Original 0.21.2 branch proposal.** This is a local, offline test of the first
 migration step. No staging upgrade, PR, alert cutover, automatic repair or
 agent dispatch is part of this branch. The installed 0.21.1 has one HTTP
 endpoint and two lifecycle hooks. The candidate adds one HTTP endpoint.

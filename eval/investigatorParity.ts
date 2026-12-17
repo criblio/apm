@@ -3,6 +3,7 @@ import type { FrameLocator, Page } from '@playwright/test';
 // An operation-specific benchmark. This must not add demo identifiers to
 // the Investigator itself, or include the expected operation in the prompt.
 interface Evidence {
+  headline?: string;
   conclusion: string;
   findings: string;
   partial: boolean;
@@ -12,8 +13,14 @@ interface Evidence {
 
 export function assessPayment(e: Evidence, period: 'fault' | 'control', start: number,
   reference: { requests: number; errors: number }) {
-  const verdict = e.conclusion.trim().match(/^(healthy|degraded|unknown)\b/i)?.[1]?.toLowerCase() ?? 'missing';
+  // Score the diagnosis separately from the requested conclusion format.
+  // Never rescue an explicit contradictory verdict with the other field.
+  const label = (s = '') => s.trim().match(/^(healthy|degraded|unknown)\b/i)?.[1]?.toLowerCase();
+  const conclusion = label(e.conclusion);
+  const headline = label(e.headline);
+  const verdict = headline && conclusion && headline !== conclusion ? 'conflict' : conclusion ?? headline ?? 'missing';
   const correct = verdict === (period === 'fault' ? 'degraded' : 'healthy');
+  const conclusionFormat = !!conclusion;
   const operation = /\bcharge\b/i.test(e.findings);
   // This measures *visible trend charts*. Instant values without time labels
   // cannot prove a chart was rendered for the selected window.
@@ -36,9 +43,9 @@ export function assessPayment(e: Evidence, period: 'fault' | 'control', start: n
   const rate = [...text.matchAll(/(\d+(?:\.\d+)?)\s*%/g)]
     .some(m => Math.abs(Number(m[1]) - 100 * k / n) <= 1);
   return {
-    verdict, correct, operation, totals, rate, baseline, requests, p95, waterfall, partial: e.partial,
+    verdict, correct, conclusionFormat, operation, totals, rate, baseline, requests, p95, waterfall, partial: e.partial,
     metricCards: e.metrics.length, populated: e.metrics.filter(m => m.populated).length,
-    traces: e.traces.length, pass: correct && totals && operation && baseline && requests && p95 && waterfall && !e.partial,
+    traces: e.traces.length, pass: correct && conclusionFormat && totals && operation && baseline && requests && p95 && waterfall && !e.partial,
   };
 }
 
@@ -48,6 +55,7 @@ export function readPaymentEvidence(root: FrameLocator | Page) {
     const report = Array.from(body.querySelectorAll<HTMLElement>('[class$="__summaryCard"]'))
       .filter(el => el.getClientRects().length).at(-1);
     return {
+      headline: report?.closest('article')?.querySelector('h2')?.innerText,
       conclusion: report?.querySelector<HTMLElement>('[class$="__summaryConclusion"] > div:nth-child(2)')?.innerText ?? '',
       findings: report?.innerText ?? '',
       partial: document.body.innerText.includes('Partial investigation.'),

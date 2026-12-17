@@ -1,8 +1,9 @@
+import { serviceMetricPlan } from '../serviceMetricPlan';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSeedPrompt, buildTelemetryPreamble, eventWindow } from '../agentContext';
 import { setMetricsRead } from '../metricsRead';
 import { setCurrentDataset } from '@criblio/app-utils/dataset';
-import { decideApproval, interruptAnswer, listSessions, parseReport, sendFollowUp, serviceMetricPlan, sessionResult, startSession, waitForReport } from '../serverInvestigator';
+import { decideApproval, interruptAnswer, listSessions, parseReport, sendFollowUp, sessionResult, startSession, waitForReport } from '../serverInvestigator';
 
 const report = {
   headline: 'No change', conclusion: 'Rates are stable.', confidence: 'medium',
@@ -66,6 +67,34 @@ describe('manual APM server sessions', () => {
       expect(message.metricsRead).toBe(false);
       expect(message).not.toHaveProperty('metricPlan');
     } finally { setMetricsRead(true); }
+  });
+
+  it('supplies the same trends and instant selectors to Copilot and ARE without transcribing query parameters', async () => {
+    mockApi(Response.json({ dataset: 'my_spans', areInvestigations: true }),
+      Response.json({ items: [{ sessionId: 'one' }] }, { status: 202 }));
+    setCurrentDataset('my_spans');
+    const seed = { service: 'a+b & "east"', question: 'Compare', earliest: '1797524700', latest: '1797525600', serviceReview: {} };
+    const result = await startSession('my_spans', seed.question, new AbortController().signal, seed);
+    const sent = JSON.parse(result.message!).metricPlan;
+    const plan = serviceMetricPlan(seed.service, seed.earliest, seed.latest)!;
+    expect(buildSeedPrompt(seed)).toContain(JSON.stringify(plan));
+    for (const key of ['current', 'totals', 'baseline'] as const) {
+      const group = plan[key];
+      const decoded = sent[key].paths.map((path: string) => {
+        const [base, search] = path.split('?');
+        expect(base).toBe('/m/default_search/search/query');
+        const params = new URLSearchParams(search);
+        const query = params.get('query');
+        params.delete('query');
+        expect(Object.fromEntries(params)).toEqual({ earliest: group.earliest, latest: group.latest,
+          searchJobSource: 'metrics', ...(key === 'current' ? { step: '60' } : {}) });
+        return query;
+      });
+      expect(decoded).toEqual(group.queries);
+    }
+    expect(new URLSearchParams(sent.baseline.paths[1].split('?')[1]).get('query')).toContain('[900s]');
+    setMetricsRead(false);
+    try { expect(buildSeedPrompt(seed)).not.toContain(JSON.stringify(plan)); } finally { setMetricsRead(true); }
   });
 
   it('preserves a six-hour service range and its baseline in the RED and dependency selectors', () => {

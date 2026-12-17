@@ -70,8 +70,8 @@ for (const period of ['control', 'fault'] as const) {
             const msg = JSON.parse(req.postDataJSON().message);
             valid = msg.service === seed.service && msg.question === question && msg.datasetId === dataset &&
               msg.earliest === earliest && msg.latest === latest && !!msg.serviceReview &&
-              msg.metricPlan?.current.queries.length === 4 && msg.metricPlan?.totals?.queries.length === 2 &&
-              msg.metricPlan?.baseline.queries.length === 2;
+              msg.metricPlan?.current?.paths?.length === 4 && msg.metricPlan?.totals?.paths?.length === 2 &&
+              msg.metricPlan?.baseline?.paths?.length === 2;
             if (valid && !dry) {
               counts.starts++;
               const receipt = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
@@ -114,6 +114,12 @@ for (const period of ['control', 'fault'] as const) {
         counts.blocked++;
         return route.abort();
       });
+      const modelHttp: number[] = [];
+      let clientErrors = 0;
+      page.on('response', response => {
+        if (armed && /\/ai\/q\/agents\/local_search/.test(response.url())) modelHttp.push(response.status());
+      });
+      page.on('pageerror', () => { if (armed) clientErrors++; });
       const began = Date.now();
       await gotoApm(page, '/compare');
       await root.getByPlaceholder('trace id').first().waitFor({ timeout: 25_000 });
@@ -142,7 +148,21 @@ for (const period of ['control', 'fault'] as const) {
       const summary = root.locator('[class$="__summaryCard"]:visible').last();
       // A failed tool card may be followed by a successful investigation.
       const terminal = root.locator('[class$="__errorBanner"]:visible').first();
-      await summary.or(terminal).first().waitFor({ timeout: 320_000 }).catch(() => {});
+      const held = root.getByRole('button', { name: /^(Run Query|Check again)$/ }).first();
+      await summary.or(terminal).or(held).first().waitFor({ timeout: 320_000 }).catch(() => {});
+      if (!await summary.isVisible()) {
+        // Diagnose stalls without retaining prompts, telemetry or response bodies.
+        const flags = await root.locator('body').evaluate(body => ({
+          thinking: document.body.innerText.includes('Thinking…'),
+          authFailure: /token has expired|sign in again/i.test(document.body.innerText),
+          timedOut: /timed out|timeout/i.test(document.body.innerText),
+          limited: /rate limit|quota|too many requests/i.test(document.body.innerText),
+          network: /network error|failed to fetch/i.test(document.body.innerText),
+          paused: /automatic updates paused/i.test(document.body.innerText),
+          assistantMessages: body.querySelectorAll('[class$="__assistantMessage"]').length,
+        }));
+        console.log({ modelHttp, clientErrors, ...flags, held: await held.isVisible(), banner: await terminal.isVisible() });
+      }
       const evidence = await readPaymentEvidence(root);
       const score = assessPayment(evidence, period, start, reference);
       const charts = evidence.metrics.map(m => ({ scoped: m.query.includes('payment'), current: m.text.includes(earliest) && m.text.includes(latest),

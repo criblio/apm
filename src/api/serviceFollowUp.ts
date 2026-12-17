@@ -1,7 +1,8 @@
 import { getCurrentDataset } from '@criblio/app-utils/dataset';
 import type { InvestigatorToolCallEntry } from '@criblio/app-utils/investigator';
 import { executeToolCall, type RunSearchUi } from './agentTools';
-import { metricReads, serviceMetricPlan, verifyScope, type ReviewGaps } from './serverInvestigator';
+import { metricReads, serviceMetricPlan } from './serviceMetricPlan';
+import { verifyScope, type ReviewGaps } from './serverInvestigator';
 import { traceEvidence, toolEntry } from './serverEvidence';
 import { getMetricsRead } from './metricsRead';
 import { currentQuerySignal } from './queryGeneration';

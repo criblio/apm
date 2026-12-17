@@ -505,7 +505,8 @@ test('the unedited six-hour Service Detail action requires metrics and an applic
   await main.getByRole('button', { name: 'Load missing evidence' }).click();
   await expect(main.getByText(/Trace: Request path/)).toBeVisible();
   await expect(main.getByText(/Reached the 25-row limit/)).toBeVisible();
-  expect(queries.slice(before.metrics)).toEqual([...seed.metricPlan.current.queries, ...seed.metricPlan.totals.queries, ...seed.metricPlan.baseline.queries]);
+  expect(queries.slice(before.metrics)).toEqual([...seed.metricPlan.current.paths, ...seed.metricPlan.totals.paths, ...seed.metricPlan.baseline.paths]
+    .map((path: string) => new URLSearchParams(path.split('?')[1]).get('query')));
   const searches = [...jobs.values()].slice(before.jobs);
   expect(searches).toHaveLength(2);
   expect(searches[0]).toContain('name == "POST /purchase"');
@@ -552,7 +553,7 @@ test('Investigate starts one server session for the clicked service and selected
     earliest: '-15m', latest: 'now', knownSignals: expect.any(Array),
   });
   expect(request.metricPlan.current).toMatchObject({ earliest: '-15m', latest: 'now' });
-  expect(request.metricPlan.current.queries[0]).toContain('svc="checkout"');
+  expect(new URLSearchParams(request.metricPlan.current.paths[0].split('?')[1]).get('query')).toContain('svc="checkout"');
   expect(request.metricPlan.baseline).toMatchObject({ earliest: '-1800s', latest: '-15m' });
   expect(request.preamble).toContain("tostring(resource.attributes['service.name'])");
   await expect(main).toContainText(request.question);

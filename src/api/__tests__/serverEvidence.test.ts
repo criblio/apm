@@ -1,6 +1,7 @@
+import { serviceMetricPlan } from '../serviceMetricPlan';
 import { describe, expect, it, vi } from 'vitest';
 import { serverEvidence, traceEvidence } from '../serverEvidence';
-import { reviewGaps, serviceMetricPlan } from '../serverInvestigator';
+import { reviewGaps } from '../serverInvestigator';
 
 const jobs = '/m/default_search/search/jobs';
 const query = 'dataset="spans" | project service_name, name, trace_id, span_id, parent_span_id, start_time_unix_nano, end_time_unix_nano, status_code | limit 25';

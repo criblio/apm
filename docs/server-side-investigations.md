@@ -189,7 +189,9 @@ The [instructions](../config/agents/apm/agent.md) require a single JSON
 report with `headline`, `conclusion`, `evidence`, `confidence`, `gaps` and
 `nextSteps`. Each finding cites its source and window. Missing fields,
 incomplete results or denied access must be reported as gaps. The agent
-uses four operation and dependency trends for timing. Two instant reads
+uses the same service plan as Copilot. APM builds the full encoded
+metrics paths for Server, including selectors and window lengths.
+Four operation and dependency trends show timing. Two instant reads
 per window measure requests by operation and outcome and the mean of
 the reported operation p95 gauges. Summing points on a chart can include
 data outside the window. Earlier six-read reports keep their original checks. APM's `metricsRead: false` setting tells it to skip metrics.

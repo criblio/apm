@@ -76,7 +76,7 @@ describe('paired Investigator scoring', () => {
     findings: 'Charge failed on 252 of 494 requests (51%) vs the preceding baseline.',
     traces: [{ spans: 40, payment: true }],
   };
-  const score = (input: typeof good) => assessPayment(input, 'fault', t, { requests: 494, errors: 252 });
+  const score = (input: typeof good & { headline?: string }) => assessPayment(input, 'fault', t, { requests: 494, errors: 252 });
   it('requires the requested trace, trends and measured denominator with a correct judgment', () => {
     expect(score(good)).toMatchObject({ pass: true, totals: true, rate: true });
     for (const patch of [
@@ -85,6 +85,12 @@ describe('paired Investigator scoring', () => {
       { metrics: metrics.map(m => ({ ...m, text: 'unrelated window' })) },
       { metrics: metrics.map(m => ({ ...m, text: t + ' → ' + (t + 900) })) },
     ]) expect(score({ ...good, ...patch }).pass).toBe(false);
+  });
+  it('distinguishes a correct headline from a missing or conflicting conclusion label', () => {
+    expect(score({ ...good, headline: 'DEGRADED — orders', conclusion: 'Elevated errors' }))
+      .toMatchObject({ correct: true, conclusionFormat: false, pass: false });
+    expect(score({ ...good, headline: 'HEALTHY — orders' }))
+      .toMatchObject({ verdict: 'conflict', correct: false, pass: false });
   });
   it('rejects a plausible healthy answer that summed the first out-of-window bucket', () => {
     const control = (n: number) => assessPayment({ ...good, conclusion: 'Healthy',

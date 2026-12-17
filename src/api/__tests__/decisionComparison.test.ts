@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-import { compareResult, onRequest } from '../../../backend/compareDecisions';
+import { compareCached, compareResult, onRequest } from '../../../backend/compareDecisions';
 import { compareDecisions } from '../../../backend/compare';
 import { correlateFire, evaluateAlert, foldIncident, type MemberState, type Observation } from '../../../backend/decisions';
 import { decisionInputs, maxRows, sources } from '../decisionInputs';
@@ -217,6 +217,17 @@ describe('replay and scheduled endpoint', () => {
       ['/api/v1/m/default_search/search/query?queryId=criblapm__decision_inputs&force=false&offset=0&limit=1001', 'GET'],
     ]);
     expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toContain(service);
+  });
+
+  it('checks the same fixed projection for an operator replay, including empty JSON pages', async () => {
+    const get = vi.fn().mockResolvedValueOnce({ items: [decisionInputs] }).mockResolvedValueOnce(ndjson());
+    expect(await compareCached(get)).toEqual(compareResult(ndjson(), now));
+    expect(get.mock.calls.map(([path]) => path)).toEqual([
+      '/m/default_search/search/saved/criblapm__decision_inputs',
+      '/m/default_search/search/query?queryId=criblapm__decision_inputs&force=false&offset=0&limit=1001',
+    ]);
+    get.mockResolvedValueOnce({ items: [decisionInputs] }).mockResolvedValueOnce(JSON.parse(ndjson([])));
+    expect(await compareCached(get)).toEqual({ state: 'empty' });
   });
 
   it('stops before an unverified query and redacts denials and transport errors', async () => {

@@ -4,7 +4,7 @@ import { decisionInputs, maxRows } from '../src/api/decisionInputs.js';
 import { compareDecisions } from './compare.js';
 
 const id = decisionInputs.id;
-const path = '/api/v1/m/default_search/search/query?queryId=' + id +
+const path = '/m/default_search/search/query?queryId=' + id +
   '&force=false&offset=0&limit=' + (maxRows + 1);
 const maxAgeMs = 10 * 60_000;
 
@@ -28,29 +28,36 @@ export function compareResult(body: string, now: number) {
   }
 }
 
-async function compareCached() {
+// Both transports use the same fixed paths, definition check and decoder.
+// A successful operator replay says nothing about the app identity's access.
+export async function compareCached(get: (path: string) => Promise<unknown>) {
   // An unscheduled queryId can start a job. Verify the fixed scheduled
   // projection before reading it. Never fall back to force or inline KQL.
-  const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-    ? AbortSignal.timeout(12_000) : undefined;
-  const saved = await createBackendHttpClient({ signal }).get(savedSearchesPath(id)) as {
+  const saved = await get(savedSearchesPath(id)) as {
     items?: SavedSearchRow[];
   };
   if (!Array.isArray(saved?.items) || saved.items.length !== 1 ||
       saved.items[0]?.id !== id || !isSameAsPlan(decisionInputs, saved.items[0])) {
     return { state: 'unprovisioned' };
   }
-  const response = await fetch(path, { method: 'GET', signal });
-  if (!response.ok) throw new BackendRequestError(response.status, null);
-  return compareResult(await response.text(), Date.now());
+  const result = await get(path);
+  // The Node transport decodes a single JSON line when the page is empty.
+  return compareResult(typeof result === 'string' ? result : JSON.stringify(result), Date.now());
 }
 
-// Both scheduler and members can invoke this endpoint. No body parameters,
-// stored decisions, query text, telemetry, session writes or side effects.
+// Ignore input and return counts only. Never persist decisions or start a session.
 export async function onRequest(request: Request) {
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   try {
-    const report = await compareCached();
+    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(12_000) : undefined;
+    const client = createBackendHttpClient({ signal });
+    const report = await compareCached(async route => {
+      if (route !== path) return client.get(route);
+      const response = await fetch('/api/v1' + route, { method: 'GET', signal });
+      if (!response.ok) throw new BackendRequestError(response.status, null);
+      return response.text();
+    });
     console.info('APM decision comparison', JSON.stringify(report));
     return Response.json(report);
   } catch (error) {

@@ -7,9 +7,7 @@ import { buildTelemetryPreamble, tightenEarliestFromPrompt, type InvestigationSe
 import { DEFAULT_DATASET } from '../datasetDefault';
 import { getMetricsRead } from './metricsRead';
 import { investigationDiagnostics } from './investigationDiagnostics';
-import {
-  promEdgeLatencyGauge, promEdgeReqErr, promOpLatencyGauge, promOpReqErr, promServiceLatencyGauge, promServiceReqErr,
-} from './metricNames';
+import { metricReads, serviceMetricPlan, metricPaths, seconds } from './serviceMetricPlan';
 
 // App-relative paths. The Cribl host adds the installation prefix.
 const sessions = '/agents/apm/sessions';
@@ -173,40 +171,6 @@ export async function verifyScope(dataset: string, signal: AbortSignal) {
   return datasetId;
 }
 
-// Share the same selectors as the Services and Map panels. Keep enough
-// resolution for trends without overflowing the agent's inline tool results.
-export function serviceMetricPlan(service: string, earliest: string, latest: string, legacy = false) {
-  if (!service || service.length > 200 || /[\r\n]/.test(service)) return;
-  const now = Math.floor(Date.now() / 1000);
-  const start = seconds(earliest, now);
-  const span = seconds(latest, now) - start;
-  if (!(span > 0 && span <= 30 * 86400)) return;
-  const step = Math.max(60, Math.ceil(span / 24));
-  const bucket = step + 's';
-  const previous = /^\d+$/.test(earliest) ? String(start - span) : '-' + (now - start + span) + 's';
-  // Grid-aligned trends can overlap a boundary or omit the last bucket.
-  // Read both windows at their actual endpoints with identical dimensions.
-  const totals = [promOpReqErr(span + 's', service), promOpLatencyGauge(95, span + 's', service)];
-  return {
-    current: { earliest, latest, step, queries: [
-      promOpReqErr(bucket, service), promOpLatencyGauge(95, bucket, service),
-      promEdgeReqErr(bucket, service), promEdgeLatencyGauge(95, bucket, service),
-    ] },
-    totals: { earliest, latest, queries: legacy ? [] : totals },
-    baseline: { earliest: previous, latest: earliest, queries: legacy ? [
-      promServiceReqErr(span + 's', service), promServiceLatencyGauge(95, span + 's', service),
-    ] : totals },
-  };
-}
-
-export function metricReads(plan: NonNullable<ReturnType<typeof serviceMetricPlan>>) {
-  return [plan.current, plan.totals, plan.baseline].flatMap(group =>
-    group.queries.map(query => ({
-      query, earliest: group.earliest, latest: group.latest,
-      step: group === plan.current ? plan.current.step : undefined,
-    })));
-}
-
 // Starting the session sends the message. Only an explicit submit may do this.
 export async function startSession(dataset: string, input: string, signal: AbortSignal, seed?: InvestigationSeed): Promise<Selection> {
   const question = input.trim();
@@ -226,7 +190,7 @@ export async function startSession(dataset: string, input: string, signal: Abort
       'Investigate this service for the entire selected window compared with the prior equal window.',
       ...(metricPlan ? [
         'After validating the dataset, execute all eight PromQL reads in metricPlan via GET /m/default_search/search/query with searchJobSource=metrics BEFORE any KQL.',
-        'Use exact bounds. Run four current trends with step, then totals and baseline (two each) WITHOUT step. Use only totals and baseline for counts. Never sum chart points. Report failures / total requests (all outcomes) and rate per business operation together.',
+        'Copy each path exactly once with GET, without rewriting or re-encoding. Run current (4 trends), totals (2 instant), then baseline (2 instant). Use only totals and baseline for counts. Never sum chart points. Report failures / total requests (all outcomes) and rate per business operation together.',
       ] : []),
       'Use only two sequential KQL jobs for request verification. First sample up to five slow or failed inbound application requests in the final 15 minutes of the window or a shorter selected range.',
       'Prefer preferredOperation when present. Exclude metrics scrapes and health probes. Return _time, name, duration_ms, status_code, trace_id, span_id and parent_span_id.',
@@ -239,7 +203,7 @@ export async function startSession(dataset: string, input: string, signal: Abort
   const message = JSON.stringify({
     datasetId, question, serviceReview,
     earliest, latest, service: seed?.service, operation: seed?.operation,
-    metricsRead, metricPlan,
+    metricsRead, metricPlan: metricPlan && metricPaths(metricPlan),
     knownSignals: seed?.knownSignals?.slice(0, 10).map(line => line.slice(0, 240)),
     topology: seed?.topology?.slice(0, 6), incidentId: seed?.incidentId,
     preamble: buildTelemetryPreamble(datasetId),
@@ -272,14 +236,6 @@ export async function sendFollowUp(sessionId: string, dataset: string, input: st
 export interface Approval {
   id: string;
   search?: { dataset: string; query: string; earliest: string; latest: string };
-}
-
-function seconds(time: string, now: number): number {
-  if (/^\d{10}$/.test(time)) return Number(time);
-  if (time === 'now') return now;
-  const match = /^-(\d{1,8})(s|m|h|d)$/.exec(time);
-  if (!match) return NaN;
-  return now - Number(match[1]) * (match[2] === 's' ? 1 : match[2] === 'm' ? 60 : match[2] === 'h' ? 3600 : 86400);
 }
 
 // Layer a small APM pipeline allowlist over the shared KQL read-only check.
