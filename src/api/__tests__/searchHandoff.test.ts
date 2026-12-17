@@ -4,7 +4,7 @@ import { configureProvisioning } from '../provisioningSettings';
 import { version } from '../../../package.json';
 import { onRequest } from '../../../backend/searchHandoff';
 import { decisionInputs as target } from '../decisionInputs';
-import { type SearchRow } from '../handoffPlan';
+import { getHandoffPlan, requiredLookups, type SearchRow } from '../handoffPlan';
 import { handoff, reviewHandoff } from '../searchHandoff';
 
 const { id } = target;
@@ -73,6 +73,14 @@ describe('operator-led private saved search migration', () => {
     expect((await handoff(options, reviewed)).state).toBe('owned');
     expect(writes).toEqual(['delete', 'create']);
   });
+  it('recognizes a UI-created user search even with app attribution and rejects foreign attribution', async () => {
+    const { state, options, writes } = workspace();
+    state.row = { ...legacy, appId: 'apm' };
+    expect((await reviewHandoff(options, id)).state).toBe('legacy');
+    state.row = { ...legacy, appId: 'another' };
+    await expect(reviewHandoff(options, id)).rejects.toThrow();
+    expect(writes).toEqual([]);
+  });
   it('blocks changed, foreign, shared or ambiguous objects, stale creators and notifications', async () => {
     const { options, state, writes } = workspace();
     const reviewed = await reviewHandoff(options, id);
@@ -90,6 +98,51 @@ describe('operator-led private saved search migration', () => {
     await expect(handoff(options, reviewed)).rejects.toThrow(/notification/);
     expect(writes).toEqual([]);
   });
+  it('moves only the selected private chain with non-default settings and checks upstream ownership', async () => {
+    const settings = { dataset: 'other', lowVolumeMode: true, searchCadence: '2m', metricsEmit: false };
+    configureProvisioning(settings);
+    const plan = getHandoffPlan();
+    const rows = new Map<string, SearchRow>(plan.map(s => [s.id, { ...s, user: 'other' }]));
+    const list = (items: unknown[]) => ({ count: items.length, items, totalCount: items.length, offset: 0 });
+    const writes: string[] = [];
+    let lookups = false;
+    function get(path: string) {
+      if (path.includes('/notifications?')) return list([]);
+      if (path.includes('/system/lookups/')) return list(lookups ? [{ id: path.split('/').pop() }] : []);
+      return path.includes('?') ? list([...rows.values()]) : list([rows.get(path.split('/').pop()!)].filter(Boolean));
+    }
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      if (path.endsWith('/kvstore/settings/app')) return Response.json(settings);
+      if (init.method === 'GET') {
+        const data = get(path);
+        return Response.json(data, { status: data.count ? 200 : 404 });
+      }
+      const body = JSON.parse(String(init.body));
+      expect(body).toEqual(savedSearchBody(plan.find(s => s.id === body.id)!));
+      expect(rows.has(body.id)).toBe(false);
+      rows.set(body.id, { ...body, appOwner: context });
+      writes.push(body.id);
+      return Response.json({});
+    });
+    const http = {
+      get: async (url: string) => get(url),
+      del: async (url: string) => rows.delete(url.split('/').pop()!),
+      post: async (_: string, body: unknown) => (await request(body)).json(),
+      patch: async () => { throw Error(); },
+    };
+    const opts = { http, endpoint };
+    const dependent = plan.find(row => requiredLookups(row.id).length)!;
+    await expect(reviewHandoff(opts, dependent.id)).rejects.toThrow(/lookup/);
+    await expect(reviewHandoff(opts, 'criblapm__home_alerts')).rejects.toThrow(/required input/);
+    expect(writes).toEqual([]);
+    lookups = true;
+    for (const s of plan) {
+      const before = await reviewHandoff(opts, s.id);
+      expect((await handoff(opts, before)).state).toBe('owned');
+    }
+    expect(writes).toEqual(plan.map(s => s.id));
+    expect(writes).not.toContain('criblapm__incidents_export');
+  });
   it('never retries a denied submission or deletes when absent', async () => {
     const { options, state, writes } = workspace();
     state.denied = true;
@@ -102,7 +155,7 @@ describe('operator-led private saved search migration', () => {
     const { writes } = workspace();
     const body = { action: 'create', installationId: 'current', id, version, expected: JSON.stringify(savedSearchBody(target)) };
     for (const patch of [{ query: 'print bad=1' }, { installationId: 'old' },
-      { version: 'older' }, { id: 'criblapm__home_alerts' }, { action: 'delete' }]) {
+      { version: 'older' }, { id: 'criblapm__attr_catalog' }, { action: 'delete' }]) {
       expect((await request({ ...body, ...patch })).ok).toBe(false);
     }
     expect(await (await request(body)).json()).toMatchObject({ state: 'review' });
