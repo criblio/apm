@@ -45,7 +45,7 @@ for (const event of ['status', 'upgrade', 'uninstall', 'compareDecisions', 'sear
       method: 'POST', body: JSON.stringify({ action: 'inspect', version, id: decisionInputs.id }),
     }), { ...context, installationId: 'test' });
     assert.equal((await checked.json()).state, 'review');
-    assert.deepEqual(calls, [['GET', inputPath]]);
+    assert.deepEqual(calls, [['GET', settings], ['GET', inputPath]]);
   } else if (event === 'compareDecisions') {
     assert.equal(result.status, 200);
     assert.deepEqual(await result.json(), { state: 'empty' });

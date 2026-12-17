@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { savedSearchBody, savedSearchesPath } from '@criblio/app-utils/provisioner';
+import { configureProvisioning } from '../provisioningSettings';
 import { version } from '../../../package.json';
 import { onRequest } from '../../../backend/searchHandoff';
 import { decisionInputs as target } from '../decisionInputs';
@@ -29,6 +30,7 @@ function workspace() {
     return list(state.row ? [state.row] : []);
   };
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path === '/api/v1/kvstore/settings/app') return Response.json({});
     if (init.method === 'GET' && path === '/api/v1' + savedSearchesPath(id)) {
       return state.row ? Response.json(read(savedSearchesPath(id))) : Response.json({}, { status: 404 });
     }
@@ -58,6 +60,7 @@ function workspace() {
   return { state, writes, options: { http, endpoint } };
 }
 
+beforeEach(() => configureProvisioning({}));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('operator-led private saved search migration', () => {
@@ -97,7 +100,7 @@ describe('operator-led private saved search migration', () => {
   });
   it('rejects caller KQL, wrong versions, foreign installations and occupied IDs', async () => {
     const { writes } = workspace();
-    const body = { action: 'create', installationId: 'current', id, version };
+    const body = { action: 'create', installationId: 'current', id, version, expected: JSON.stringify(savedSearchBody(target)) };
     for (const patch of [{ query: 'print bad=1' }, { installationId: 'old' },
       { version: 'older' }, { id: 'criblapm__home_alerts' }, { action: 'delete' }]) {
       expect((await request({ ...body, ...patch })).ok).toBe(false);

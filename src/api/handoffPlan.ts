@@ -1,9 +1,18 @@
 import { isSameAsPlan, type ProvisionedSearch, type SavedSearchRow } from '@criblio/app-utils/provisioner';
-import { decisionInputs } from './decisionInputs.js';
+import { decisionInputs, sources } from './decisionInputs.js';
+import { getProvisioningPlan } from './provisionedSearches.js';
 
-// Explicit opt-in per definition. No arbitrary prefix, caller-supplied KQL or mutable KV plan.
+// Explicit opt-in per definition. No arbitrary prefix, caller-supplied KQL or stored query text.
 // Never migrate a signal producer simply because its results feed the comparison.
-export const handoffPlan: readonly ProvisionedSearch[] = [decisionInputs];
+export const handoffIds = [decisionInputs.id, sources.edges];
+export function getHandoffPlan() {
+  const plan = getProvisioningPlan();
+  return handoffIds.map(id => {
+    const search = plan.find(s => s.id === id);
+    if (!search) throw Error('Missing APM plan entry.');
+    return search;
+  });
+}
 
 export type SearchRow = SavedSearchRow & {
   user?: string;

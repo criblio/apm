@@ -1,10 +1,10 @@
-import { listProvisioned, savedSearchesPath, type HttpClient } from '@criblio/app-utils/provisioner';
+import { listProvisioned, savedSearchBody, savedSearchesPath, type HttpClient } from '@criblio/app-utils/provisioner';
 import { notificationsPath, savedSearchNotificationId } from '@criblio/app-utils/notifications';
 import { version } from '../../package.json';
-import { handoffPlan, ownership, type SearchRow } from './handoffPlan';
+import { getHandoffPlan, ownership, type SearchRow } from './handoffPlan';
 
 type Options = { http: HttpClient; endpoint: '/endpoints/searchHandoff' | '/a/apm/endpoints/searchHandoff' };
-type Receipt = { state: 'legacy' | 'owned'; id: string; installationId: string; creator?: string };
+type Receipt = { state: 'legacy' | 'owned'; id: string; installationId: string; creator?: string; expected: string };
 type Notification = { id?: string; conf?: { savedQueryId?: string } };
 
 export async function checkBindings(http: HttpClient, id: string) {
@@ -30,7 +30,7 @@ export async function checkBindings(http: HttpClient, id: string) {
 }
 
 export async function reviewHandoff({ http, endpoint }: Options, id: string): Promise<Receipt> {
-  const want = handoffPlan.find(row => row.id === id);
+  const want = getHandoffPlan().find(row => row.id === id);
   if (!want) throw Error('This search is outside the migration plan.');
   const inventory = await listProvisioned(http, 'criblapm__', { requireComplete: true }) as SearchRow[];
   const current = inventory.find(row => row.id === id);
@@ -43,7 +43,7 @@ export async function reviewHandoff({ http, endpoint }: Options, id: string): Pr
   const state = ownership(want, current, info.installationId);
   if (state === 'review' || state !== info.state) throw Error('Search edited, foreign or inconsistent.');
   if (state === 'legacy') await checkBindings(http, id);
-  return { state, id, installationId: info.installationId, creator: current.user };
+  return { state, id, installationId: info.installationId, creator: current.user, expected: JSON.stringify(savedSearchBody(want)) };
 }
 
 // One operator-confirmed ID. Never retry a DELETE or POST after an uncertain response.
@@ -53,15 +53,15 @@ export async function handoff(options: Options, reviewed: Receipt) {
   const check = await reviewHandoff(options, id);
   if (check.installationId !== installationId) throw Error('APM installation changed.');
   if (check.state === 'owned') return check;
-  if (reviewed.state !== 'legacy' || check.creator !== reviewed.creator) throw Error('Search creator changed.');
+  if (reviewed.state !== 'legacy' || check.creator !== reviewed.creator || check.expected !== reviewed.expected) throw Error('Search creator changed.');
   const path = savedSearchesPath(id);
   const last = await http.get(path) as { count: number; items: SearchRow[] };
-  const want = handoffPlan.find(item => item.id === id)!;
+  const want = getHandoffPlan().find(item => item.id === id)!;
   if (last?.count !== 1 || last.items?.length !== 1 || last.items[0]?.user !== reviewed.creator ||
       ownership(want, last.items[0], installationId) !== 'legacy') throw Error('Definition changed before deletion.');
   await http.del(path);
   try {
-    await http.post(endpoint, { action: 'create', id, version, installationId });
+    await http.post(endpoint, { action: 'create', id, version, installationId, expected: reviewed.expected });
   } catch {
     // A timeout can mean the POST committed. Only a fresh verified receipt counts.
   }
