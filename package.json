@@ -1,7 +1,7 @@
 {
   "name": "apm",
   "private": true,
-  "version": "0.21.1",
+  "version": "0.21.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,8 +13,8 @@
     "audit": "node scripts/audit.mjs",
     "security:static": "cribl-app-security",
     "release:evidence": "cribl-app-release-evidence --require-empty-proxies",
-    "inspect:pack": "cribl-app-inspect --require-empty-proxies --only-get-paths '/m/default_search/search/saved,/m/default_search/search/saved/*,/m/default_search/search/datasets/*'",
-    "deploy": "cribl-app-deploy --require-empty-proxies --only-get-paths '/m/default_search/search/saved,/m/default_search/search/saved/*,/m/default_search/search/datasets/*'",
+    "inspect:pack": "cribl-app-inspect --require-empty-proxies --only-get-paths '/m/default_search/search/saved,/m/default_search/search/saved/*,/m/default_search/search/datasets/*,/m/default_search/search/query'",
+    "deploy": "cribl-app-deploy --require-empty-proxies --only-get-paths '/m/default_search/search/saved,/m/default_search/search/saved/*,/m/default_search/search/datasets/*,/m/default_search/search/query'",
     "provision": "tsx scripts/provision.ts",
     "provision:ownership": "node --env-file-if-exists=.env --import tsx scripts/reviewOwnership.ts",
     "browser:smoke": "node scripts/browser-smoke.js",

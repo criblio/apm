@@ -3,6 +3,9 @@ endpoints:
   - name: lifecycleStatus
     script: backend/status.ts
     description: Check the APM lifecycle marker and preview saved-search changes.
+  - name: compareDecisions
+    script: backend/compareDecisions.ts
+    description: Compare scheduled alert and incident decisions with TypeScript, reporting counts only.
 hooks:
   upgrade:
     script: backend/upgrade.ts

@@ -8,3 +8,6 @@ policies:
   # Runtime dataset IDs vary by installation. Replace with approved bindings in SEARCH-17152.
   - object: /m/default_search/search/datasets/*
     actions: [GET]
+  # Cached decision inputs only in code. This route also permits arbitrary queries.
+  - object: /m/default_search/search/query
+    actions: [GET]

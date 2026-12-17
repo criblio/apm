@@ -2,3 +2,7 @@
 apmLifecycle:
   endpoint: lifecycleStatus
   cronSchedule: '*/15 * * * *'
+# Allow the five-minute cached projection two minutes to finish.
+apmDecisionComparison:
+  endpoint: compareDecisions
+  cronSchedule: '2-59/5 * * * *'

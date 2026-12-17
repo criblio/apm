@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { decisionInputs } from '../src/api/decisionInputs.ts';
 import manifest from '../package.json' with { type: 'json' };
 
 const { version } = manifest;
@@ -9,7 +10,9 @@ const context = { appId: 'apm', invocationId: 'check' };
 const marker = '/api/v1/kvstore/lifecycle/status';
 const settings = '/api/v1/kvstore/settings/app';
 const inventory = '/api/v1/m/default_search/search/saved?limit=200&offset=0';
-for (const event of ['status', 'upgrade', 'uninstall']) {
+const inputPath = '/api/v1/m/default_search/search/saved/' + decisionInputs.id;
+const resultPath = '/api/v1/m/default_search/search/query?queryId=' + decisionInputs.id + '&force=false&offset=0&limit=1001';
+for (const event of ['status', 'upgrade', 'uninstall', 'compareDecisions']) {
   const calls = [];
   const module = { exports: {} };
   const file = 'backend-build/backend/' + event + '.js';
@@ -20,13 +23,26 @@ for (const event of ['status', 'upgrade', 'uninstall']) {
       if (path === marker) return Response.json({ schema: 1, version });
       if (path === settings) return Response.json({});
       if (path === inventory) return Response.json({ count: 0, totalCount: 0, offset: 0, items: [] });
+      if (path === inputPath) return Response.json({ items: [decisionInputs] });
+      if (path === resultPath) {
+        const now = Date.now();
+        return Response.json({
+          isFinished: true, offset: 0, totalEventCount: 0, persistedEventCount: 0,
+          job: { id: decisionInputs.id + '.' + now + '.test', query: decisionInputs.query,
+            status: 'completed', timeCreated: now, timeCompleted: now },
+        });
+      }
       throw new Error('Unexpected backend request');
     },
   }, { filename: file });
   const result = await module.exports.onRequest(new Request('https://example.invalid', {
     method: 'POST', body: JSON.stringify({ event, appId: context.appId, toVersion: version, version }),
   }), context);
-  if (event === 'uninstall') {
+  if (event === 'compareDecisions') {
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { state: 'empty' });
+    assert.deepEqual(calls, [['GET', inputPath], ['GET', resultPath]]);
+  } else if (event === 'uninstall') {
     assert.equal(result.status, 204);
     assert.deepEqual(calls, []);
   } else {
