@@ -32,7 +32,7 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   `npm run security:static`, `npm run package` and `npm run inspect:pack`
   for release changes. Validate UI through Playwright in a test workspace.
   Include constrained access, empty data, and interrupted requests.
-- The package requires empty external proxies and three app-wide GET grants.
+- The package requires empty external proxies and four app-wide GET grants.
   Inspect [agent permissions](server-side-investigations.md) separately.
   Keep the agent definition in `config/agents/apm/` so the SDK packages
   it with the existing installation.
@@ -52,8 +52,10 @@ and scaffold version can differ. Keep the Search-specific dedupe list.
 Do not ship sample functions, schedules or grants. The inspector verifies the
 packaged policy and deploy also verifies the server preinstall response.
 Both require exactly GET on `/m/default_search/search/saved`,
-`/m/default_search/search/saved/*` and `/m/default_search/search/datasets/*`.
-The last grant covers all dataset IDs and their children. It can expose data
+`/m/default_search/search/saved/*`, `/m/default_search/search/query` and
+`/m/default_search/search/datasets/*`. The query route can execute inline
+or saved queries. Only use the verified cached projection in the backend.
+The dataset grant covers all dataset IDs and their children. It can expose data
 outside the configured dataset through APM. Limit app sharing accordingly.
 Track administrator-approved bindings in
 [SEARCH-17152](https://taktak.atlassian.net/browse/SEARCH-17152).
@@ -100,7 +102,12 @@ lifecycle functions retain GET-only Search access pending SEARCH-17151.
 
 ## App lifecycle
 
-The CLI builds the UI and three backend bundles as part of `npm run package`.
+The CLI builds the UI and four backend bundles as part of `npm run package`.
+Two are lifecycle hooks. The other two are the lifecycle endpoint and
+[decision comparison](sessions/2026-12-17-backend-comparison.md). The
+comparison reports counts only. Its fixed five-minute schedule is separate
+from the selectable Search cadence and the lifecycle schedule.
+
 The lifecycle endpoint accepts POST from Settings and a 15-minute UTC schedule.
 On first access it initializes the fixed `lifecycle/status` KV marker. On upgrade
 the hook records the bundled version. A later call can complete a missed update.

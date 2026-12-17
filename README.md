@@ -19,7 +19,12 @@ even when they lack direct access in Search.
 
 APM also requests GET on the saved-search collection and its child paths,
 including query text. These grants apply to the UI and every backend function.
-The lifecycle preview reports counts only. Provisioning changes still
+The [backend decision comparison](docs/sessions/2026-12-17-backend-comparison.md)
+adds app-wide GET on `/m/default_search/search/query`. It requests cached
+results of one scheduled search. The grant itself allows general inline
+and saved queries, including queries that create jobs. Review this access
+even with Server investigations off. Both the comparison and lifecycle
+preview report aggregate counts. Provisioning changes still
 require the permissions of the person or CLI applying them.
 
 The [embedded ADE Investigator](docs/server-side-investigations.md) has

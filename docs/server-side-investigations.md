@@ -146,8 +146,8 @@ disconnected. No alert or lifecycle hook starts an investigation.
 
 ## Review before installing
 
-The [app policy](../config/policies.yml) retains its three GET grants for
-saved searches and datasets. The [agent policy](../config/agents/apm/policies.yml)
+The [app policy](../config/policies.yml) includes four GET grants covering
+saved searches, datasets and the query route. The [agent policy](../config/agents/apm/policies.yml)
 declares these methods separately.
 
 | Method | Object | Intended use |
@@ -159,8 +159,9 @@ declares these methods separately.
 | GET | `/m/default_search/search/jobs/*/results` | Read a bounded page of NDJSON results. |
 | DELETE | `/m/default_search/search/jobs/*` | Agent grant for cleanup. APM cannot approve deletion. Let jobs expire. |
 
-The new query grant belongs only to the embedded agent. Its instructions
-restrict requests to `searchJobSource=metrics`, APM series, the requested
+The [backend comparison](sessions/2026-12-17-backend-comparison.md)
+uses the app-wide query grant to read a fixed scheduled result. The agent
+has a separate grant on the same route. Its instructions restrict requests to `searchJobSource=metrics`, APM series, the requested
 and preceding intervals, and six reads. The platform checks the HTTP method
 and path. It cannot enforce the query parameters or the read count. Review
 this access before enabling Server or granting members access to the app.

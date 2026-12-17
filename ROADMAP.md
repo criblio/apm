@@ -29,6 +29,15 @@ evidence, automated evaluations and framework upgrades.
 
 [Product comparisons](#product-gaps-and-delivery-order) · [Engineering priorities](#engineering-priorities) · [Audit](#roadmap-audit)
 
+### Decision migration under evaluation
+
+The [0.21.2 branch comparison](docs/sessions/2026-12-17-backend-comparison.md)
+replays Search decisions in TypeScript. The existing scheduled searches
+already evaluate alerts and group incidents without an open browser.
+Measure coverage, disagreement, cost and recovery before switching any
+writer. Open work includes a durable write path, ownership-safe provisioning
+and noninteractive agent authorization. The comparison has no dispatch path.
+
 ### Delivery order and acceptance criteria
 
 1. **Detect changes first** (0.19.7 candidate). Compare filtered spans over

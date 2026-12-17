@@ -27,8 +27,13 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
 
 - APM omits `cribl.appAuthMode` and declares only GET on
   `/m/default_search/search/saved` and `/m/default_search/search/saved/*`
-  for the lifecycle preview and `/m/default_search/search/datasets/*`
-  for runtime dataset selection. New installs use member permissions plus these
+  for the lifecycle preview, `/m/default_search/search/datasets/*`
+  for runtime dataset selection and `/m/default_search/search/query`
+  for the [decision comparison](docs/sessions/2026-12-17-backend-comparison.md).
+  This last grant allows general queries app-wide. Limit backend use to
+  cached results of the exact enabled `criblapm__decision_inputs` definition.
+  Never force a run, interpolate caller input or issue inline KQL from the
+  comparison. New installs use member permissions plus these
   app-wide grants. Upgrades retain the installed mode when unspecified.
   Check App Settings → Permissions when diagnosing a 403. Show the failed
   action and recovery path while keeping unrelated panels usable.
@@ -57,8 +62,10 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   window. Auto-approve only individually verified, bounded Search jobs on
   the current dataset in the open session. Never enable session-wide
   approval, approve a deletion or replay an ambiguous write.
-  Keep automatic alert triggers and incident correlation disconnected until
-  backend authorization, ownership and linking are validated.
+  Keep automatic agent starts and incident-to-agent linking disconnected
+  until backend authorization, ownership and linking are validated.
+  Search remains the sole automated alert and incident writer. Compare
+  TypeScript decisions without dispatching or persisting them.
 - KV is shared within the app. Namespace personal preferences with the
   member ID. Read text, validate parsed data and finish hydration before
   saving defaults. Distinguish missing keys from failed reads. Write each
