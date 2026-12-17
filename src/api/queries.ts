@@ -8,7 +8,15 @@
  * Spans are identified by isnotnull(end_time_unix_nano).
  */
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
-import { alertStateKql, type AlertDebounce } from '@criblio/app-utils/alert-state';
+import { alertStateKql } from '@criblio/app-utils/alert-state';
+import {
+  ALERT_DEBOUNCE, health, operation, INCIDENT_OPEN_BIN, INCIDENT_CLOSE_AFTER_HOURS,
+  INCIDENT_ADJACENCY_WINDOW_MIN, INCIDENT_RESOLVE_DEBOUNCE_MIN,
+} from './decisionPolicy';
+export {
+  ALERT_DEBOUNCE, INCIDENT_OPEN_BIN, INCIDENT_CLOSE_AFTER_HOURS,
+  INCIDENT_ADJACENCY_WINDOW_MIN, INCIDENT_RESOLVE_DEBOUNCE_MIN,
+} from './decisionPolicy';
 import { streamFilterKqlClause, streamFilterSpanKqlClause } from './streamFilter';
 import { errorBaselineKql } from './errorBaseline';
 import { attributeExpr, PROBE_OPERATION_PATTERN, semanticExpr } from './telemetry';
@@ -604,14 +612,6 @@ function priorAlertStateJoin(health = false): string {
 }
 
 /**
- * APM's debounce tunables: the first bad evaluation enters pending, the
- * second fires; three consecutive good evaluations clear resolving → ok.
- * Explicit rather than the framework default so a framework change cannot
- * silently retune APM's alerts.
- */
-export const ALERT_DEBOUNCE: Readonly<AlertDebounce> = { fireAfter: 2, clearAfter: 3 };
-
-/**
  * The debounce state machine shared by every evaluator arm. Expects
  * `is_bad` and the `persisted_*` columns from priorAlertStateJoin(); emits
  * alert_status, consecutive_bad/good, fire_count and transitioned_to.
@@ -658,7 +658,7 @@ export function alertEvaluator(): string {
     // (found by the 2026-08-20 full-suite eval on paymentUnreachable).
     // Synthesize curr_requests=0 rows for services present in the -1h
     // service-summary cache but absent from the current window; the
-    // prev-window volume gate (prev_requests >= 50) still applies, so
+    // prev-window volume gate (prev_requests >= ${health.trafficFloor}) still applies, so
     // a service quiet for over an hour simply ages out of detection
     // after its alert has already fired.
     | union (
@@ -717,19 +717,23 @@ export function alertEvaluator(): string {
     ${priorAlertStateJoin(true)}
     ${errorBaselineKql(getLowVolumeMode())}
     // Both windows cover 15 minutes.
-    | extend traffic_ratio=iff(prev_requests >= 50, curr_requests / prev_requests, 1.0)
+    | extend traffic_ratio=iff(prev_requests >= ${health.trafficFloor}, curr_requests / prev_requests, 1.0)
     | extend signal_type=case(
-               curr_requests == 0 and prev_requests >= 50, "silent",
+               curr_requests == 0 and prev_requests >= ${health.trafficFloor}, "silent",
                error_bad, "error_rate",
-               curr_p95 >= prev_p95 * 3 and curr_p95 >= 100000
-                 and prev_p95 > 0 and curr_requests >= 20
-                 and prev_requests >= 100, "latency",
-               traffic_ratio <= 0.5 and prev_requests >= 50, "traffic_drop",
+               curr_p95 >= prev_p95 * ${health.latencyRatio} and curr_p95 >= ${health.latencyUs}
+                 and prev_p95 > 0 and curr_requests >= ${health.samples}
+                 and prev_requests >= ${health.baselineSamples}, "latency",
+               traffic_ratio <= ${health.trafficRatio} and prev_requests >= ${health.trafficFloor}, "traffic_drop",
                "none")
     | extend is_bad=(signal_type != "none")
     ${alertStateMachineKql('    ')}
     | project svc, curr_requests, curr_errors, curr_error_rate,
               prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
+              curr_p95_us=curr_p95, prev_p95_us=prev_p95,
+              prior_ref_n=iff(pinned, persisted_ref_n, 0.0),
+              prior_ref_errors=iff(pinned, persisted_ref_errors, 0.0),
+              prev_status, prev_bad, prev_good, prev_fire_count,
               alert_id, evaluation_id, is_retry,
               signal_type, is_bad, is_persistent,
               alert_status, consecutive_bad, consecutive_good,
@@ -801,9 +805,9 @@ export function alertEvaluator(): string {
         // 1e in ROADMAP. A driver row (curr_p95_us=0, no baseline
         // match) is always good.
         | extend is_bad=(prev_p95_us > 0
-                         and curr_p95_us >= prev_p95_us * 3
-                         and curr_p95_us >= 250000
-                         and prev_op_requests >= 20),
+                         and curr_p95_us >= prev_p95_us * ${operation.latencyRatio}
+                         and curr_p95_us >= ${operation.latencyUs}
+                         and prev_op_requests >= ${operation.baselineSamples}),
                  evaluation_id=strcat("criblapm-eval:", tostring(bin(now(), 5m))),
                  // Constant, not iff(is_bad, ..., "none"): the alert id
                  // already names the family, and a resolved row should say
@@ -822,6 +826,8 @@ export function alertEvaluator(): string {
         | where is_bad or prev_status != "ok"
         | project svc, curr_requests, curr_errors, curr_error_rate,
                   prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
+                  curr_p95_us, prev_p95_us, prior_ref_n=0.0, prior_ref_errors=0.0,
+                  prev_status, prev_bad, prev_good, prev_fire_count,
                   alert_id, evaluation_id, is_retry,
                   signal_type, is_bad, is_persistent,
                   alert_status, consecutive_bad, consecutive_good,
@@ -844,6 +850,9 @@ export function alertEvaluator(): string {
               signal_type, is_bad, is_persistent,
               curr_error_rate, prev_error_rate,
               curr_requests, prev_requests, error_ref_n, error_ref_errors,
+              curr_errors, prev_errors, curr_p95_us, prev_p95_us,
+              prev_status, prev_bad, prev_good, prev_fire_count, prior_ref_n, prior_ref_errors,
+              low_volume=${getLowVolumeMode()},
               fire_count, consecutive_bad, consecutive_good
     | export tee=true to search "${quoteDataset()}"`;
 }
@@ -920,26 +929,6 @@ export function investigationEvents(limit = 200, service?: string): string {
 //                            grouper's join surface)
 //
 // Design: docs/research/server-investigations/incidents-and-lifecycle.md.
-
-/** An incident resolves when no member alert is bad and the last firing
- * transition is at least this old (guards flapping). */
-export const INCIDENT_RESOLVE_DEBOUNCE_MIN = 10;
-/** A resolved incident closes (archives) after this quiet period. Only a
- * closed incident lets a new fire open a fresh incident. */
-export const INCIDENT_CLOSE_AFTER_HOURS = 24;
-/** Fires with no live incident to attach to are grouped by this time
- * bin — one new incident per bin. Deliberately coarse: a cascade whose
- * services first fire within the same bin collapses to one incident
- * even before the grouping lookup has caught up. */
-export const INCIDENT_OPEN_BIN = '15m';
-/** Graph-adjacency attach window W: a fire may join an open incident
- * through a dependency edge only while the incident is YOUNG — cascades
- * propagate in minutes. Without W, one long-open incident with a
- * well-connected member (frontend) absorbs every later, unrelated
- * fault: observed live 2026-08-19 when recommendationCacheFailure's
- * latency fire attached to the 4-hour-old paymentFailure incident.
- * Direct member refires are NOT window-limited (reopen semantics). */
-export const INCIDENT_ADJACENCY_WINDOW_MIN = 60;
 
 /**
  * Shared grouper base: one row per firing transition in the window,
