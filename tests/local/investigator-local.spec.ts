@@ -1,3 +1,4 @@
+import { readPaymentEvidence } from '../../eval/investigatorParity';
 import { expect, test } from '@playwright/test';
 import { investigationPrompt } from '../helpers/apmApp';
 
@@ -91,6 +92,7 @@ test('Copilot keeps the waterfall and retries only a disconnected reply', async 
   await expect(page.getByText('dataset="otel" | project trace_id, iso_time', { exact: true })).toBeVisible();
   await expect(page.getByText(/-1h to now · 1 row ·/)).toBeVisible();
   const axis = page.getByRole('group', { name: 'Elapsed time' });
+  expect((await readPaymentEvidence(page)).traces).toEqual([{ spans: 1, payment: false }]);
   const ticks = await axis.locator(':scope > :visible').evaluateAll(labels =>
     labels.map(label => {
       const range = document.createRange();

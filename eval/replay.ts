@@ -1,0 +1,65 @@
+// Standalone, bounded read. No provisioning, injections, closures or agent calls.
+import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
+import { kqlDatasetId } from '@criblio/app-utils/kql';
+import { readSettings } from '../scripts/readSettings.js';
+import { DEFAULT_DATASET } from '../src/datasetDefault.js';
+import { generatedDatatypePredicate, ALERT_EVENT_DATATYPE, INCIDENT_GROUPER_PRODUCER } from '../src/api/generatedEventContract.js';
+import { runQuery } from '../tests/helpers/apmApp.js';
+import { configureProvisioning } from '../src/api/provisioningSettings.js';
+import { maxRows, sources } from '../src/api/decisionInputs.js';
+import { alertEvaluator } from '../src/api/queries.js';
+import { compareDecisions } from '../backend/compare.js';
+import { previewQuery, replayHistory } from './alertReplay.js';
+
+class UsageError extends Error {}
+
+async function preview() {
+  const settings = await readSettings(criblCredentialsFromEnv());
+  configureProvisioning(settings);
+  const query = previewQuery(alertEvaluator(), kqlDatasetId(settings.dataset || DEFAULT_DATASET));
+  const start = Date.now();
+  const rows = await runQuery(query, '-15m', 'now', maxRows + 1);
+  // Simulated run metadata is for the alerts-only preview. Never mix this
+  // with committed incidents, cache timestamps or historical decisions.
+  const result = compareDecisions(rows.map(r => ({
+    ...r, source_time: r._time, source_job: sources.alerts, source_run: start + '.preview',
+  })), Date.now());
+  if (!result.alerts) throw new UsageError('Incomplete preview: ' + result.state);
+  const { alerts, differingFields } = result;
+  console.log(JSON.stringify({ preview: true, start, alerts, differingFields }));
+  if (!alerts.matched || alerts.different || alerts.unknown) process.exitCode = 1;
+}
+
+async function main() {
+  const [from, to, focus] = process.argv.slice(2);
+  if (from === '--preview') return preview();
+  const start = Date.parse(from) / 1000;
+  const end = Date.parse(to) / 1000;
+  if (!focus || !(start < end && end - start <= 6 * 3600 && end <= Date.now() / 1000)) {
+    throw new UsageError('Expected start, end and focus service. Choose up to six completed hours.');
+  }
+  const settings = await readSettings(criblCredentialsFromEnv());
+  if ((settings.searchCadence ?? '5m') !== '5m') throw new UsageError('This replay needs the five-minute cadence.');
+  const dataset = kqlDatasetId(settings.dataset ?? DEFAULT_DATASET);
+  const rows = await runQuery(`dataset="${dataset}"
+    | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
+    | where isnull(is_canary) or tostring(is_canary) != "true"
+    | where (record_kind == "evaluation" and producer == "criblapm__home_alerts")
+         or (record_kind == "incident" and producer == "${INCIDENT_GROUPER_PRODUCER}" and event_type == "attached")
+    | project _time, record_kind, evaluation_id, alert_id, event_id, alert_event_id, incident_id, svc,
+        signal_type, alert_status, is_bad, curr_requests, prev_requests, curr_error_rate, prev_error_rate,
+        error_ref_n, error_ref_errors, fire_count, consecutive_bad, consecutive_good, event_type
+    | limit 2001`, String(start), String(end), 2001);
+  if (rows.length >= 2001) throw new UsageError('Result capped. Shorten the window.');
+  const report = replayHistory(rows, settings.lowVolumeMode === true, focus);
+  console.log(JSON.stringify({ start, end, lowVolume: settings.lowVolumeMode === true, ...report }, null, 2));
+  const { skipped, different, matched, focusSteps, fires, singleLink } = report;
+  if (!matched || !focusSteps || different || skipped.invalid || skipped.gaps || skipped.insufficient ||
+      skipped.latency || singleLink !== fires) process.exitCode = 1;
+}
+
+main().catch(error => {
+  // Transport errors can include the full URL and query.
+  console.error(error instanceof UsageError ? error.message : 'Replay could not read the requested history.');
+  process.exitCode = 1;
+});

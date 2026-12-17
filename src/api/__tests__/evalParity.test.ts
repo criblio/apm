@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import { previewQuery, replayHistory } from '../../../eval/alertReplay';
+import { assessPayment } from '../../../eval/investigatorParity';
+import { setCurrentDataset } from '@criblio/app-utils/backend-state';
+import { alertEvaluator } from '../queries';
+
+const t = 1_800_000_000;
+function observation(step: number) {
+  const bucket = t + step * 300;
+  const evaluation_id = 'criblapm-eval:' + bucket;
+  const alert_id = 'auto:health:service';
+  return {
+    record_kind: 'evaluation', _time: bucket + 60, svc: 'service', evaluation_id, alert_id,
+    event_id: 'criblapm:alert:' + evaluation_id + ':' + alert_id,
+    curr_requests: '1000', prev_requests: '1000', curr_error_rate: '0.08', prev_error_rate: '0.08',
+    consecutive_bad: '0', consecutive_good: String(step + 1), fire_count: '0',
+    signal_type: 'none', is_bad: 'false', alert_status: 'ok', event_type: 'evaluated',
+    error_ref_n: '0', error_ref_errors: '0',
+  };
+}
+
+describe('historical alert replay', () => {
+  it('reconstructs a pinned episode despite a changed rolling denominator and measures attachment coverage', () => {
+    const first = { ...observation(1), curr_error_rate: '0.15', alert_status: 'pending',
+      consecutive_bad: '1', consecutive_good: '0', error_ref_n: '1000', error_ref_errors: '80',
+      signal_type: 'error_rate', is_bad: 'true' };
+    const second = { ...first, _time: t + 660, evaluation_id: observation(2).evaluation_id,
+      event_id: observation(2).event_id, prev_requests: '951', alert_status: 'firing',
+      event_type: 'firing', fire_count: '1', consecutive_bad: '2' };
+    const attachment = { record_kind: 'incident', event_type: 'attached', incident_id: 'incident', alert_event_id: second.event_id };
+    const history = [second, observation(0), first, attachment];
+    expect(replayHistory(history, false, 'service')).toMatchObject({
+      matched: 2, different: 0, fires: 1, singleLink: 1, focusSteps: 2, skipped: { seeds: 1 },
+      events: [{ at: t + 360, status: 'pending' }, { at: t + 660, status: 'firing' }],
+    });
+    expect(replayHistory([...history, attachment], false, 'service').singleLink).toBe(0);
+  });
+
+  it('continues with its own counters after a wrong writer decision', () => {
+    const history = [observation(0), { ...observation(1), consecutive_good: '50' }, observation(2)];
+    expect(replayHistory(history, false, 'service')).toMatchObject({
+      different: 1, fields: { consecutive_good: 1 }, matched: 1,
+    });
+  });
+
+  it('never awards credit for duplicate, nonintegral, missing, latency or discontinuous observations', () => {
+    for (const [field, value] of [['curr_error_rate', '0.0005'], ['curr_requests', ''], ['_time', 0]]) {
+      const history = [observation(0), { ...observation(1), [field]: value }];
+      expect(replayHistory(history, false, 'service')).toMatchObject({ matched: 0, skipped: { invalid: 1 } });
+    }
+    const history = [observation(0), observation(2), observation(2), { ...observation(3), signal_type: 'latency' }];
+    expect(replayHistory(history, false, 'service')).toMatchObject({ matched: 0, skipped: { gaps: 1, latency: 1, invalid: 1 } });
+    expect(replayHistory([observation(0), { ...observation(1), prev_requests: 0, prev_error_rate: 0 }], false, 'service'))
+      .toMatchObject({ matched: 0, skipped: { insufficient: 1 } });
+  });
+
+  it('fails closed if the preview could send, export, change datasets or lose the retry check', () => {
+    setCurrentDataset('sample');
+    const query = alertEvaluator();
+    const preview = previewQuery(query, 'sample');
+    expect(preview).not.toMatch(/\|\s*(?:send|export)\b|where not\(is_retry\)/i);
+    expect(preview).toMatch(/\| limit 1001$/);
+    for (const unsafe of [query + ' | send', query.replace('| export', '| send | export'),
+      query.replace('dataset="sample"', 'dataset="private"'), query.replace('not(is_retry)', 'true')]) {
+      expect(() => previewQuery(unsafe, 'sample')).toThrow();
+    }
+  });
+});
+
+describe('paired Investigator scoring', () => {
+  const metrics = ['requests_total', 'op_latency_ms'].map(name => ({
+    populated: true, query: 'criblapm_' + name + '{svc="payment",quantile="p95"}', text: t + ' → ' + (t + 900),
+  }));
+  const good = {
+    metrics, partial: false, conclusion: 'DEGRADED. Investigate payment.',
+    findings: 'Charge failed on 252 of 494 requests (51%) vs the preceding baseline.',
+    traces: [{ spans: 40, payment: true }],
+  };
+  const score = (input: typeof good) => assessPayment(input, 'fault', t, { requests: 494, errors: 252 });
+  it('requires the requested trace, trends and measured denominator with a correct judgment', () => {
+    expect(score(good)).toMatchObject({ pass: true, totals: true, rate: true });
+    for (const patch of [
+      { conclusion: 'HEALTHY' }, { partial: true }, { traces: [{ spans: 25, payment: false }] },
+      { findings: 'Charge prior errors 494 at 0.252 ms.' }, { metrics: metrics.slice(1) },
+      { metrics: metrics.map(m => ({ ...m, text: 'unrelated window' })) },
+    ]) expect(score({ ...good, ...patch }).pass).toBe(false);
+  });
+  it('rejects a plausible healthy answer that summed the first out-of-window bucket', () => {
+    const control = (n: number) => assessPayment({ ...good, conclusion: 'Healthy',
+      findings: 'Charge had no failures in ' + n + ' requests. Stable vs baseline.' },
+    'control', t, { requests: 544, errors: 0 });
+    expect(control(544).pass).toBe(true);
+    expect(control(562)).toMatchObject({ pass: false, correct: true, totals: false });
+  });
+});

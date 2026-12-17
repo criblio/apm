@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { errorSamples } from './helpers/errorSamples';
 import { runQuery } from './helpers/apmApp';
 import { errorBaselineKql } from '../src/api/errorBaseline';
+import { evaluateAlert, type Observation } from '../backend/decisions';
 
 // Pure print inputs. No saved searches, exports, alert events or demo faults.
 for (const sensitive of [false, true]) {
@@ -21,8 +22,18 @@ for (const sensitive of [false, true]) {
     const rows = await runQuery(query, '-1m', 'now');
     const byName = new Map(rows.map(row => [row.label, row]));
     expect(byName.size).toBe(samples.length);
-    for (const [name, , , , , normal, low] of errorSamples) {
-      expect(byName.get(name)?.error_bad, name).toBe(sensitive ? low : normal);
+    for (const [name, m, before, n, now, normal, low] of errorSamples) {
+      const kql = byName.get(name)?.error_bad;
+      expect(kql, name).toBe(sensitive ? low : normal);
+      const decision = evaluateAlert({
+        kind: 'service', lowVolume: sensitive, prior: { status: 'ok', bad: 0, good: 0, fires: 0 },
+        current: { requests: n, errors: now, p95Us: 0 },
+        reference: { requests: m, errors: before, p95Us: 0 },
+      });
+      // The boolean only concerns error rate. Missing reference data
+      // cannot establish full decision parity (not even recovery).
+      if (!m) expect(decision, name).toBeNull();
+      else expect(decision?.signal_type === 'error_rate', name).toBe(kql);
     }
     for (const state of ['pending', 'firing', 'resolving']) {
       expect(byName.get('held-' + state)).toMatchObject({ error_bad: true, error_ref_errors: 40 });
@@ -45,7 +56,18 @@ test('steady noise, spike, sustained change and recovery produce one episode', a
   let query = `print persisted_status="ok", persisted_ref_n=0.0, persisted_ref_errors=0.0,
     prev_bad=0, prev_good=0, prev_fire_count=0, prev_requests=1000.0,
     curr_requests=1000.0, transitions=""`;
+  let counters: Observation['prior'] = { status: 'ok', bad: 0, good: 0, fires: 0 };
+  let transitions = '';
   for (const [prior, current] of cycles) {
+    const decision = evaluateAlert({
+      kind: 'service', lowVolume: false, prior: counters,
+      current: { requests: 1000, errors: current, p95Us: 0 },
+      reference: { requests: 1000, errors: prior, p95Us: 0 },
+    })!;
+    transitions += (decision.event_type === 'evaluated' ? '' : decision.event_type) + '/';
+    counters = { status: decision.alert_status, bad: decision.consecutive_bad, good: decision.consecutive_good,
+      fires: decision.fire_count, pinned: decision.error_ref_n
+        ? { requests: decision.error_ref_n, errors: decision.error_ref_errors } : undefined };
     query += `
       | extend prev_errors=${prior}.0, curr_errors=${current}.0, curr_error_rate=${current / 1000}
       ${errorBaselineKql(false)}
@@ -60,4 +82,6 @@ test('steady noise, spike, sustained change and recovery produce one episode', a
   expect(rows).toEqual([expect.objectContaining({
     transitions: '////firing////resolved//', fire_count: 1, alert_status: 'ok', error_ref_n: 0,
   })]);
+  expect(rows[0]).toMatchObject({ transitions, fire_count: counters.fires,
+    alert_status: counters.status, error_ref_n: counters.pinned?.requests ?? 0 });
 });
