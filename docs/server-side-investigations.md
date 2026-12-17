@@ -33,12 +33,12 @@ proxy, web search or MCP integration is required.
    status of **Unset** means the instrumentation supplied no explicit verdict.
    Reopening the session replays recorded evidence. APM marks
    reports **Partial** when a submitted job lacks complete displayable
-   results or a metrics call failed. Services also checks for four current
-   metrics results, two prior-window results and an application waterfall.
+   results or a metrics call failed. Services also checks for four current trends,
+   two current and two prior-window measurements and an application waterfall.
    A trace ID or monitoring scrape alone leaves the report **Partial**.
    Review gaps before acting.
    When available, **Load missing evidence** runs a separate check using
-   your APM access and the original time bounds. It can read up to six
+   your APM access and the original time bounds. It can read up to eight
    metrics and submit up to two scoped Search jobs. It samples the final
    15 minutes or the selected window if shorter, then follows one request.
    Results stay in this view. The agent's saved findings remain unchanged.
@@ -162,7 +162,7 @@ declares these methods separately.
 The [backend comparison](sessions/2026-12-17-backend-comparison.md)
 uses the app-wide query grant to read a fixed scheduled result. The agent
 has a separate grant on the same route. Its instructions restrict requests to `searchJobSource=metrics`, APM series, the requested
-and preceding intervals, and six reads. The platform checks the HTTP method
+and preceding intervals, and eight reads. The platform checks the HTTP method
 and path. It cannot enforce the query parameters or the read count. Review
 this access before enabling Server or granting members access to the app.
 
@@ -189,10 +189,13 @@ The [instructions](../config/agents/apm/agent.md) require a single JSON
 report with `headline`, `conclusion`, `evidence`, `confidence`, `gaps` and
 `nextSteps`. Each finding cites its source and window. Missing fields,
 incomplete results or denied access must be reported as gaps. The agent
-uses current operation and dependency trends and two preceding service
-measurements. APM's `metricsRead: false` setting tells it to skip metrics.
+uses four operation and dependency trends for timing. Two instant reads
+per window measure requests by operation and outcome and the mean of
+the reported operation p95 gauges. Summing points on a chart can include
+data outside the window. Earlier six-read reports keep their original checks. APM's `metricsRead: false` setting tells it to skip metrics.
 The agent can sample up to six sequential KQL jobs, one hour per job and
-25 rows per result. For a long interval the selected trace is a sample.
+25 rows per result. A service review prioritizes the sampled span, its
+parent and failures before limiting rows. A full page may omit other spans.
 A single trace cannot establish the health of an entire service. The model is
 `default` with 32 turns and 300 seconds per message.
 

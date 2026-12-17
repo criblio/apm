@@ -52,6 +52,7 @@ import {
   kqlFiniteNumber,
   kqlInteger,
   kqlStringLiteral,
+  kqlSpanId,
   kqlTraceId,
 } from './kqlSafety';
 
@@ -393,18 +394,22 @@ export function findTraces(params: FindTracesParams): string {
  * Get all spans for a set of trace IDs. Used both for search result expansion
  * and the single-trace detail view.
  */
-export function traceSpans(traceIds: string[], opts?: QueryOpts & { waterfallOnly?: boolean }): string {
+export function traceSpans(traceIds: string[], opts?: QueryOpts & { waterfallOnly?: boolean; focus?: { spanId: string; parentId?: string } }): string {
   if (traceIds.length === 0 || traceIds.length > 1_000) {
     throw new Error('traceSpans requires between 1 and 1000 trace IDs');
   }
   const inList = traceIds.map((id) => kqlStringLiteral(kqlTraceId(id))).join(', ');
   if (opts?.waterfallOnly) {
+    const focus = opts.focus;
+    const parent = focus?.parentId ? `span_id == ${kqlStringLiteral(kqlSpanId(focus.parentId))}, 1, ` : '';
+    const rank = focus ? `| extend priority=case(span_id == ${kqlStringLiteral(kqlSpanId(focus.spanId))}, 0, ${parent}tostring(status_code) == "2", 2, 3)
+    ` : '';
     return `${spansBase()}
     | where trace_id in (${inList})
     | project trace_id, span_id, parent_span_id, name, kind,
               start_time_unix_nano, end_time_unix_nano,
               status_code=${statusCodeExpr(opts)}, service_name=${svcExpr(opts)}
-    | sort by start_time_unix_nano asc | limit 25`;
+    ${rank}| sort by ${focus ? 'priority asc, ' : ''}start_time_unix_nano asc | limit 25`;
   }
   return `${spansBase()}
     | where trace_id in (${inList})
@@ -427,7 +432,7 @@ export function serviceRequestSample(service: string, operation?: string) {
     | extend duration_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
              status_code=${statusCodeExpr()}
     | sort by status_code desc, duration_ms desc
-    | project _time, trace_id, name, status_code, duration_ms | limit 5`;
+    | project _time, trace_id, span_id, parent_span_id, name, status_code, duration_ms | limit 5`;
 }
 
 /**
@@ -638,6 +643,23 @@ function alertStateMachineKql(indent: string): string {
   return lines.map((l, i) => (i === 0 ? l : indent + l)).join('\n');
 }
 
+// Also exercise these exact production expressions against read-only
+// print fixtures on the Leader. Keep the evaluator's emitted KQL stable.
+export const healthSignalKql = `| extend traffic_ratio=iff(prev_requests >= ${health.trafficFloor}, curr_requests / prev_requests, 1.0)
+    | extend signal_type=case(
+               curr_requests == 0 and prev_requests >= ${health.trafficFloor}, "silent",
+               error_bad, "error_rate",
+               curr_p95 >= prev_p95 * ${health.latencyRatio} and curr_p95 >= ${health.latencyUs}
+                 and prev_p95 > 0 and curr_requests >= ${health.samples}
+                 and prev_requests >= ${health.baselineSamples}, "latency",
+               traffic_ratio <= ${health.trafficRatio} and prev_requests >= ${health.trafficFloor}, "traffic_drop",
+               "none")
+    | extend is_bad=(signal_type != "none")`;
+export const operationLatencyKql = `(prev_p95_us > 0
+                         and curr_p95_us >= prev_p95_us * ${operation.latencyRatio}
+                         and curr_p95_us >= ${operation.latencyUs}
+                         and prev_op_requests >= ${operation.baselineSamples})`;
+
 /**
  * Alert evaluator and immutable commit. It computes health, joins the latest
  * persisted evaluator event, applies the state machine, then writes the exact
@@ -717,16 +739,7 @@ export function alertEvaluator(): string {
     ${priorAlertStateJoin(true)}
     ${errorBaselineKql(getLowVolumeMode())}
     // Both windows cover 15 minutes.
-    | extend traffic_ratio=iff(prev_requests >= ${health.trafficFloor}, curr_requests / prev_requests, 1.0)
-    | extend signal_type=case(
-               curr_requests == 0 and prev_requests >= ${health.trafficFloor}, "silent",
-               error_bad, "error_rate",
-               curr_p95 >= prev_p95 * ${health.latencyRatio} and curr_p95 >= ${health.latencyUs}
-                 and prev_p95 > 0 and curr_requests >= ${health.samples}
-                 and prev_requests >= ${health.baselineSamples}, "latency",
-               traffic_ratio <= ${health.trafficRatio} and prev_requests >= ${health.trafficFloor}, "traffic_drop",
-               "none")
-    | extend is_bad=(signal_type != "none")
+    ${healthSignalKql}
     ${alertStateMachineKql('    ')}
     | project svc, curr_requests, curr_errors, curr_error_rate,
               prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
@@ -804,10 +817,7 @@ export function alertEvaluator(): string {
         // 20-span volume gate to keep the noise tolerable. Item
         // 1e in ROADMAP. A driver row (curr_p95_us=0, no baseline
         // match) is always good.
-        | extend is_bad=(prev_p95_us > 0
-                         and curr_p95_us >= prev_p95_us * ${operation.latencyRatio}
-                         and curr_p95_us >= ${operation.latencyUs}
-                         and prev_op_requests >= ${operation.baselineSamples}),
+        | extend is_bad=${operationLatencyKql},
                  evaluation_id=strcat("criblapm-eval:", tostring(bin(now(), 5m))),
                  // Constant, not iff(is_bad, ..., "none"): the alert id
                  // already names the family, and a resolved row should say

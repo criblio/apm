@@ -150,6 +150,29 @@ describe('replay and scheduled endpoint', () => {
       .toMatchObject({ incidents: { different: 1 }, investigationCandidates: 0 });
   });
 
+  it('groups two downstream fires into one young incident and withholds incomplete membership', () => {
+    const id = 'inc:upstream';
+    const prior = { ...previous, svc: 'gateway', incident_id: id, opened_at: t - 200,
+      last_fire_at: t - 200, status: 'open' };
+    const gateway = { ...prior, ...run(sources.members, 180), severity: 'sev2' };
+    const firing = (svc: string) => {
+      const alert_id = 'auto:health:' + svc;
+      return { ...fire, svc, alert_id, event_id: 'criblapm:alert:' + evaluation + ':' + alert_id };
+    };
+    const branches = ['inventory', 'orders'].flatMap(svc => [
+      { ...edge, parent: prior.svc, child: svc }, firing(svc),
+      { ...attached, alert_event_id: firing(svc).event_id, incident_id: id },
+      { ...gateway, svc, last_fire_at: t },
+    ]);
+    const cascade = [prior, gateway, ...branches];
+    expect(compareDecisions(cascade, now)).toMatchObject({ state: 'partial', incidents: { unknown: 1 },
+      correlation: { matched: 2 }, investigationCandidates: 0 });
+    const active = { ...firing(prior.svc), prev_status: 'firing', prev_bad: 2, consecutive_bad: 3,
+      event_type: 'evaluated', prev_fire_count: 1 };
+    expect(compareDecisions([...cascade, active], now)).toMatchObject({ state: 'compared', alerts: { matched: 3 },
+      incidents: { matched: 1 }, correlation: { matched: 2 }, investigationCandidates: 1 });
+  });
+
   it('deduplicates investigation candidates and refuses ambiguous events', () => {
     const id = 'auto:latency:' + service + ':checkout';
     const op = { ...fire, alert_id: id, event_id: 'criblapm:alert:' + evaluation + ':' + id,

@@ -69,7 +69,9 @@ export function traceEvidence(ui: ToolResultUi) {
   if (!spans.length) return;
   const ids = new Set(spans.map(row => row.span_id));
   if (related.some(id => !ids.has(id))) return;
-  return { spans, traceId, description, related: related.length };
+  // Priority is only for selection under the Search cap. Display in time order.
+  spans.sort((a, b) => Number(a.start_time_unix_nano) - Number(b.start_time_unix_nano));
+  return { spans, traceId, description, related: related.length, capped: rows.length >= 25 };
 }
 
 async function metricCard(id: string, path: string, body: string, status: string) {
@@ -83,7 +85,8 @@ async function metricCard(id: string, path: string, body: string, status: string
       query.length > 1500 || query.trimStart().startsWith('.') || !query.includes('criblapm_') ||
       (step !== undefined && (!Number.isSafeInteger(step) || step < 1))) return;
   const description = query.includes('latency') ? 'Latency (ms)' : 'Requests by outcome';
-  const args = { query, earliest, latest, step, description: query.includes('edge_') ? 'Dependency · ' + description : description };
+  const title = query.includes('edge_') ? 'Dependency · ' + description : description;
+  const args = { query, earliest, latest, step, description: step ? title : `${title} · ${earliest} → ${latest}` };
   const name = 'run_metrics_query';
   if (status !== '200') {
     const error = status === '403'

@@ -1,7 +1,7 @@
 import { getCurrentDataset } from '@criblio/app-utils/dataset';
 import type { InvestigatorToolCallEntry } from '@criblio/app-utils/investigator';
 import { executeToolCall, type RunSearchUi } from './agentTools';
-import { serviceMetricPlan, verifyScope, type ReviewGaps } from './serverInvestigator';
+import { metricReads, serviceMetricPlan, verifyScope, type ReviewGaps } from './serverInvestigator';
 import { traceEvidence, toolEntry } from './serverEvidence';
 import { getMetricsRead } from './metricsRead';
 import { currentQuerySignal } from './queryGeneration';
@@ -14,7 +14,8 @@ export async function loadServiceFollowUp(gap: ReviewGaps, cancel: AbortSignal,
   show: (entry: InvestigatorToolCallEntry) => void) {
   const signal = AbortSignal.any([cancel, currentQuerySignal()]);
   const { service, dataset, start, end, missingMetrics, missingTrace } = gap;
-  const plan = serviceMetricPlan(service, String(start), String(end));
+  const legacy = gap.metricCount === 6;
+  const plan = serviceMetricPlan(service, String(start), String(end), legacy);
   if (!gap.canLoad || !plan) throw new Error('The original time range could not be verified.');
   await verifyScope(dataset, signal);
   let id = 0;
@@ -28,13 +29,12 @@ export async function loadServiceFollowUp(gap: ReviewGaps, cancel: AbortSignal,
     return toolEntry(call.id, name, ui);
   }
   if (missingMetrics.length && getMetricsRead()) {
-    for (const [i, query] of [...plan.current.queries, ...plan.baseline.queries].entries()) {
+    const labels = ['Requests by outcome', 'Operation p95 (ms)', 'Dependency calls', 'Dependency p95 (ms)',
+      ...legacy ? [] : ['Selected requests by outcome', 'Selected average operation p95 (ms)'],
+      'Previous requests by outcome', legacy ? 'Previous service p95 (ms)' : 'Previous average operation p95 (ms)'];
+    for (const [i, read] of metricReads(plan).entries()) {
       if (!missingMetrics.includes(i)) continue;
-      const current = i < plan.current.queries.length;
-      const { earliest, latest } = current ? plan.current : plan.baseline;
-      const description = ['Requests by outcome', 'Operation p95 (ms)', 'Dependency calls', 'Dependency p95 (ms)',
-        'Previous requests by outcome', 'Previous service p95 (ms)'][i];
-      show(await run('run_metrics_query', { query, description, earliest, latest, step: current ? plan.current.step : undefined }));
+      show(await run('run_metrics_query', { ...read, description: labels[i] }));
     }
   }
   if (!missingTrace) return;
@@ -45,18 +45,24 @@ export async function loadServiceFollowUp(gap: ReviewGaps, cancel: AbortSignal,
   });
   const rows = (sample.result?.ui as RunSearchUi).rows;
   const request = rows.find(r => typeof r.name === 'string' && !isProbeOperation(r.name) &&
+    typeof r.span_id === 'string' && /^[\da-f]{16}$/i.test(r.span_id) &&
     typeof r.trace_id === 'string' && /^(?:[\da-f]{16}|[\da-f]{32})$/i.test(r.trace_id) &&
     Number(r._time) >= earliest && Number(r._time) <= end);
   if (!request) throw new Error('No representative application request was available in the final sample window.');
   const time = Math.floor(Number(request._time));
   const trace = await run('run_search', {
-    description: 'Request path', query: traceSpans([String(request.trace_id)], { waterfallOnly: true }),
+    description: 'Request path', query: traceSpans([String(request.trace_id)], {
+      waterfallOnly: true, focus: {
+        spanId: String(request.span_id),
+        parentId: typeof request.parent_span_id === 'string' ? request.parent_span_id : undefined,
+      },
+    }),
     earliest: String(Math.max(start, time - 60)), latest: String(Math.min(end, time + 60)), limit: 25,
   });
   const ui = trace.result?.ui;
   const path = ui && traceEvidence(ui);
   if (!path || path.traceId !== request.trace_id ||
-      !path.spans.some(row => row.service_name === service && row.name === request.name)) {
+      !path.spans.some(row => row.service_name === service && row.name === request.name && row.span_id === request.span_id)) {
     throw new Error('The trace did not return the sampled request. Check the trace in Search.');
   }
   show(trace);

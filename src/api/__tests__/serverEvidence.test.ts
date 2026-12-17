@@ -48,13 +48,18 @@ describe('server evidence replay', () => {
     const message = JSON.stringify({ service: 'cart', datasetId: 'spans', metricsRead: true,
       earliest: '-6h', latest: 'now', metricPlan: plan });
     const at = new Date(1700000000000).toISOString();
-    const reads = [plan.current, plan.baseline].flatMap(group => group.queries.flatMap((q, i) => {
+    const reads = [plan.current, plan.totals, plan.baseline].flatMap(group => group.queries.flatMap((q, i) => {
       const params = new URLSearchParams({ searchJobSource: 'metrics', query: q, earliest: group.earliest, latest: group.latest });
       if ('step' in group) params.set('step', String(group.step));
-      return rest(group.earliest + i, '/m/default_search/search/query?' + params, samples);
+      return rest(group.earliest + ('step' in group ? 'trend' : 'instant') + i, '/m/default_search/search/query?' + params, samples);
     }));
     const { cards } = await serverEvidence([...reads, ...start, ...poll, ...results], 'spans');
     expect(reviewGaps(message, at, cards)).toBeUndefined();
+    expect(reviewGaps(message, at, cards.filter((_, i) => i !== 4))).toMatchObject({
+      metricCount: 8, missingMetrics: [4],
+    });
+    const legacy = JSON.stringify({ ...JSON.parse(message), metricPlan: { current: plan.current } });
+    expect(reviewGaps(legacy, at, cards)).toMatchObject({ metricCount: 6, missingMetrics: [4, 5] });
     expect(reviewGaps(message, at, cards.slice(1))).toMatchObject({
       missingMetrics: [0], missingTrace: false, start: 1700000000 - 21600, end: 1700000000,
     });

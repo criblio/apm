@@ -819,12 +819,12 @@ for (const running of [true, false]) {
     const seed = JSON.parse(fresh[0]);
     const earliest = running ? '-6h' : '-40m';
     expect(seed).toMatchObject({ datasetId: 'my_spans', service, question: replacement, earliest, latest: 'now',
-      serviceReview: { task: expect.stringContaining('six PromQL') }, metricsRead: true });
+      serviceReview: { task: expect.stringContaining('eight PromQL') }, metricsRead: true });
     expect(seed.metricPlan.current.queries).toHaveLength(4);
     expect(seed.metricPlan.baseline.queries).toHaveLength(2);
     expect(seed.metricPlan.current.earliest).toBe(earliest);
     expect(seed.metricPlan.baseline.latest).toBe(earliest);
-    for (const query of [...seed.metricPlan.current.queries, ...seed.metricPlan.baseline.queries]) {
+    for (const query of [...seed.metricPlan.current.queries, ...seed.metricPlan.totals.queries, ...seed.metricPlan.baseline.queries]) {
       expect(query).toContain('="' + service + '"');
       expect(query).not.toContain('checkout');
     }

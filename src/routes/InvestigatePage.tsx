@@ -109,9 +109,10 @@ function renderApmToolCard(
   if (path) {
     const traces = toJaegerTraces(path.spans);
     if (traces.length === 1 && traces[0].spans.length > 0) {
-      if (path.related) traces[0].warnings = [
+      if (path.related || path.capped) traces[0].warnings = [
         ...(traces[0].warnings ?? []),
-        `${path.related} related record${path.related === 1 ? '' : 's'} without span timings omitted.`,
+        ...(path.related ? [`${path.related} related record${path.related === 1 ? '' : 's'} without span timings omitted.`] : []),
+        ...(path.capped ? ['Reached the 25-row limit. This trace may be incomplete.'] : []),
       ];
       return <TraceCard ui={{
         kind: 'trace',

@@ -70,7 +70,8 @@ for (const period of ['control', 'fault'] as const) {
             const msg = JSON.parse(req.postDataJSON().message);
             valid = msg.service === seed.service && msg.question === question && msg.datasetId === dataset &&
               msg.earliest === earliest && msg.latest === latest && !!msg.serviceReview &&
-              msg.metricPlan?.current.queries.length === 4 && msg.metricPlan?.baseline.queries.length === 2;
+              msg.metricPlan?.current.queries.length === 4 && msg.metricPlan?.totals?.queries.length === 2 &&
+              msg.metricPlan?.baseline.queries.length === 2;
             if (valid && !dry) {
               counts.starts++;
               const receipt = await route.fetch({ maxRedirects: 0, maxRetries: 0 });

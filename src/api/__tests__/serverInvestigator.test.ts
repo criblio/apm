@@ -76,7 +76,9 @@ describe('manual APM server sessions', () => {
     expect(plan.current.queries[1]).toContain('criblapm_op_latency_ms{svc="store",quantile="p95"}');
     expect(plan.current.queries[2]).toContain('criblapm_edge_calls_total{parent="store"}');
     expect(plan.current.queries[3]).toContain('criblapm_edge_latency_ms{parent="store",quantile="p95"}');
-    expect(plan.baseline.queries[0]).toContain('[21600s]');
+    expect(plan.totals).toEqual({ earliest: '-6h', latest: 'now', queries: plan.baseline.queries });
+    expect(plan.totals.queries[0]).toContain('[21600s])) by (operation, outcome)');
+    expect(plan.totals.queries[1]).toContain('[21600s])) by (operation)');
     expect(serviceMetricPlan('store', '1700000000', '1700000300')?.baseline.earliest).toBe('1699999700');
     expect(serviceMetricPlan('store', '-1h', '-3h')).toBeUndefined();
   });

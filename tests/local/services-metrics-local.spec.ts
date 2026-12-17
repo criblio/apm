@@ -119,9 +119,14 @@ async function fixture(page: Page) {
       } else if (q.includes('first_seen=max(_time)')) {
         rows = [{ ...row, first_seen: now, error_count: 2 }];
       } else if (q.includes('trace_id in (')) {
-        rows = [{ ...row, span_id: 'b'.repeat(16), start_time_unix_nano: 1000, end_time_unix_nano: 9000 }];
+        rows = [{ ...row, span_id: 'b'.repeat(16), parent_span_id: 'a'.repeat(16), start_time_unix_nano: 5000, end_time_unix_nano: 9000 },
+          { ...row, span_id: 'a'.repeat(16), start_time_unix_nano: 1000, end_time_unix_nano: 10000 },
+          ...Array.from({ length: 23 }, (_, i) => ({
+            ...row, span_id: (i + 1).toString(16).padStart(16, '0'), parent_span_id: 'a'.repeat(16),
+            start_time_unix_nano: 2000 + i, end_time_unix_nano: 3000 + i,
+          }))];
       } else if (q.includes('sort by status_code desc, duration_ms desc')) {
-        rows = [{ ...row, name: 'GET /metrics' }, { ...row, _time: now - 5 }];
+        rows = [{ ...row, name: 'GET /metrics' }, { ...row, span_id: 'b'.repeat(16), parent_span_id: 'a'.repeat(16), _time: now - 5 }];
       } else if (q.includes('trace_start_ns')) rows = [row];
       else if (q.includes('generic_metrics') && q.includes('metric_type')) {
         rows = [{ name: 'rpc_duration_seconds', metric_type: 'gauge', samples: 47, services: 1 }];
@@ -489,21 +494,24 @@ test('the unedited six-hour Service Detail action requires metrics and an applic
   const seed = JSON.parse(posts[0]);
   expect(seed.question).toMatch(/^Investigate the current behavior of the checkout service/);
   expect(seed.serviceReview.preferredOperation).toBe('POST /purchase');
-  expect(seed.serviceReview.task).toContain('all six PromQL reads');
+  expect(seed.serviceReview.task).toContain('all eight PromQL reads');
   expect(seed.serviceReview.task).toContain('full path');
   expect(seed.metricPlan.current).toMatchObject({ earliest: '-6h', latest: 'now', step: 900 });
   expect(seed.metricPlan.baseline).toMatchObject({ earliest: '-43200s', latest: '-6h' });
-  await expect(main.getByText(/Missing 6 of 6/)).toBeVisible();
+  await expect(main.getByText(/Missing 8 of 8/)).toBeVisible();
   await expect(page.getByText('Partial', { exact: true })).toBeVisible();
   await page.locator('main > div').filter({ has: main }).screenshot({ path: test.info().outputPath('partial-review.png') });
   const before = { metrics: queries.length, jobs: jobs.size };
   await main.getByRole('button', { name: 'Load missing evidence' }).click();
   await expect(main.getByText(/Trace: Request path/)).toBeVisible();
-  expect(queries.slice(before.metrics)).toEqual([...seed.metricPlan.current.queries, ...seed.metricPlan.baseline.queries]);
+  await expect(main.getByText(/Reached the 25-row limit/)).toBeVisible();
+  expect(queries.slice(before.metrics)).toEqual([...seed.metricPlan.current.queries, ...seed.metricPlan.totals.queries, ...seed.metricPlan.baseline.queries]);
   const searches = [...jobs.values()].slice(before.jobs);
   expect(searches).toHaveLength(2);
   expect(searches[0]).toContain('name == "POST /purchase"');
   expect(searches[1]).toContain(trace);
+  expect(searches[1]).toContain('case(span_id == "bbbbbbbbbbbbbbbb", 0, span_id == "aaaaaaaaaaaaaaaa", 1');
+  expect(searches[1]).toContain('sort by priority asc, start_time_unix_nano asc | limit 25');
   expect(searches[1]).not.toContain('resource_attributes');
   expect(posts).toHaveLength(1);
   await expect(main.getByText('Finished sampling')).toBeVisible();

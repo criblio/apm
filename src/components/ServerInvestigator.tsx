@@ -75,7 +75,7 @@ function MissingServiceEvidence({ gaps, renderToolCard }: {
   }
   return <>
     <Alert appearance="warning" layout="section">
-      Partial investigation. {metrics > 0 && `Missing ${metrics} of 6 metrics results for the selected window and its baseline. `}
+      Partial investigation. {metrics > 0 && `Missing ${metrics} of ${gaps.metricCount} metrics results for the selected window and its baseline. `}
       {gaps.missingTrace && 'The agent did not return an application request waterfall.'}
     </Alert>
     {gaps.canLoad && reads && status === 'idle' && <div className={s.row}>

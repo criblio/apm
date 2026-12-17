@@ -17,7 +17,7 @@ export function assessPayment(e: Evidence, period: 'fault' | 'control', start: n
   const operation = /\bcharge\b/i.test(e.findings);
   // This measures *visible trend charts*. Instant values without time labels
   // cannot prove a chart was rendered for the selected window.
-  const scope = e.metrics.filter(m => m.populated && /svc\s*=\s*"payment"/.test(m.query)
+  const scope = e.metrics.filter(m => m.populated && /\bstep \d+s?\b/i.test(m.text) && /svc\s*=\s*"payment"/.test(m.query)
     && m.text.includes(String(start)) && m.text.includes(String(start + 900)));
   const requests = scope.some(m => /criblapm_requests_total/.test(m.query));
   const p95 = scope.some(m => /criblapm_(?:request|op)_latency_ms/.test(m.query) && /p95/.test(m.query));

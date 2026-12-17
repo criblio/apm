@@ -1710,7 +1710,7 @@ exports[`queries.ts — golden snapshots + invariants > serviceRequestSample > s
     | extend duration_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
              status_code=tostring(status.code)
     | sort by status_code desc, duration_ms desc
-    | project _time, trace_id, name, status_code, duration_ms | limit 5"
+    | project _time, trace_id, span_id, parent_span_id, name, status_code, duration_ms | limit 5"
 `;
 
 exports[`queries.ts — golden snapshots + invariants > serviceRequestSample discover > snapshot stable 1`] = `
@@ -1721,7 +1721,7 @@ exports[`queries.ts — golden snapshots + invariants > serviceRequestSample dis
     | extend duration_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
              status_code=tostring(status.code)
     | sort by status_code desc, duration_ms desc
-    | project _time, trace_id, name, status_code, duration_ms | limit 5"
+    | project _time, trace_id, span_id, parent_span_id, name, status_code, duration_ms | limit 5"
 `;
 
 exports[`queries.ts — golden snapshots + invariants > serviceStatusCodeMix > snapshot stable 1`] = `

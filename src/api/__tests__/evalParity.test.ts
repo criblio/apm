@@ -69,7 +69,7 @@ describe('historical alert replay', () => {
 
 describe('paired Investigator scoring', () => {
   const metrics = ['requests_total', 'op_latency_ms'].map(name => ({
-    populated: true, query: 'criblapm_' + name + '{svc="payment",quantile="p95"}', text: t + ' → ' + (t + 900),
+    populated: true, query: 'criblapm_' + name + '{svc="payment",quantile="p95"}', text: t + ' → ' + (t + 900) + ', step 60s',
   }));
   const good = {
     metrics, partial: false, conclusion: 'DEGRADED. Investigate payment.',
@@ -83,6 +83,7 @@ describe('paired Investigator scoring', () => {
       { conclusion: 'HEALTHY' }, { partial: true }, { traces: [{ spans: 25, payment: false }] },
       { findings: 'Charge prior errors 494 at 0.252 ms.' }, { metrics: metrics.slice(1) },
       { metrics: metrics.map(m => ({ ...m, text: 'unrelated window' })) },
+      { metrics: metrics.map(m => ({ ...m, text: t + ' → ' + (t + 900) })) },
     ]) expect(score({ ...good, ...patch }).pass).toBe(false);
   });
   it('rejects a plausible healthy answer that summed the first out-of-window bucket', () => {

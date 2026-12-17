@@ -85,3 +85,50 @@ test('steady noise, spike, sustained change and recovery produce one episode', a
   expect(rows[0]).toMatchObject({ transitions, fire_count: counters.fires,
     alert_status: counters.status, error_ref_n: counters.pinned?.requests ?? 0 });
 });
+
+test('traffic, missing reference and latency gates agree with the writer on both alert arms', async () => {
+  const { healthSignalKql, operationLatencyKql } = await import('../src/api/queries');
+  const cases = [
+    // label, previous count, current count, previous p95, current p95 (microseconds)
+    ['silent', 50, 0, 1000, 0],
+    ['quiet', 49, 0, 1000, 0],
+    ['half', 100, 50, 1000, 1000],
+    ['above-half', 100, 51, 1000, 1000],
+    ['latency-before-traffic', 100, 20, 1000, 100000],
+    ['below-service-volume', 99, 80, 1000, 100000],
+    ['below-service-floor', 100, 100, 1000, 99999],
+    ['operation-threshold', 20, 20, 1000, 250000],
+    ['below-operation-volume', 19, 20, 1000, 250000],
+    ['ratio-threshold', 100, 100, 100000, 300000],
+    ['below-ratio', 100, 100, 100000, 299999],
+    ['absent-p95', 100, 100, 0, 300000],
+    ['missing-reference', 0, 100, 0, 300000],
+  ] as const;
+  const fixtures = cases.map(([label, m, n, prev, curr]) =>
+    `print label="${label}", prev_requests=${m}.0, curr_requests=${n}.0, prev_p95=${prev}.0, curr_p95=${curr}.0, error_bad=false`);
+  const query = `${fixtures.map((s, i) => i ? `| union (${s})` : s).join('\n')}
+    ${healthSignalKql}
+    | extend curr_p95_us=curr_p95, prev_p95_us=prev_p95, prev_op_requests=prev_requests
+    | extend op_bad=${operationLatencyKql}
+    | project label, signal_type, op_bad`;
+  const rows = await runQuery(query, '-1m', 'now');
+  const byName = new Map(rows.map(row => [row.label, row]));
+  expect(byName.size).toBe(cases.length);
+  for (const [label, m, n, prev, curr] of cases) {
+    const observation: Observation = {
+      kind: 'service', lowVolume: false, prior: { status: 'ok', bad: 0, good: 0, fires: 0 },
+      current: { requests: n, errors: 0, p95Us: curr },
+      reference: { requests: m, errors: 0, p95Us: prev },
+    };
+    const row = byName.get(label);
+    const service = evaluateAlert(observation);
+    if (m) expect(service?.signal_type, label).toBe(row?.signal_type);
+    else {
+      // The writer has no positive signal. A missing reference still cannot prove recovery.
+      expect(row?.signal_type).toBe('none');
+      expect(service).toBeNull();
+    }
+    const operation = evaluateAlert({ ...observation, kind: 'operation' });
+    expect(operation?.is_bad ?? false, label).toBe(row?.op_bad);
+  }
+});

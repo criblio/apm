@@ -34,7 +34,7 @@ describe('the APM installation contains a single bounded Investigator', () => {
     const metrics = instructions.indexOf('GET ' + search + '/query?searchJobSource=metrics');
     expect(metrics).toBeGreaterThan(0);
     expect(metrics).toBeLessThan(instructions.indexOf('POST ' + search + '/jobs'));
-    expect(instructions).toContain('at most six metrics reads');
+    expect(instructions).toContain('at most eight metrics reads');
     expect(instructions).toContain('metricsRead is false');
     expect(instructions).toContain('running or queued job REQUIRES another GET');
     expect(instructions).toContain('trace_id, span_id, parent_span_id, service_name');

@@ -167,7 +167,12 @@ Key series (all \`criblapm_\` prefixed; core PromQL only — no
   status mix.
 
 Pass \`step\` (seconds) for a time series (trend/slope); omit it for
-an instant snapshot over \`[earliest, latest]\`.
+an instant snapshot over \`[earliest, latest]\`. Never sum chart points
+to get a total. For each window use a separate instant query ending at
+its latest, with a range equal to its duration. Compare like operations.
+Report failures / total requests (all outcomes) together for the main
+operation. Use trends for timing and render a representative application
+trace when requested.
 
 ### Field access rules (CRITICAL — Cribl KQL dialect)
 
