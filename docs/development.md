@@ -111,6 +111,15 @@ Check for local edits before applying it. The ownership review accepts a
 matching user-created search whether it came from Settings or the CLI.
 An attributed app ID alone does not establish ownership.
 
+Version 0.21.8 supports only the three read-only producers verified in
+[staging](sessions/2026-12-17-search-handoff.md). They are
+`criblapm__sysarch_dependencies`, `criblapm__home_service_summary` and
+`criblapm__svc_operations`. Moving them changes who can see cached data.
+Check access with a representative user. Keep the evaluator, grouper,
+incident state and decision comparison with the operator. The evaluator
+requires separate permission to export to a Search dataset. A private
+comparison without access to its inputs can succeed with zero alert rows.
+
 1. Pause concurrent CLI deploys, provisioning and Unprovision. Review only
    one search at a time. Use a Search administrator who can see every
    notification binding. Back up any local changes and check the last

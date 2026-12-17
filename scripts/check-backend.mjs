@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { decisionInputs } from '../src/api/decisionInputs.ts';
+import { decisionInputs, sources } from '../src/api/decisionInputs.ts';
 import manifest from '../package.json' with { type: 'json' };
 
 const { version } = manifest;
@@ -11,6 +11,7 @@ const marker = '/api/v1/kvstore/lifecycle/status';
 const settings = '/api/v1/kvstore/settings/app';
 const inventory = '/api/v1/m/default_search/search/saved?limit=200&offset=0';
 const inputPath = '/api/v1/m/default_search/search/saved/' + decisionInputs.id;
+const edgePath = '/api/v1/m/default_search/search/saved/' + sources.edges;
 const resultPath = '/api/v1/m/default_search/search/query?queryId=' + decisionInputs.id + '&force=false&offset=0&limit=1001';
 for (const event of ['status', 'upgrade', 'uninstall', 'compareDecisions', 'searchHandoff']) {
   const calls = [];
@@ -23,6 +24,7 @@ for (const event of ['status', 'upgrade', 'uninstall', 'compareDecisions', 'sear
       if (path === marker) return Response.json({ schema: 1, version });
       if (path === settings) return Response.json({});
       if (path === inventory) return Response.json({ count: 0, totalCount: 0, offset: 0, items: [] });
+      if (path === edgePath) return Response.json({ count: 1, items: [{ id: sources.edges }] });
       if (path === inputPath) return Response.json({ items: [decisionInputs] });
       if (path === resultPath) {
         const now = Date.now();
@@ -42,10 +44,10 @@ for (const event of ['status', 'upgrade', 'uninstall', 'compareDecisions', 'sear
     assert.equal(result.status, 409);
     assert.deepEqual(calls, []);
     const checked = await module.exports.onRequest(new Request('https://example.invalid', {
-      method: 'POST', body: JSON.stringify({ action: 'inspect', version, id: decisionInputs.id }),
+      method: 'POST', body: JSON.stringify({ action: 'inspect', version, id: sources.edges }),
     }), { ...context, installationId: 'test' });
     assert.equal((await checked.json()).state, 'review');
-    assert.deepEqual(calls, [['GET', settings], ['GET', inputPath]]);
+    assert.deepEqual(calls, [['GET', settings], ['GET', edgePath]]);
   } else if (event === 'compareDecisions') {
     assert.equal(result.status, 200);
     assert.deepEqual(await result.json(), { state: 'empty' });

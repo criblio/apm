@@ -3,7 +3,7 @@ import { savedSearchBody, savedSearchesPath } from '@criblio/app-utils/provision
 import { version } from '../package.json';
 import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { loadAppSettings } from '../src/api/storedSettings.js';
-import { getHandoffPlan, ownership, prerequisites, type SearchRow } from '../src/api/handoffPlan.js';
+import { getHandoffPlan, ownership, type SearchRow } from '../src/api/handoffPlan.js';
 
 type Context = { appId: string; installationId: string };
 
@@ -37,17 +37,9 @@ export async function onRequest(request: Request, context: Context) {
         body.expected !== JSON.stringify(savedSearchBody(target))) {
       return fail(409);
     }
-    for (const id of prerequisites(target.id)) {
-      const need = plan.find(s => s.id === id);
-      const data = await createBackendHttpClient({ signal }).get(savedSearchesPath(id)) as {
-        count: number; items: SearchRow[];
-      };
-      if (!need || data?.count !== 1 || data.items?.length !== 1 ||
-          ownership(need, data.items[0], installationId) !== 'owned') return fail(409);
-    }
     // Lookup checks use the operator's permissions. The backend never seeds them.
-    // Native Search ownership and the exact
-    // definition are the receipt. Never infer permission from shared app KV.
+    // Native Search ownership and the exact definition are the receipt.
+    // Never infer permission from shared app KV.
     const state = await resumeSearchHandoff({ prefix: 'criblapm__', plan: [target] }, {
       appId, installationId, id: target.id, signal, verifiedLookups: new Set(),
       stillApproved: async receipt => receipt.installationId === installationId && receipt.definition.id === target.id,

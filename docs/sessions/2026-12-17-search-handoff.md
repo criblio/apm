@@ -41,3 +41,47 @@ logic or dataset acceleration was requested.
   for `criblapm__home_service_summary` and `criblapm__svc_operations`
   returned 17 and 41 rows respectively. These matched the previous
   user-owned runs.
+- At 23:02 Search refused to create `criblapm__home_alerts` under the
+  app identity. The Leader logged a missing Lakehouse dataset export
+  permission. We verified absence and restored the original definition
+  under the operator before its next tick. Both the 23:01 and 23:06
+  runs completed with 17 distinct event IDs, no duplicates and no fires.
+  No other writer was moved.
+- The 23:10 comparison still contained only 19 dependency edges. At
+  23:10 we checked for edits and notifications again and restored the
+  comparison to the operator. The three read-only producers stayed
+  private and app-owned.
+
+## Limits and recovery
+
+0.21.8 restricts the backend, CLI and Settings to the three verified
+read-only inputs. The UI allows only one active review or transfer per
+page. A user with access to the original definition can still lose access
+to the new private output. Validate access before proceeding further.
+
+The staging Search runtime policy contains a separate
+`GET /m/default_search/search/srr/exportToSearchEngine` capability.
+This is an authorization rule for [export](https://docs.cribl.io/search/export/).
+Adding it to APM could authorize dataset writes across the app. No such
+grant was installed. Its sufficiency remains unverified. A future trial
+should test creation and scheduled execution with a disposable writer
+before transferring the alert evaluator. Keep the comparison manual
+until a fresh projection includes decisions under the app identity.
+
+## 0.21.8 verification
+
+- Lint, 749 unit tests, type checks, bundle loading, packaging, grant
+  inspection, static security checks and 90 local browser tests passed.
+  Coverage includes both themes, keyboard navigation, cancellation,
+  denied access, notification bindings, changed definitions, overlapping
+  reviews, stale installation IDs and lost create responses.
+- Preinstall found 35 matching definitions and current acceleration.
+  After deployment the CLI verified three installation owners, 32
+  creator-only definitions and no unknown owners. In the installed UI
+  all three ownership checks succeeded with writes blocked. All 12
+  read-only host checks passed.
+- Operator replay of durable events from 22:30 to 23:12:25 UTC covered
+  153 rows across nine cycles. After 17 initial values, TypeScript matched
+  136 of 136 subsequent decisions. No invalid rows or gaps. None fired.
+  This checks continuity during the handoff. App-identity parity, noisy
+  faults and new incident attachments still need independent evidence.

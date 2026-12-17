@@ -3,10 +3,12 @@ import { savedSearchBody, savedSearchesPath } from '@criblio/app-utils/provision
 import { configureProvisioning } from '../provisioningSettings';
 import { version } from '../../../package.json';
 import { onRequest } from '../../../backend/searchHandoff';
-import { decisionInputs as target } from '../decisionInputs';
+import { decisionInputs, sources } from '../decisionInputs';
 import { getHandoffPlan, requiredLookups, type SearchRow } from '../handoffPlan';
 import { handoff, reviewHandoff } from '../searchHandoff';
 
+configureProvisioning({});
+const target = getHandoffPlan().find(item => item.id === sources.edges)!;
 const { id } = target;
 const context = { appId: 'apm', installationId: 'current' };
 const endpoint = '/endpoints/searchHandoff' as const;
@@ -98,7 +100,7 @@ describe('operator-led private saved search migration', () => {
     await expect(handoff(options, reviewed)).rejects.toThrow(/notification/);
     expect(writes).toEqual([]);
   });
-  it('moves only the selected private chain with non-default settings and checks upstream ownership', async () => {
+  it('moves only the three private read-only inputs with non-default settings and checks required lookups', async () => {
     const settings = { dataset: 'other', lowVolumeMode: true, searchCadence: '2m', metricsEmit: false };
     configureProvisioning(settings);
     const plan = getHandoffPlan();
@@ -133,7 +135,7 @@ describe('operator-led private saved search migration', () => {
     const opts = { http, endpoint };
     const dependent = plan.find(row => requiredLookups(row.id).length)!;
     await expect(reviewHandoff(opts, dependent.id)).rejects.toThrow(/lookup/);
-    await expect(reviewHandoff(opts, 'criblapm__home_alerts')).rejects.toThrow(/required input/);
+    expect(plan.map(s => s.id)).toEqual([sources.edges, 'criblapm__home_service_summary', 'criblapm__svc_operations']);
     expect(writes).toEqual([]);
     lookups = true;
     for (const s of plan) {
@@ -143,6 +145,15 @@ describe('operator-led private saved search migration', () => {
     expect(writes).toEqual(plan.map(s => s.id));
     expect(writes).not.toContain('criblapm__incidents_export');
   });
+  it.each([decisionInputs.id, sources.alerts, sources.attachments, sources.members])(
+    'blocks %s at both boundaries before an operator can delete it', async blocked => {
+      const { options, writes } = workspace();
+      await expect(reviewHandoff(options, blocked)).rejects.toThrow(/outside/);
+      const response = await request({ action: 'create', version, installationId: 'current', id: blocked,
+        expected: JSON.stringify(savedSearchBody(target)) });
+      expect(response.status).toBe(400);
+      expect(writes).toEqual([]);
+    });
   it('never retries a denied submission or deletes when absent', async () => {
     const { options, state, writes } = workspace();
     state.denied = true;

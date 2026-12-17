@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { decisionInputs } from '../../src/api/decisionInputs';
+import { getHandoffPlan } from '../../src/api/handoffPlan';
+import { configureProvisioning } from '../../src/api/provisioningSettings';
 import manifest from '../../package.json' with { type: 'json' };
 const { version } = manifest;
 
@@ -11,7 +12,9 @@ for (const theme of ['light', 'dark'] as const) {
       window.CRIBL_BASE_PATH = '/';
       window.CRIBL_API_URL = location.origin + '/api/v1';
     });
-    const { id } = decisionInputs;
+    configureProvisioning({});
+    const [target] = getHandoffPlan();
+    const { id } = target;
     const owner = { appId: 'apm', installationId: 'test' };
     let bound = true;
     let denied = true;
@@ -39,14 +42,15 @@ for (const theme of ['light', 'dark'] as const) {
       }
       const items = path.endsWith('/notifications') ? bound ? [{ id: 'custom', conf: { savedQueryId: id } }] : [] :
         path.includes('/search/saved') && state !== 'absent' ? [
-          { ...decisionInputs, user: 'operator', ...(state === 'owned' ? { appOwner: owner } : {}) },
+          { ...target, user: 'operator', ...(state === 'owned' ? { appOwner: owner } : {}) },
         ] : [];
       return route.fulfill({ json: { items, count: items.length, offset: 0, totalCount: items.length } });
     });
     await page.goto('/configuration');
     if (theme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
-    const root = page.getByRole('region', { name: decisionInputs.name });
+    const root = page.getByRole('region', { name: target.name });
     const review = root.getByRole('button', { name: 'Review ownership' });
+    const another = page.locator('#ownership section').nth(1).getByRole('button', { name: 'Review ownership' });
     await review.press('Enter');
     await expect(root.getByText(/Access denied/)).toBeVisible();
     denied = false;
@@ -55,11 +59,14 @@ for (const theme of ['light', 'dark'] as const) {
     bound = false;
     await review.click();
     await expect(root.getByText(/Deletion cannot be undone/)).toContainText(id);
+    await expect(another).toBeDisabled();
     await root.getByText('Cancel').click();
+    await expect(another).toBeEnabled();
     expect(writes).toEqual([]);
     await review.click();
     await root.getByRole('button', { name: 'Delete and recreate' }).press('Enter');
     await expect(root.getByRole('status')).toContainText('This installation owns');
+    await expect(another).toBeEnabled();
     await root.getByText('Check again').click();
     await expect(root.getByRole('status')).toContainText('This installation owns');
     expect(writes).toEqual(['delete', 'create']);

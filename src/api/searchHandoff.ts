@@ -1,7 +1,7 @@
 import { listProvisioned, savedSearchBody, savedSearchesPath, type HttpClient } from '@criblio/app-utils/provisioner';
 import { notificationsPath, savedSearchNotificationId } from '@criblio/app-utils/notifications';
 import { version } from '../../package.json';
-import { getHandoffPlan, ownership, prerequisites, requiredLookups, type SearchRow } from './handoffPlan';
+import { getHandoffPlan, ownership, requiredLookups, type SearchRow } from './handoffPlan';
 
 type Options = { http: HttpClient; endpoint: '/endpoints/searchHandoff' | '/a/apm/endpoints/searchHandoff' };
 type Receipt = { state: 'legacy' | 'owned'; id: string; installationId: string; creator?: string; expected: string };
@@ -43,14 +43,6 @@ export async function reviewHandoff({ http, endpoint }: Options, id: string): Pr
   const state = ownership(want, current, info.installationId);
   if (state === 'review' || state !== info.state) throw Error('Search edited, foreign or inconsistent.');
   if (state === 'legacy') {
-    const plan = getHandoffPlan();
-    for (const dependency of prerequisites(id)) {
-      const row = inventory.find(item => item.id === dependency);
-      const target = plan.find(item => item.id === dependency);
-      if (!row || !target || ownership(target, row, info.installationId) !== 'owned') {
-        throw Error('Move the required input first. ' + dependency);
-      }
-    }
     for (const name of requiredLookups(id)) {
       const file = name + '.csv';
       const lookup = await http.get('/m/default_search/system/lookups/' + file) as {
