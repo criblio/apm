@@ -25,7 +25,7 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
 
 ## APM permission and data boundaries
 
-- APM omits `cribl.appAuthMode` and declares only GET on
+- APM omits `cribl.appAuthMode` and declares GET on
   `/m/default_search/search/saved` and `/m/default_search/search/saved/*`
   for the lifecycle preview, `/m/default_search/search/datasets/*`
   for runtime dataset selection and `/m/default_search/search/query`
@@ -33,16 +33,21 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   This last grant allows general queries app-wide. Limit backend use to
   cached results of the exact enabled `criblapm__decision_inputs` definition.
   Never force a run, interpolate caller input or issue inline KQL from the
-  comparison. New installs use member permissions plus these
+  comparison. POST on the saved-search collection supports only explicit
+  [ownership handoffs](docs/development.md#review-saved-search-ownership) in our
+  backend code. Every app member can exercise this broad create grant.
+  Keep deletion with the authorized operator. Never infer consent from
+  missing results, a frontend preference, shared KV or a timer.
+  New installs use member permissions plus these
   app-wide grants. Upgrades retain the installed mode when unspecified.
   Check App Settings → Permissions when diagnosing a 403. Show the failed
   action and recovery path while keeping unrelated panels usable.
   `getCriblUser()` provides identity only.
-- Inspection and deployment enforce this exact app-wide set with `--only-get-paths`.
+- Inspection and deployment enforce this exact app-wide set with `--only-grants`.
   Grants can expose unrelated query definitions and data from any dataset.
   The selected dataset does not limit permissions. Track narrower access
   under SEARCH-17151 and SEARCH-17152. Keep `default_search` literal.
-  Keep Search writes out of the backend. For a deliberate Strict
+  Allow only the reviewed create path in `searchHandoff`. For a deliberate Strict
   migration, inventory the actual methods and paths (including framework
   calls, setup and notifications), review grants with admins, replace sample
   grants, update the deploy guard and tests together, and validate a fresh

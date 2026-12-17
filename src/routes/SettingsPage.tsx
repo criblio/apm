@@ -7,6 +7,7 @@ import { APM_PROVISIONER_CONFIG } from '../api/provisioner';
 import DatasetProvisioningPanel from '../components/DatasetProvisioningPanel';
 import MetricsBackfillPanel from '../components/MetricsBackfillPanel';
 import SettingsSetupStatus from './SettingsSetupStatus';
+import SearchOwnership from './SearchOwnership';
 import SettingsNav, { type NavGroup } from './SettingsNav';
 import { areInvestigations, loadAppSettings, saveAppSettings, SETTINGS_KEY } from '../api/appSettings';
 import { setCurrentDataset, useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
@@ -245,6 +246,7 @@ export default function SettingsPage() {
       title: 'Setup',
       items: [
         { id: 'provisioning', label: 'Provisioning' },
+        { id: 'ownership', label: 'Search ownership' },
         { id: 'dataset-acceleration', label: 'Dataset acceleration' },
         { id: 'server-investigations', label: 'Server-side investigations' },
       ],
@@ -333,6 +335,8 @@ export default function SettingsPage() {
               }
             />}
           </div>
+
+          {legacyAlert === false && !settingsLoadError && <SearchOwnership />}
 
           <div id="dataset-acceleration" className={s.card}>
             <DatasetProvisioningPanel />

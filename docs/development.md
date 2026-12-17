@@ -36,7 +36,7 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   to replay historical alerts, preview a decision without exporting it,
   or compare both Investigators on fixed windows. The live Investigator
   check consumes model quota and retains Server sessions.
-- The package requires empty external proxies and four app-wide GET grants.
+- The package requires empty external proxies and four app-wide GET grants plus the saved-search collection POST.
   Inspect [agent permissions](server-side-investigations.md) separately.
   Keep the agent definition in `config/agents/apm/` so the SDK packages
   it with the existing installation.
@@ -55,7 +55,7 @@ CLI engine requirement and the generated scaffold marker. The CLI release
 and scaffold version can differ. Keep the Search-specific dedupe list.
 Do not ship sample functions, schedules or grants. The inspector verifies the
 packaged policy and deploy also verifies the server preinstall response.
-Both require exactly GET on `/m/default_search/search/saved`,
+Both enforce GET on `/m/default_search/search/saved`,
 `/m/default_search/search/saved/*`, `/m/default_search/search/query` and
 `/m/default_search/search/datasets/*`. The query route can execute inline
 or saved queries. Only use the verified cached projection in the backend.
@@ -63,14 +63,16 @@ The dataset grant covers all dataset IDs and their children. It can expose data
 outside the configured dataset through APM. Limit app sharing accordingly.
 Track administrator-approved bindings in
 [SEARCH-17152](https://taktak.atlassian.net/browse/SEARCH-17152).
-Keep the group literal and the action read-only.
+Keep the group literal. POST is permitted only on the saved-search collection.
+Every member can exercise that broad grant through the app. Installation
+review must account for the ability to create unrelated scheduled searches.
 In staging the collection alone returned
 zero visible entries while the CLI matched all 34 planned searches. Missing
 visibility can look like missing resources. Never use this preview alone to
 authorize creation. These grants apply across the app and may reveal unrelated
 definitions to members. Track the replacement under SEARCH-17151.
 Replace it with installation-scoped access when available. Keep the current
-authorization mode and avoid adding job or mutation grants. Review authorization changes separately with an admin.
+authorization mode and avoid adding job, update or deletion grants. Review authorization changes separately with an admin.
 Repeat the checks above and test Live Preview. See the
 [Builder Guide](https://docs.cribl.io/apps/builder-guide/).
 
@@ -101,16 +103,53 @@ Treat these rows, unknown owners, other apps and prior installations as
 requiring review. The report neither adopts searches nor issues receipts.
 Filtered results can omit resources. Never use absence as approval to create.
 
-The controlled create and update tests use an in-memory inventory. Live
-lifecycle functions retain GET-only Search access pending SEARCH-17151.
+### Move a private schedule to APM
+
+Use **Settings → Setup → Search ownership** after provisioning or upgrading.
+Older installations may need to apply the current provisioning plan first.
+Check for local edits before applying it. The ownership review accepts a
+matching user-created search whether it came from Settings or the CLI.
+An attributed app ID alone does not establish ownership.
+
+Version 0.21.8 supports only the three read-only producers verified in
+[staging](sessions/2026-12-17-search-handoff.md). They are
+`criblapm__sysarch_dependencies`, `criblapm__home_service_summary` and
+`criblapm__svc_operations`. Moving them changes who can see cached data.
+Check access with a representative user. Keep the evaluator, grouper,
+incident state and decision comparison with the operator. The evaluator
+requires separate permission to export to a Search dataset. A private
+comparison without access to its inputs can succeed with zero alert rows.
+
+1. Pause concurrent CLI deploys, provisioning and Unprovision. Review only
+   one search at a time. Use a Search administrator who can see every
+   notification binding. Back up any local changes and check the last
+   scheduled run in Search History.
+2. Choose **Review ownership**. Confirm the exact ID and schedule against
+   the current plan. A mismatch, foreign owner or notification requires
+   review outside the migration. Keep customizations intact.
+3. **Delete and recreate** permanently deletes the old definition with
+   the operator's permissions. APM creates the same ID and checks native
+   ownership. History, original creator and cached results may be lost.
+   Keep the page open. No cron retries this operation.
+4. Check for a new completed private run in Search History and verify its
+   data before moving a dependent search. A matching definition alone
+   is insufficient. Empty results can mean an upstream owner mismatch.
+5. On a timeout, recheck the exact ID and owner first. Do not retry an
+   ambiguous write. If a privileged operator confirms the ID is absent,
+   preview Provisioning and restore only the reviewed missing definition.
+   Restoring as a member requires a fresh handoff later.
+
+The CLI shares this workflow. Run `npm run provision:migrate -- --review ID`
+and use `--delete-and-recreate ID` only after explicit confirmation.
+The CLI checks the active installation independently. Never use Unprovision
+to transfer ownership. Keep the comparison separate from the alert writer.
 
 ## App lifecycle
 
-The CLI builds the UI and four backend bundles as part of `npm run package`.
-Two are lifecycle hooks. The other two are the lifecycle endpoint and
+The CLI builds the UI and five backend bundles as part of `npm run package`.
+Two are lifecycle hooks. The HTTP handlers cover ownership, lifecycle and
 [decision comparison](sessions/2026-12-17-backend-comparison.md). The
-comparison reports counts only. Its fixed five-minute schedule is separate
-from the selectable Search cadence and the lifecycle schedule.
+comparison reports counts only. Its input projection runs every five minutes, separately from the selectable Search cadence and the lifecycle schedule.
 
 The lifecycle endpoint accepts POST from Settings and a 15-minute UTC schedule.
 On first access it initializes the fixed `lifecycle/status` KV marker. On upgrade

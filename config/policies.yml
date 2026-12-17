@@ -1,7 +1,7 @@
-# Temporary collection read for the lifecycle preview. Applies app-wide.
+# Create for explicit ownership handoffs. App-wide, including UI calls.
 policies:
   - object: /m/default_search/search/saved
-    actions: [GET]
+    actions: [GET, POST]
   # The collection alone returns no rows when the caller lacks child visibility.
   - object: /m/default_search/search/saved/*
     actions: [GET]
