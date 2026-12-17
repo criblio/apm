@@ -1,0 +1,108 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { savedSearchBody, savedSearchesPath } from '@criblio/app-utils/provisioner';
+import { version } from '../../../package.json';
+import { onRequest } from '../../../backend/searchHandoff';
+import { decisionInputs as target } from '../decisionInputs';
+import { type SearchRow } from '../handoffPlan';
+import { handoff, reviewHandoff } from '../searchHandoff';
+
+const { id } = target;
+const context = { appId: 'apm', installationId: 'current' };
+const endpoint = '/endpoints/searchHandoff' as const;
+const legacy = { ...target, user: 'operator' };
+const owned = { ...target, user: 'app', appOwner: context };
+const request = (body: unknown) => onRequest(new Request('https://test.invalid', {
+  method: 'POST', body: JSON.stringify(body),
+}), context);
+
+function workspace() {
+  const state = { row: legacy as SearchRow | undefined, bound: false, incomplete: false,
+    loseResponse: false, denied: false };
+  const writes: string[] = [];
+  const list = (items: unknown[]) => ({ items, offset: 0, count: items.length, totalCount: items.length });
+  const read = (url: string) => {
+    if (url.includes('/notifications?')) {
+      return { ...list(state.bound ? [{ id: 'custom', conf: { savedQueryId: id } }] : []),
+        ...(state.incomplete ? { totalCount: 1 } : {}) };
+    }
+    if (!url.startsWith(savedSearchesPath())) throw Error('Unexpected URL');
+    return list(state.row ? [state.row] : []);
+  };
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (init.method === 'GET' && path === '/api/v1' + savedSearchesPath(id)) {
+      return state.row ? Response.json(read(savedSearchesPath(id))) : Response.json({}, { status: 404 });
+    }
+    if (init.method !== 'POST' || path !== '/api/v1' + savedSearchesPath() || state.row) throw Error('Unexpected write');
+    writes.push('create');
+    expect(JSON.parse(String(init.body))).toEqual(savedSearchBody(target));
+    if (state.denied) return new Response(null, { status: 403 });
+    state.row = owned;
+    if (state.loseResponse) throw Error('timeout');
+    return Response.json({});
+  });
+  const http = {
+    get: async (url: string) => read(url),
+    del: async (url: string) => {
+      expect(url).toBe(savedSearchesPath(id));
+      writes.push('delete');
+      state.row = undefined;
+    },
+    post: async (url: string, body: unknown) => {
+      expect(url).toBe(endpoint);
+      const result = await request(body);
+      if (!result.ok) throw Error('Stopped');
+      return result.json();
+    },
+    patch: async () => { throw Error('Never update'); },
+  };
+  return { state, writes, options: { http, endpoint } };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('operator-led private saved search migration', () => {
+  it.each([true, false])('verifies the new installation after a single handoff, response lost %s', async lose => {
+    const { state, writes, options } = workspace();
+    const reviewed = await reviewHandoff(options, id);
+    expect(writes).toEqual([]);
+    state.loseResponse = lose;
+    expect((await handoff(options, reviewed)).state).toBe('owned');
+    expect((await handoff(options, reviewed)).state).toBe('owned');
+    expect(writes).toEqual(['delete', 'create']);
+  });
+  it('blocks changed, foreign, shared or ambiguous objects, stale creators and notifications', async () => {
+    const { options, state, writes } = workspace();
+    const reviewed = await reviewHandoff(options, id);
+    for (const patch of [{ query: 'changed' }, { schedule: { ...target.schedule, enabled: false } },
+      { user: 'other' }, { isPrivate: false }, { chartConfig: {} },
+      { appOwner: { ...context, installationId: 'previous' } }, { appOwner: { ...context, appId: 'other' } }]) {
+      state.row = { ...legacy, ...patch };
+      await expect(handoff(options, reviewed)).rejects.toThrow();
+    }
+    state.row = legacy;
+    state.bound = true;
+    await expect(handoff(options, reviewed)).rejects.toThrow(/notification/);
+    state.bound = false;
+    state.incomplete = true;
+    await expect(handoff(options, reviewed)).rejects.toThrow(/notification/);
+    expect(writes).toEqual([]);
+  });
+  it('never retries a denied submission or deletes when absent', async () => {
+    const { options, state, writes } = workspace();
+    state.denied = true;
+    const reviewed = await reviewHandoff(options, id);
+    await expect(handoff(options, reviewed)).rejects.toThrow(/missing/);
+    await expect(handoff(options, reviewed)).rejects.toThrow(/missing/);
+    expect(writes).toEqual(['delete', 'create']);
+  });
+  it('rejects caller KQL, wrong versions, foreign installations and occupied IDs', async () => {
+    const { writes } = workspace();
+    const body = { action: 'create', installationId: 'current', id, version };
+    for (const patch of [{ query: 'print bad=1' }, { installationId: 'old' },
+      { version: 'older' }, { id: 'criblapm__home_alerts' }, { action: 'delete' }]) {
+      expect((await request({ ...body, ...patch })).ok).toBe(false);
+    }
+    expect(await (await request(body)).json()).toMatchObject({ state: 'review' });
+    expect(writes).toEqual([]);
+  });
+});

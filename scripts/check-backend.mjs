@@ -12,7 +12,7 @@ const settings = '/api/v1/kvstore/settings/app';
 const inventory = '/api/v1/m/default_search/search/saved?limit=200&offset=0';
 const inputPath = '/api/v1/m/default_search/search/saved/' + decisionInputs.id;
 const resultPath = '/api/v1/m/default_search/search/query?queryId=' + decisionInputs.id + '&force=false&offset=0&limit=1001';
-for (const event of ['status', 'upgrade', 'uninstall', 'compareDecisions']) {
+for (const event of ['status', 'upgrade', 'uninstall', 'compareDecisions', 'searchHandoff']) {
   const calls = [];
   const module = { exports: {} };
   const file = 'backend-build/backend/' + event + '.js';
@@ -38,7 +38,15 @@ for (const event of ['status', 'upgrade', 'uninstall', 'compareDecisions']) {
   const result = await module.exports.onRequest(new Request('https://example.invalid', {
     method: 'POST', body: JSON.stringify({ event, appId: context.appId, toVersion: version, version }),
   }), context);
-  if (event === 'compareDecisions') {
+  if (event === 'searchHandoff') {
+    assert.equal(result.status, 409);
+    assert.deepEqual(calls, []);
+    const checked = await module.exports.onRequest(new Request('https://example.invalid', {
+      method: 'POST', body: JSON.stringify({ action: 'inspect', version, id: decisionInputs.id }),
+    }), { ...context, installationId: 'test' });
+    assert.equal((await checked.json()).state, 'review');
+    assert.deepEqual(calls, [['GET', inputPath]]);
+  } else if (event === 'compareDecisions') {
     assert.equal(result.status, 200);
     assert.deepEqual(await result.json(), { state: 'empty' });
     assert.deepEqual(calls, [['GET', inputPath], ['GET', resultPath]]);

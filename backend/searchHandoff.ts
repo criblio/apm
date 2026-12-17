@@ -1,0 +1,43 @@
+import { BackendRequestError, createBackendHttpClient, resumeSearchHandoff } from '@criblio/app-utils/backend-provisioner';
+import { savedSearchesPath } from '@criblio/app-utils/provisioner';
+import { version } from '../package.json';
+import { handoffPlan, ownership, type SearchRow } from '../src/api/handoffPlan.js';
+
+type Context = { appId: string; installationId: string };
+
+// No scheduled entry point. Creation requires an explicit request tied to this
+// installation and build. The operator alone can delete the existing resource.
+export async function onRequest(request: Request, context: Context) {
+  if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+  const { appId, installationId } = context;
+  const fail = (status: number) => Response.json({ state: 'review' }, { status });
+  if (appId !== 'apm' || !installationId?.trim()) return fail(409);
+  try {
+    const body = await request.json().catch(() => null);
+    const target = handoffPlan.find(s => s.id === body?.id);
+    if (!target || body.version !== version) return fail(400);
+    const reply = (state: string) => Response.json({ id: target.id, state, version, installationId });
+    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(12_000) : undefined;
+    if (body.action === 'inspect' && Object.keys(body).length === 3) {
+      const data = await createBackendHttpClient({ signal }).get(savedSearchesPath(target.id)) as {
+        count: number; items: SearchRow[];
+      };
+      if (data?.count !== 1 || data.items?.length !== 1) return fail(409);
+      return reply(ownership(target, data.items[0], installationId));
+    }
+    if (body.action !== 'create' || body.installationId !== installationId || Object.keys(body).length !== 4) {
+      return fail(409);
+    }
+    // This projection needs no lookups. Native Search ownership and the exact
+    // definition are the receipt. Never infer permission from shared app KV.
+    const state = await resumeSearchHandoff({ prefix: 'criblapm__', plan: [target] }, {
+      appId, installationId, id: target.id, signal, verifiedLookups: new Set(),
+      stillApproved: async receipt => receipt.installationId === installationId && receipt.definition.id === target.id,
+      record: async () => { /* The operator verifies the native owner independently. */ },
+    });
+    return reply(state);
+  } catch (e) {
+    return fail(e instanceof BackendRequestError && e.status === 403 ? 403 : 503);
+  }
+}

@@ -1,0 +1,71 @@
+import { listProvisioned, savedSearchesPath, type HttpClient } from '@criblio/app-utils/provisioner';
+import { notificationsPath, savedSearchNotificationId } from '@criblio/app-utils/notifications';
+import { version } from '../../package.json';
+import { handoffPlan, ownership, type SearchRow } from './handoffPlan';
+
+type Options = { http: HttpClient; endpoint: '/endpoints/searchHandoff' | '/a/apm/endpoints/searchHandoff' };
+type Receipt = { state: 'legacy' | 'owned'; id: string; installationId: string; creator?: string };
+type Notification = { id?: string; conf?: { savedQueryId?: string } };
+
+export async function checkBindings(http: HttpClient, id: string) {
+  const seen = new Set<string>();
+  let total: number | undefined;
+  for (let i = 0; i < 50; i++) {
+    const page = await http.get(notificationsPath() + '?limit=200&offset=' + seen.size) as {
+      items: Notification[]; totalCount: number; offset: number; count: number;
+    };
+    total ??= page?.totalCount;
+    if (!Number.isSafeInteger(total) || total !== page.totalCount || page.offset !== seen.size ||
+        !Array.isArray(page.items) || page.items.length !== page.count || page.count + seen.size > total) break;
+    for (const row of page.items) {
+      if (!row.id || seen.has(row.id)) throw Error('Inconsistent notification list.');
+      if (row.conf?.savedQueryId === id || row.id === savedSearchNotificationId(id) ||
+          JSON.stringify(row).includes(id)) throw Error('A notification is attached. Preserve the current search.');
+      seen.add(row.id);
+    }
+    if (seen.size === total) return;
+    if (!page.count) break;
+  }
+  throw Error('Incomplete notification inventory.');
+}
+
+export async function reviewHandoff({ http, endpoint }: Options, id: string): Promise<Receipt> {
+  const want = handoffPlan.find(row => row.id === id);
+  if (!want) throw Error('This search is outside the migration plan.');
+  const inventory = await listProvisioned(http, 'criblapm__', { requireComplete: true }) as SearchRow[];
+  const current = inventory.find(row => row.id === id);
+  if (!current) throw Error('Search missing or hidden. Review provisioning before continuing.');
+  const info = await http.post(endpoint, { id, action: 'inspect', version }) as {
+    id: string; installationId: string; version: string; state: string;
+  };
+  if (!info || info.version !== version || info.id !== id || typeof info.installationId !== 'string' ||
+      !info.installationId.trim()) throw Error('Cannot verify APM installation.');
+  const state = ownership(want, current, info.installationId);
+  if (state === 'review' || state !== info.state) throw Error('Search edited, foreign or inconsistent.');
+  if (state === 'legacy') await checkBindings(http, id);
+  return { state, id, installationId: info.installationId, creator: current.user };
+}
+
+// One operator-confirmed ID. Never retry a DELETE or POST after an uncertain response.
+export async function handoff(options: Options, reviewed: Receipt) {
+  const { id, installationId } = reviewed;
+  const { http, endpoint } = options;
+  const check = await reviewHandoff(options, id);
+  if (check.installationId !== installationId) throw Error('APM installation changed.');
+  if (check.state === 'owned') return check;
+  if (reviewed.state !== 'legacy' || check.creator !== reviewed.creator) throw Error('Search creator changed.');
+  const path = savedSearchesPath(id);
+  const last = await http.get(path) as { count: number; items: SearchRow[] };
+  const want = handoffPlan.find(item => item.id === id)!;
+  if (last?.count !== 1 || last.items?.length !== 1 || last.items[0]?.user !== reviewed.creator ||
+      ownership(want, last.items[0], installationId) !== 'legacy') throw Error('Definition changed before deletion.');
+  await http.del(path);
+  try {
+    await http.post(endpoint, { action: 'create', id, version, installationId });
+  } catch {
+    // A timeout can mean the POST committed. Only a fresh verified receipt counts.
+  }
+  const receipt = await reviewHandoff(options, id);
+  if (receipt.installationId !== installationId || receipt.state !== 'owned') throw Error('Handoff not verified.');
+  return receipt;
+}

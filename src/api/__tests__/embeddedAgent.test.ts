@@ -44,7 +44,9 @@ describe('the APM installation contains a single bounded Investigator', () => {
     const dataset = { object: search + '/datasets/*', actions: ['GET'] };
     const app = yaml('policies.yml');
     expect(app.policies).toContainEqual(dataset);
-    for (const grant of app.policies) expect(grant.actions).toEqual(['GET']);
+    for (const grant of app.policies) {
+      expect(grant.actions).toEqual(grant.object === search + '/saved' ? ['GET', 'POST'] : ['GET']);
+    }
     const metrics = { object: search + '/query', actions: ['GET'] };
     expect(app.policies).toContainEqual(metrics);
     const agent = yaml('agents/apm/policies.yml');

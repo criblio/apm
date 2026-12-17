@@ -254,10 +254,11 @@ describe('replay and scheduled endpoint', () => {
     expect(decisionInputs.query).not.toMatch(/\b(export|send|join|lookup|summarize)\b/i);
     const grants = parse(readFileSync('config/policies.yml', 'utf8')).policies;
     const paths = ['saved', 'saved/*', 'datasets/*', 'query'].map(s => '/m/default_search/search/' + s);
-    expect(grants).toEqual(paths.map(object => ({ object, actions: ['GET'] })));
+    expect(grants).toEqual(paths.map((object, i) => ({ object, actions: i === 0 ? ['GET', 'POST'] : ['GET'] })));
     const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
     for (const script of [scripts.deploy, scripts['inspect:pack']]) {
-      expect(script).toContain("--only-get-paths '" + paths.join(',') + "'");
+      const grants = paths.map((p, i) => (i === 0 ? 'GET+POST:' : 'GET:') + p);
+      expect(script).toContain("--only-grants '" + grants.join(',') + "'");
     }
   });
 });
