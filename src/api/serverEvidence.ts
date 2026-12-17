@@ -192,5 +192,5 @@ export async function serverEvidence(entries: unknown[], dataset: string) {
     if (job.start && typeof item.timeCompleted === 'number') job.durationMs = Math.max(0, item.timeCompleted - job.start);
   }
   const failedMetrics = cards.filter(card => card.result?.ui?.kind === 'metrics' && card.result.ui.error).length;
-  return { cards, missingResults: created.size + failedMetrics };
+  return { cards, missingResults: created.size + failedMetrics, incompleteSearch: created.size > 0 };
 }

@@ -580,7 +580,7 @@ async function readEvidence(view: Awaited<ReturnType<typeof readConversation>>, 
   for (const { message, messageKey, entries, done, interrupted } of groups) {
     const scope = questionScope(message);
     signal.throwIfAborted();
-    const { cards, missingResults } = await serverEvidence(entries, dataset);
+    const { cards, missingResults, incompleteSearch } = await serverEvidence(entries, dataset);
     const exchange: ServerExchange = { ...scope, messageKey, cards };
     const final = entries.at(-1);
     if (interrupted) exchange.interrupted = true;
@@ -594,8 +594,14 @@ async function readEvidence(view: Awaited<ReturnType<typeof readConversation>>, 
       if (!messageKey) {
         const gaps = reviewGaps(message, snapshot.createdAt, cards);
         if (gaps) {
-          if (result?.historyOnly || missingResults || entries.some(e => e.role === 'tool' &&
-              typeof e.content === 'string' && /^(401|403)\b/.test(e.content))) gaps.canLoad = false;
+          // A failed metric GET can be reconstructed from the trusted plan.
+          // Keep the saved report partial. Never retry an ambiguous submission,
+          // cross an authorization failure or add a Search job to this retry.
+          const denied = entries.some(e => e.role === 'tool' &&
+            typeof e.content === 'string' && /^(401|403)\b/.test(e.content));
+          if (result?.historyOnly || denied || incompleteSearch || (missingResults && gaps.missingTrace)) {
+            gaps.canLoad = false;
+          }
           exchange.reviewGaps = gaps;
         }
       }

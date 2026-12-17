@@ -41,7 +41,10 @@ proxy, web search or MCP integration is required.
    your APM access and the original time bounds. It can read up to eight
    metrics and submit up to two scoped Search jobs. It samples the final
    15 minutes or the selected window if shorter, then follows one request.
-   Results stay in this view. The agent's saved findings remain unchanged.
+   A failed metric response with a complete request path can be checked
+   using only the missing metrics. A denied request or unfinished job
+   blocks recovery. Results stay in this view. The agent's saved findings
+   remain unchanged.
    Reopening a session never triggers this check.
    Leaving stops browser polling and approval. The server can continue
    until it needs another decision. Select the session in **Recent sessions**

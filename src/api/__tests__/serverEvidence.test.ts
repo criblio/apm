@@ -1,7 +1,7 @@
 import { serviceMetricPlan } from '../serviceMetricPlan';
 import { describe, expect, it, vi } from 'vitest';
 import { serverEvidence, traceEvidence } from '../serverEvidence';
-import { reviewGaps } from '../serverInvestigator';
+import { reviewGaps, waitForReport } from '../serverInvestigator';
 
 const jobs = '/m/default_search/search/jobs';
 const query = 'dataset="spans" | project service_name, name, trace_id, span_id, parent_span_id, start_time_unix_nano, end_time_unix_nano, status_code | limit 25';
@@ -89,6 +89,35 @@ describe('server evidence replay', () => {
     expect((await serverEvidence(start, 'spans')).missingResults).toBe(1);
     expect((await serverEvidence([...start, ...poll], 'spans')).missingResults).toBe(1);
     expect((await serverEvidence([...start, ...poll, ...results], 'spans')).missingResults).toBe(0);
+  });
+
+  it('offers a separate metrics-only check after a malformed GET, never for a denial or unfinished job', async () => {
+    const plan = serviceMetricPlan('cart', '1700000000', '1700000900')!;
+    const message = JSON.stringify({ question: 'Review service', datasetId: 'spans', service: 'cart',
+      earliest: plan.current.earliest, latest: plan.current.latest, metricsRead: true, metricPlan: plan, serviceReview: {} });
+    const report = { headline: 'Partial', conclusion: 'Check p95', evidence: [], confidence: 'low',
+      gaps: ['p95 unavailable'], nextSteps: [] };
+    const [call] = rest('metric', path, []);
+    for (const [status, incomplete, canLoad] of [
+      [200, false, true], [403, false, false], [401, false, false], [200, true, false],
+    ] as const) {
+      const transcript = [{ role: 'user', content: message }, call,
+        { role: 'tool', tool_call_id: 'metric', content: status + '\n{"totalEventCount":1}' },
+        ...start, ...poll, ...results,
+        ...(incomplete ? rest('unfinished', jobs, [{ items: [{ ...job, id: 'job2' }] }],
+          { query, earliest: '-1h', latest: 'now' }) : []),
+        { role: 'assistant', content: JSON.stringify(report) }];
+      const api = vi.fn().mockResolvedValue(Response.json({ items: [{ sessionId: 'one', state: 'idle', lastSettled: 1,
+        turns: [{ seq: 1, inboxProgress: { lastMessageSeq: 1, messageDone: true }, transcript }] }] }));
+      vi.stubGlobal('window', { CRIBL_API_URL: '/api/v1' });
+      vi.stubGlobal('fetch', api);
+      try {
+        const result = await waitForReport({ sessionId: 'one', reopen: 'link' }, new AbortController().signal, undefined, vi.fn());
+        expect(result.reviewGaps).toMatchObject({ missingTrace: false, canLoad });
+        expect(result.missingResults).toBe(incomplete ? 2 : 1);
+        expect(api).toHaveBeenCalledOnce();
+      } finally { vi.unstubAllGlobals(); }
+    }
   });
 
   it('reports denied metrics as partial and never displays a private response body', async () => {

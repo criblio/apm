@@ -99,3 +99,40 @@ node --env-file=.env --import tsx eval/replay.ts --cached
   before enabling the timer. Verify the actual app identity, fresh output,
   a cross-window incident attachment with real topology, stale data and
   recovery before considering a handoff. Keep only one writer.
+
+## 0.21.3 results and 0.21.4 recovery check
+
+[0.21.3 CI](https://github.com/criblio/apm/actions/runs/50164119821)
+passed. The Leader reported two endpoints and one lifecycle timer.
+There were no changes to permissions, 35 saved searches or acceleration.
+Three distinct operator replays (21:21, 21:31 and 21:36 evaluations)
+matched all 51 emitted alert rows, with six of seven incidents
+comparable each time. These were quiet cycles.
+
+All four blocked routing checks passed. The subsequent live benchmark
+passed three of four cases under the original strict criteria. Both
+engines got the correct verdict, operation, counts, comparison, request
+and p95 trends and representative Charge span in both windows.
+
+| Engine | Window (UTC) | Charge failures / requests | Usable metric cards | Spans shown | Elapsed | Strict result |
+|---|---|---|---|---|---|---|
+| Copilot | 16:05–16:20 | 0 / 544 | 8/8 | 32 | 63 s | Pass |
+| Server | 16:05–16:20 | 0 / 544 | 6/8 | 25 | 47 s | Partial |
+| Copilot | 16:25–16:40 | 252 / 494 | 8/8 | 28 | 57 s | Pass |
+| Server | 16:25–16:40 | 252 / 494 | 8/8 | 25 | 47 s | Pass |
+
+The Server control omitted the range in both instant p95 selectors
+despite receiving fully formed paths. The report correctly flagged missing
+evidence. Both Server waterfalls reached the row cap. These are individual
+observations on two windows of one service. They do not establish runtime
+reliability, complete traces, or a speed advantage.
+
+On reopening the partial report, APM incorrectly suppressed **Load missing
+evidence** for a malformed metrics response. Version 0.21.4 separates failed
+GETs from unfinished Search submissions. It permits a user-initiated
+metrics-only check after verifying the original dataset and bounds.
+A failed authorization, history-only view, missing trace combined with
+failed reads or unfinished job still blocks this recovery path. The agent
+report remains partial. A successful browser follow-up cannot pass the
+server-side evaluation. Deterministic execution of named measurements
+by a trusted server tool would remove model transcription from this path.
