@@ -32,6 +32,10 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   `npm run security:static`, `npm run package` and `npm run inspect:pack`
   for release changes. Validate UI through Playwright in a test workspace.
   Include constrained access, empty data, and interrupted requests.
+- Use the [parity checks](sessions/2026-12-17-parity.md#running-the-checks)
+  to replay historical alerts, preview a decision without exporting it,
+  or compare both Investigators on fixed windows. The live Investigator
+  check consumes model quota and retains Server sessions.
 - The package requires empty external proxies and four app-wide GET grants.
   Inspect [agent permissions](server-side-investigations.md) separately.
   Keep the agent definition in `config/agents/apm/` so the SDK packages
