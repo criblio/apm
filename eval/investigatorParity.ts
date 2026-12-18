@@ -1,8 +1,34 @@
 import type { FrameLocator, Page } from '@playwright/test';
 
+// Count attempts in the latest snapshot, including failed calls that
+// produced no chart. Keep arguments and telemetry out of test logs.
+export function metricAudit(turns: unknown, planned: string[]) {
+  const pending = new Set(planned);
+  let attempted = 0, unexpected = 0;
+  if (!Array.isArray(turns)) return;
+  for (const turn of turns) {
+    if (!Array.isArray(turn?.transcript)) return;
+    for (const entry of turn.transcript) {
+      if (entry?.role !== 'assistant' || !Array.isArray(entry.tool_calls)) continue;
+      for (const call of entry.tool_calls) {
+        if (call?.function?.name !== 'cribl_api') continue;
+        const input = call.function.arguments;
+        let args;
+        try { args = typeof input === 'string' ? JSON.parse(input) : input; } catch { return; }
+        if (typeof args?.path !== 'string') return;
+        if (args.path.split('?')[0] !== '/m/default_search/search/query') continue;
+        attempted++;
+        if (args.method !== 'GET' || !pending.delete(args.path)) unexpected++;
+      }
+    }
+  }
+  return { attempted, unexpected, missing: pending.size };
+}
+
 // An operation-specific benchmark. This must not add demo identifiers to
 // the Investigator itself, or include the expected operation in the prompt.
 interface Evidence {
+  truncated?: boolean;
   headline?: string;
   conclusion: string;
   findings: string;
@@ -31,7 +57,7 @@ export function assessPayment(e: Evidence, period: 'fault' | 'control', start: n
     && m.text.includes(String(start)) && m.text.includes(String(start + 900)));
   const requests = scope.some(m => /criblapm_requests_total/.test(m.query));
   const p95 = scope.some(m => /criblapm_(?:request|op)_latency_ms/.test(m.query) && /p95/.test(m.query));
-  const waterfall = e.traces.some(trace => trace.payment && trace.spans > 1);
+  const waterfall = !e.truncated && e.traces.some(trace => trace.payment && trace.spans > 1);
   const baseline = /\b(?:baseline|prior|previous(?:ly)?|preceding)\b/i.test(answer);
 
   // Score the answer only, never the question, chart axes or raw job output.
@@ -65,6 +91,7 @@ export function readPaymentEvidence(root: FrameLocator | Page) {
       conclusion: report?.querySelector<HTMLElement>('[class$="__summaryConclusion"] > div:nth-child(2)')?.innerText ?? '',
       findings: report?.innerText ?? '',
       partial: document.body.innerText.includes('Partial investigation.'),
+      truncated: /Reached the \d+-row limit/.test(document.body.innerText),
       traces: Array.from(body.querySelectorAll<HTMLElement>('[class*="_traceTreeWrap_"]'))
         .filter(el => el.getClientRects().length).map(el => ({
           spans: el.querySelectorAll('[class*="_serviceName_"]').length,

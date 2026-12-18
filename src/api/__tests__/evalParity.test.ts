@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { previewQuery, replayHistory } from '../../../eval/alertReplay';
-import { assessPayment } from '../../../eval/investigatorParity';
+import { assessPayment, metricAudit } from '../../../eval/investigatorParity';
 import { setCurrentDataset } from '@criblio/app-utils/backend-state';
 import { alertEvaluator } from '../queries';
 
@@ -68,6 +68,17 @@ describe('historical alert replay', () => {
 });
 
 describe('paired Investigator scoring', () => {
+  it('counts exact metric attempts even when a retry leaves no visible result', () => {
+    const path = '/m/default_search/search/query?query=x';
+    const other = path + 'y';
+    const turns = (...calls: string[]) => [{ transcript: [{ role: 'assistant', tool_calls: calls.map(p => ({
+      function: { name: 'cribl_api', arguments: JSON.stringify({ method: 'GET', path: p }) },
+    })) }] }];
+    expect(metricAudit(turns(path, other), [path, other])).toEqual({ attempted: 2, unexpected: 0, missing: 0 });
+    expect(metricAudit(turns(path, path, '/m/default_search/search/jobs/id'), [path, other]))
+      .toEqual({ attempted: 2, unexpected: 1, missing: 1 });
+    expect(metricAudit(undefined, [path])).toBeUndefined();
+  });
   const metrics = ['requests_total', 'op_latency_ms'].map(name => ({
     populated: true, query: 'criblapm_' + name + '{svc="payment",quantile="p95"}', text: t + ' → ' + (t + 900) + ', step 60s',
   }));
@@ -80,7 +91,7 @@ describe('paired Investigator scoring', () => {
   it('requires the requested trace, trends and measured denominator with a correct judgment', () => {
     expect(score(good)).toMatchObject({ pass: true, totals: true, rate: true });
     for (const patch of [
-      { conclusion: 'HEALTHY' }, { partial: true }, { traces: [{ spans: 25, payment: false }] },
+      { conclusion: 'HEALTHY' }, { partial: true }, { truncated: true }, { traces: [{ spans: 25, payment: false }] },
       { findings: 'Charge prior errors 494 at 0.252 ms.' }, { metrics: metrics.slice(1) },
       { metrics: metrics.map(m => ({ ...m, text: 'unrelated window' })) },
       { metrics: metrics.map(m => ({ ...m, text: t + ' → ' + (t + 900) })) },

@@ -5,7 +5,7 @@ import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { createNodeMetricsTransport } from '@criblio/app-utils/provisioner';
 import { queryInstant } from '@criblio/app-utils/metrics';
 import { promOpReqErr } from '../src/api/metricNames';
-import { assessPayment, readPaymentEvidence } from '../eval/investigatorParity';
+import { assessPayment, metricAudit, readPaymentEvidence } from '../eval/investigatorParity';
 
 // Deliberately separate from both regular CI and the flag-changing scenario
 // suite. A paid run creates ONE retained investigation for each Server case.
@@ -29,7 +29,8 @@ for (const period of ['control', 'fault'] as const) {
       let session: string | undefined;
       let dataset: string | undefined;
       let valid = false;
-      let plannedMetrics = 0;
+      let plannedMetrics: string[] = [];
+      let audit: ReturnType<typeof metricAudit>;
       let armed = false;
       const dry = mode === 'dry';
       const reference = { requests: 0, errors: 0 };
@@ -65,6 +66,14 @@ for (const period of ['control', 'fault'] as const) {
       await page.route(/\/agents\/apm\/sessions(?:[/?]|$)/, async route => {
         const req = route.request();
         const path = new URL(req.url()).pathname;
+        if (req.method() === 'GET' && session && path.endsWith('/sessions/' + session)) {
+          const receipt = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+          if (receipt.ok()) {
+            const snapshot = (await receipt.json()).items?.[0];
+            audit = metricAudit(snapshot?.turns, plannedMetrics);
+          }
+          return route.fulfill({ response: receipt });
+        }
         if (req.method() === 'GET') return route.continue();
         if (armed && server && dataset && req.method() === 'POST') {
           if (path.endsWith('/sessions') && counts.starts === 0) {
@@ -74,8 +83,7 @@ for (const period of ['control', 'fault'] as const) {
               msg.metricPlan?.current?.paths?.length === 4 && msg.metricPlan?.totals?.paths?.length === 2 &&
               msg.metricPlan?.baseline?.paths?.length === 2;
             if (valid && !dry) {
-              plannedMetrics = msg.metricPlan.current.paths.length + msg.metricPlan.totals.paths.length +
-                msg.metricPlan.baseline.paths.length;
+              plannedMetrics = [...msg.metricPlan.current.paths, ...msg.metricPlan.totals.paths, ...msg.metricPlan.baseline.paths];
               counts.starts++;
               const receipt = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
               if (receipt.status() === 202) session = (await receipt.json()).items?.[0]?.sessionId;
@@ -170,13 +178,12 @@ for (const period of ['control', 'fault'] as const) {
       const score = assessPayment(evidence, period, start, reference);
       const charts = evidence.metrics.map(m => ({ scoped: m.query.includes('payment'), current: m.text.includes(earliest) && m.text.includes(latest),
         request: m.query.includes('requests_total'), p95: m.query.includes('p95'), populated: m.populated, range: m.text.includes('step ') }));
-      console.log({ charts, waterfalls: evidence.traces });
+      console.log({ charts, waterfalls: evidence.traces, truncated: evidence.truncated, audit });
       console.log({ period, engine, elapsedSeconds: Math.round((Date.now() - began) / 1000), ...counts, reference, ...score });
       if (counts.blocked || !score.pass) throw Error('Incomplete or incorrect investigation');
-      // A correct diagnosis can still exceed the agent's metric plan.
-      // Visible result cards give a lower bound on calls, not a runtime quota.
-      if (server && score.metricCards > plannedMetrics) {
-        throw Error(`Server returned ${score.metricCards} metrics results for ${plannedMetrics} planned reads`);
+      if (server && (!audit || audit.unexpected || audit.missing || audit.attempted !== plannedMetrics.length ||
+          score.metricCards !== plannedMetrics.length)) {
+        throw Error('Server metric attempts or results differ from the verified plan');
       }
     });
   }
