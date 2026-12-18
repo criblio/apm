@@ -104,6 +104,13 @@ function spansBase(): string {
   return `${datasetClause()} | where isnotnull(end_time_unix_nano)`;
 }
 
+// Database peers and messaging destinations require span attributes. Keep
+// the column itself in the filter: on Lake v2 Parquet, projecting only
+// nested keys can fail when reading several OTel aliases from the same map.
+function dependencySpansWithAttributes(): string {
+  return `${spansBase()} and isnotnull(attributes)`;
+}
+
 /**
  * Field-access helpers — pick between the flat acceleration columns
  * (when the dataset-ruleset + acceleratedFields are provisioned,
@@ -1914,7 +1921,7 @@ export function attrCatalog(sampleSpans: number = 5000, live?: { service?: strin
 /** Database clients may have no instrumented server span. A peer address
  * describes a dependency, never an inferred server-side error or service. */
 export function databaseDependencies(): string {
-  return `${spansBase()}
+  return `${dependencySpansWithAttributes()}
     | where ${KIND} in ("3", "client", "span_kind_client")
     | where isnotempty(tostring(${semanticExpr('db.system')}))
     | extend parent=${svcExpr()}, child=tostring(${semanticExpr('peer')}),
@@ -2101,7 +2108,7 @@ export function traceLogs(traceId: string): string {
  * latency metric.
  */
 export function messagingDependencies(opts?: QueryOpts): string {
-  return `${spansBase()}
+  return `${dependencySpansWithAttributes()}
     | extend svc=${svcExpr(opts)},
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2"),
@@ -2532,7 +2539,7 @@ export function metricEdgeLatencyP95Export(): string {
 /** Messaging (kafka etc.) edge counter, labelled by (svc, dest, op,
  *  system, outcome). Mirrors messagingDependencies(). */
 export function metricMessagingExport(): string {
-  return `${spansBase()}
+  return `${dependencySpansWithAttributes()}
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             outcome=iff(tostring(status.code)=="2", "error", "ok"),
@@ -2549,7 +2556,7 @@ export function metricMessagingExport(): string {
 
 /** Messaging latency histogram per (svc, dest, op, system). */
 export function metricMessagingDurationExport(): string {
-  return `${spansBase()}
+  return `${dependencySpansWithAttributes()}
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
@@ -2567,7 +2574,7 @@ export function metricMessagingDurationExport(): string {
 /** Messaging latency p95 GAUGE emitter — precomputed percentile(dur_ms,95)
  *  per (svc, dest, op, system) per minute. Replaces the histogram read. */
 export function metricMessagingLatencyP95Export(): string {
-  return `${spansBase()}
+  return `${dependencySpansWithAttributes()}
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
