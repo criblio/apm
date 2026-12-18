@@ -1,27 +1,4 @@
-/**
- * Persistent banners surfaced above every page when the workspace
- * is missing provisioning state the app depends on. Two checks
- * run in parallel via @criblio/app-utils's useProvisioningBanners:
- *
- *   1. Saved searches — the `criblapm__*` scheduled-search plan
- *      delivered via the framework provisioner. Without these,
- *      every page load runs the underlying queries live (slow).
- *
- *   2. Dataset acceleration — the otel dataset-ruleset extend
- *      expression + acceleratedFields list. Without these, queries
- *      fall back to dotted-path access (still functional, but
- *      slower). See src/api/datasetProvisioner.ts.
- *
- * Each banner persists until the corresponding provisioner runs
- * (the user clicks the Settings → Provision button). Banners
- * never dismiss — when the user fixes the underlying state they
- * also disappear because the next mount re-checks and sees them
- * as ok.
- *
- * Re-checks happen on route navigation (component remount keyed
- * to dataset in AppShell) and don't poll. Fast: each check is a
- * single API call.
- */
+/** Recheck the saved plan and selected dataset after navigation. */
 import { useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
@@ -31,7 +8,9 @@ import {
 } from '@criblio/app-utils/provisioning-banner';
 import { createBrowserHttpClient } from '@criblio/app-utils/provisioner';
 import { useDataset } from '@criblio/app-utils/dataset';
-import { planOnly, type PlanAction } from '../api/provisioner';
+import { useStore } from '@criblio/app-utils/store';
+import { settingsReady } from '../api/appSettings';
+import { pendingMetrics, planOnly, type PlanAction } from '../api/provisioner';
 import { getStatus as getDatasetStatus } from '../api/datasetProvisioner';
 import { CONFIGURATION_PATH } from '../routes/paths';
 import s from './ProvisioningBanners.module.css';
@@ -44,8 +23,10 @@ export default function ProvisioningBanners() {
   // the check races the async settings load and compares the
   // server's plan against one built from the wrong dataset.
   const dataset = useDataset();
+  const ready = useStore(settingsReady);
   const sources = useMemo<ProvisioningBannerSource[]>(
     () => {
+      if (!ready || location.pathname === CONFIGURATION_PATH) return [];
       const http = createBrowserHttpClient();
       return [
         async () => {
@@ -54,26 +35,30 @@ export default function ProvisioningBanners() {
             (a: PlanAction) => a.kind === 'create' || a.kind === 'update',
           );
           if (missing.length === 0) return null;
+          const panels = pendingMetrics(missing);
           return {
             id: 'saved-searches',
             tone: 'warning',
             title: 'Scheduled searches not fully provisioned',
             body: (
               <>
-                The app caches its hot panel queries (Home catalog,
-                sparklines, slow trace classes) as <code>criblapm__*</code>{' '}
-                scheduled saved searches.{' '}
-                {missing.length === 1
-                  ? '1 search needs'
-                  : `${missing.length} searches need`}{' '}
-                creation or update. Page loads run the underlying queries
-                live until you finish provisioning.
+                Review {missing.length} scheduled {missing.length === 1 ? 'search' : 'searches'} for{' '}
+                <code>{dataset}</code> in Settings.
+                {panels.length > 0 && ` Data may be missing or stale for ${panels.join(', ')} until the updated searches run.`}
               </>
             ),
           };
         },
         async () => {
           const status = await getDatasetStatus(http);
+          if (status.kind === 'lake' && (location.pathname === '/alerts' || location.pathname.startsWith('/incident/'))) {
+            return { id: 'lake-events', tone: 'warning', title: 'Event history unavailable', body: status.detail };
+          }
+          if (status.kind !== 'managed') return null;
+          if (status.ruleset.reason === 'fetch-failed') {
+            return { id: 'dataset-access', tone: 'info', title: 'Could not check dataset acceleration',
+              body: 'Check access to the default dataset ruleset in App Settings → Permissions.' };
+          }
           const needsAttention =
             !status.ruleset.ok || !status.acceleratedFields.ok;
           if (!needsAttention) return null;
@@ -83,29 +68,15 @@ export default function ProvisioningBanners() {
             title: 'Dataset acceleration not configured',
             body: (
               <>
-                The <code>otel</code> dataset is missing field-flattening
-                ruleset and/or accelerated-fields configuration. Queries
-                fall back to dotted-path access (still works; about
-                1.5–2.3× slower on the hot path).
+                APM can read <code>{dataset}</code> without acceleration.
+                Review field flattening and accelerated fields in Settings to speed up queries.
               </>
             ),
           };
         },
       ];
     },
-    // These deps force a `sources` rebuild — and thus a re-check via
-    // useProvisioningBanners — even though the closure reads neither.
-    //   - dataset:   planOnly() builds its plan from getCurrentDataset(),
-    //     so a dataset change must recompute the diff.
-    //   - pathname:  the banner lives in the persistent AppShell, so
-    //     without this it checks once and never again. After the user
-    //     provisions on the Configuration page and navigates away, the
-    //     path change re-runs planOnly() so a now-complete plan clears
-    //     the banner instead of it lingering until a full app reload.
-    //     planOnly() is a saved-search list (one cheap GET), not a
-    //     search job, so re-checking per navigation is inexpensive.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dataset, location.pathname],
+    [ready, dataset, location.pathname],
   );
 
   const banners = useProvisioningBanners(sources);

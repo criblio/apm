@@ -13,7 +13,8 @@
  *   2. An `acceleratedFields` array on the dataset itself listing
  *      the five fields that drive ~every query.
  *
- * Both pieces are idempotent — re-runs are noops.
+ * The rule binds a specific input to the original Lakehouse dataset.
+ * Never install it for another source or redirect an existing input.
  *
  * Used by:
  *   - Settings page "Dataset acceleration" panel (apply on click).
@@ -23,7 +24,6 @@
 import {
   datasetPath,
   rulesetPath,
-  getAcceleratedFieldsStatus,
   getRulesetRuleStatus,
   ensureAcceleratedFields,
   ensureRulesetRule,
@@ -34,6 +34,8 @@ import {
   type RulesetRuleResult,
 } from '@criblio/app-utils/dataset-provisioner';
 import type { HttpClient } from '@criblio/app-utils/provisioner';
+import { getCurrentDataset } from '@criblio/app-utils/backend-state';
+import { kqlDatasetId } from './kqlSafety';
 
 // ────────────────────────────────────────────────────────────────
 // Expected state — APM/otel specifics
@@ -88,18 +90,53 @@ function hasFlatteningAssignments(rule: DatasetRule): boolean {
 // ────────────────────────────────────────────────────────────────
 
 export interface DatasetProvisioningStatus {
+  kind: 'managed';
   ruleset: RulesetRuleStatus;
   acceleratedFields: AcceleratedFieldsStatus;
 }
 
+type UnmanagedDataset = { kind: 'lake' | 'manual'; detail: string };
+export type DatasetStatus = DatasetProvisioningStatus | UnmanagedDataset;
+
+interface DatasetInfo {
+  id: string;
+  type: string;
+  cacheConnectionInfo?: { acceleratedFields?: string[] };
+}
+
+async function accelerationTarget(http: HttpClient): Promise<UnmanagedDataset | { kind: 'managed'; info: DatasetInfo }> {
+  const id = kqlDatasetId(getCurrentDataset());
+  let info: DatasetInfo | undefined;
+  try {
+    const response = await http.get(datasetPath(id)) as { items?: DatasetInfo[] };
+    if (response.items?.length === 1) info = response.items[0];
+  } catch {
+    throw new Error(`Could not read dataset ${id}. Check the dataset name and App Settings → Permissions.`);
+  }
+  if (info?.id !== id || !info.type) {
+    throw new Error(`Could not verify dataset ${id}. Check the selected dataset in Search.`);
+  }
+  if (info.type === 'cribl_lake') {
+    return {
+      kind: 'lake',
+      detail: `APM can read spans and logs from ${id} in Cribl Lake. Alert, incident and deployment events require a Search Engine dataset because APM writes them back to the selected dataset.`,
+    };
+  }
+  if (id !== DATASET_ID || info.type !== 'cribl_search') {
+    return { kind: 'manual', detail: `APM leaves acceleration for ${id} unchanged. The built-in rule is specific to the ${DATASET_ID} Lakehouse dataset.` };
+  }
+  return { kind: 'managed', info };
+}
+
 export async function getStatus(
   http: HttpClient,
-): Promise<DatasetProvisioningStatus> {
-  const [ruleset, acceleratedFields] = await Promise.all([
-    getRulesetRuleStatus(http, RULESET_PATH, EXPECTED_RULE_ID, hasFlatteningAssignments),
-    getAcceleratedFieldsStatus(http, DATASET_PATH, EXPECTED_ACCELERATED_FIELDS),
-  ]);
-  return { ruleset, acceleratedFields };
+): Promise<DatasetStatus> {
+  const target = await accelerationTarget(http);
+  if (target.kind !== 'managed') return target;
+  const present = target.info.cacheConnectionInfo?.acceleratedFields ?? [];
+  const missing = EXPECTED_ACCELERATED_FIELDS.filter(field => !present.includes(field));
+  const ruleset = await getRulesetRuleStatus(http, RULESET_PATH, EXPECTED_RULE_ID, hasFlatteningAssignments);
+  return { kind: 'managed', ruleset, acceleratedFields: { ok: !missing.length, present, missing } };
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -111,7 +148,10 @@ export interface ApplyResult {
   acceleratedFields: AcceleratedFieldsResult;
 }
 
-export async function apply(http: HttpClient): Promise<ApplyResult> {
+export async function apply(http: HttpClient): Promise<ApplyResult | UnmanagedDataset> {
+  const target = await accelerationTarget(http);
+  if (target.kind !== 'managed') return target;
+  if (getCurrentDataset() !== DATASET_ID) throw new Error('Dataset changed. Review setup again.');
   const [ruleset, acceleratedFields] = await Promise.all([
     ensureRulesetRule(http, RULESET_PATH, EXPECTED_RULE, {
       validate: hasFlatteningAssignments,

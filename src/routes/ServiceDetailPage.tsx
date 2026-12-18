@@ -1089,7 +1089,7 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
               subtitle="Latency p50 / p95 / p99"
               series={durSeries}
               yFormat={fmtUsAxis}
-              emptyMessage={loadingLatency ? 'Loading…' : 'No data'}
+              emptyMessage={loadingLatency ? 'Loading…' : 'No latency samples'}
             />
           </div>
         </div>
@@ -1107,7 +1107,7 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
             subtitle="HTTP status classes per minute (ok baseline + errors stacked above)"
             series={statusMixSeries}
             yFormat={(v) => (v >= 1 ? v.toFixed(0) : v.toFixed(1))}
-            emptyMessage={loadingStatusMix ? 'Loading…' : 'No requests'}
+            emptyMessage={loadingStatusMix ? 'Loading…' : 'No status samples'}
             height={180}
           />
         </div>

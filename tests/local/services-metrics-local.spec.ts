@@ -11,7 +11,7 @@ async function fixture(page: Page) {
   });
   const queries: string[] = [];
   const jobs = new Map<string,string>();
-  const mode = { denied: false, empty: false, review: false, missing: 'none' as 'none' | 'inventory' | 'all' };
+  const mode = { denied: false, empty: false, review: false, missing: 'none' as 'none' | 'inventory' | 'all' | 'latency-and-status' };
   const history = { denied: false, rows: [] as object[] };
   const now = Math.floor(Date.now() / 1000);
   const result = (rows: object[]) => ({
@@ -52,6 +52,9 @@ async function fixture(page: Page) {
         return route.fulfill(result([]));
       }
       if (current && mode.missing === 'all') return route.fulfill(result([]));
+      if (mode.missing === 'latency-and-status' && /criblapm_(request_latency_ms|status_class_total)/.test(q)) {
+        return route.fulfill(result([]));
+      }
       const sample = (_value: number, labels: object, _time = now) => ({ _kind: 'sample', _value, _time, ...labels });
       const latency = q.includes('quantile="p99"') ? 90 : q.includes('quantile="p95"') ? 60 : 24;
       if (url.searchParams.has('step')) {
@@ -358,6 +361,19 @@ test('a silent service can still be opened and shows its firing alert with no cu
   await openService(page, 'inventory');
   await expect(page.getByTestId('alert-badge')).toHaveText(/firing/i);
   await expect(page.getByText(/^No request samples for this range/)).toBeVisible();
+});
+
+test('request traffic can have missing service latency and HTTP status samples', async ({ page }) => {
+  const { mode } = await fixture(page);
+  mode.missing = 'latency-and-status';
+  await page.setViewportSize({ width: 1600, height: 960 }); // Make room for the sparkline columns.
+  await page.goto('/services?range=-15m');
+  await expect(page.locator(serviceCell('checkout', 'p95'))).toHaveText('—');
+  await expect(page.getByRole('img', { name: 'No p95 samples for checkout' })).toBeVisible();
+  await page.getByRole('link', { name: 'checkout', exact: true }).click();
+  await expect(page.getByText('800 requests', { exact: false })).toBeVisible();
+  await expect(page.getByText('No latency samples', { exact: true })).toBeVisible();
+  await expect(page.getByText('No status samples', { exact: true })).toBeVisible();
 });
 
 test('service triage separates regressions from background and loads scoped evidence', async ({ page }) => {

@@ -22,6 +22,7 @@ import type { MetricsTransport } from '@criblio/app-utils/metrics';
 import {
   emitterFamilyLabel,
   makeApmPlanWindows,
+  makeApmRunExport,
   runMetricsBackfill,
   spanCountBins,
   type ApmBackfillDeps,
@@ -57,6 +58,32 @@ const hist = (id: string, sampleRate = 1): BackfillEmitter => ({
   id, metricName: id, kind: 'histogram', query: `q:${id}`, sampleRate,
 });
 const counter = (id: string): BackfillEmitter => ({ id, metricName: id, kind: 'counter', query: `q:${id}` });
+
+it('uses seconds for Search job bounds and milliseconds for coverage, over the same gap', async () => {
+  const requests: unknown[] = [];
+  const http = {
+    post: async (path: string, body: unknown) => {
+      expect(path).toBe('/m/default_search/search/jobs');
+      requests.push(body);
+      return { items: [{ id: 'job', status: 'completed' }] };
+    },
+    get: async () => requests.length === 1 ? [{ t: 1797569400, n: 25 }] : [clean(25)],
+  };
+  const res = await runMetricsBackfill([hist('example')], {
+    earliestCoveredSec: async (_, start, end) => {
+      expect([start, end]).toEqual([1797569400000, 1797569700000]);
+      return null;
+    },
+    planWindows: makeApmPlanWindows(http),
+    runExport: makeApmRunExport(http),
+  }, { horizonSec: 300, nowSec: 1797569700 });
+  const bounds = { earliest: '1797569400', latest: '1797569700' };
+  expect(requests).toEqual([
+    { ...bounds, query: expect.stringContaining('dataset="otel"') },
+    { ...bounds, query: 'q:example' },
+  ]);
+  expect(res.emitters[0]).toMatchObject({ eventsOut: 25, unreportedExports: 0 });
+});
 
 describe('makeApmPlanWindows', () => {
   it('plans counters/gauges as contiguous fixed 6h windows over the gap', async () => {

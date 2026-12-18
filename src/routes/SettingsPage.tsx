@@ -3,12 +3,12 @@ import { Button, Switch } from '@capra/core';
 import { useStore } from '@criblio/app-utils/store';
 import StatusBanner from '../components/StatusBanner';
 import ProvisioningPanel from '@criblio/app-utils/provisioning-panel';
-import { APM_PROVISIONER_CONFIG } from '../api/provisioner';
+import { APM_PROVISIONER_CONFIG, verifySavedSearches } from '../api/provisioner';
 import DatasetProvisioningPanel from '../components/DatasetProvisioningPanel';
 import MetricsBackfillPanel from '../components/MetricsBackfillPanel';
 import SettingsSetupStatus from './SettingsSetupStatus';
 import SettingsNav, { type NavGroup } from './SettingsNav';
-import { areInvestigations, loadAppSettings, saveAppSettings, SETTINGS_KEY } from '../api/appSettings';
+import { areInvestigations, loadAppSettings, saveAppSettings, settingsReady, SETTINGS_KEY } from '../api/appSettings';
 import { setCurrentDataset, useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
 import { setStreamFilterEnabled } from '../api/streamFilter';
 import { setLowVolumeMode } from '../api/lowVolumeMode';
@@ -95,6 +95,7 @@ function InvestigationSetup() {
 export default function SettingsPage() {
   const currentDataset = useDataset();
   const settingsLoadError = useDatasetLoadError();
+  const ready = useStore(settingsReady) && !settingsLoadError;
   const currentStreamFilter = useStreamFilterEnabled();
   const currentLowVolume = useLowVolumeMode();
   const currentCadence = useSearchCadence();
@@ -156,24 +157,16 @@ export default function SettingsPage() {
   const valid = trimmed.length > 0 && DATASET_NAME_PATTERN.test(trimmed);
 
   async function handleSave() {
-    if (!valid || saving) return;
+    if (!ready || !valid || saving) return;
     setSaving(true);
     setError(null);
     setFlash(null);
     try {
-      // Apply locally first so the UI updates immediately; persist in the
-      // background. If the PUT fails, surface the error and roll back
-      // the in-memory change to what was last loaded.
-      setCurrentDataset(trimmed);
       await saveAppSettings({ dataset: trimmed });
-      setFlash(`Saved. Queries now target "${trimmed}".`);
-      setTimeout(() => setFlash(null), 4000);
+      // Switching datasets remounts this page and invalidates the preview.
+      setCurrentDataset(trimmed);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-      // Roll back: reset the draft to the previous current value and
-      // re-apply that through the module so all listeners re-sync.
-      setCurrentDataset(currentDataset);
-      setDraft(currentDataset);
     } finally {
       setSaving(false);
     }
@@ -289,7 +282,7 @@ export default function SettingsPage() {
         </StatusBanner>
       )}
 
-      <SettingsSetupStatus onPlan={setLegacyAlert} />
+      {ready && <SettingsSetupStatus onPlan={setLegacyAlert} />}
 
       <div className={s.layout}>
         <aside className={s.navCol}>
@@ -300,7 +293,7 @@ export default function SettingsPage() {
           {/* ── Setup ────────────────────────────────────────── */}
           <h2 className={s.groupHeading}>Setup</h2>
           <p className={s.groupHelp}>
-            Provision scheduled searches, accelerate your dataset and choose whether to use server-side investigations.
+            Review scheduled searches for <code>{currentDataset}</code>, check dataset compatibility and configure investigations.
           </p>
 
           <div id="provisioning" className={s.card}>
@@ -309,40 +302,36 @@ export default function SettingsPage() {
               <code> npm run provision -- --dry </code> and review the upgrade before applying it.
             </StatusBanner>}
             {legacyAlert === null && <p>Waiting for a verified scheduled search inventory.</p>}
-            {legacyAlert === false && <ProvisioningPanel
+            {ready && legacyAlert === false && <ProvisioningPanel
+              key={JSON.stringify([currentDataset, currentCadence, currentStreamFilter, currentLowVolume])}
               config={APM_PROVISIONER_CONFIG}
+              afterReconcile={verifySavedSearches}
               helpText={
                 <>
-                  Cribl APM caches its expensive panel queries (Home catalog,
-                  sparklines, slow trace classes, error classes, dependency graph,
-                  latency baselines) as scheduled Cribl Saved Searches that run
-                  every few minutes. Pages then read the cached rows via{' '}
-                  <code>$vt_results</code> / lookup joins, which is ~10× faster
-                  than running the underlying queries live on every load. Re-run
-                  the preview after changing the <strong>Dataset</strong> or{' '}
-                  <strong>Noise filters</strong> setting so the cached queries
-                  pick up the new values.
+                  Scheduled searches read spans from <code>{currentDataset}</code> and
+                  publish request counts, latency, status mix and service dependencies to Cribl Metrics.
+                  Changing the dataset or filters leaves existing searches unchanged.
+                  Preview the changes, review each search and verify the next scheduled run.
                 </>
               }
               dangerHelpText={
                 <>
                   Deletes every <code>criblapm__*</code> saved search from the
-                  workspace. Page loads revert to live queries (slower). Use
-                  before reinstalling the pack or to fully reset state.
+                  workspace. Metrics and alert history will stop updating.
                 </>
               }
             />}
           </div>
 
           <div id="dataset-acceleration" className={s.card}>
-            <DatasetProvisioningPanel />
+            {ready && <DatasetProvisioningPanel />}
           </div>
 
           <InvestigationSetup />
 
           <div id="metrics-backfill" className={s.card}>
             <h2 className={s.sectionTitle}>Metrics backfill</h2>
-            <MetricsBackfillPanel />
+            {ready && <MetricsBackfillPanel />}
           </div>
 
           {/* ── Workspace ────────────────────────────────────── */}
@@ -356,10 +345,9 @@ export default function SettingsPage() {
           <div id="dataset" className={s.card}>
         <h2 className={s.sectionTitle}>Dataset</h2>
         <p className={s.sectionHelp}>
-          All Cribl APM queries run against this Cribl Search dataset.
-          It should contain OpenTelemetry span + log events (i.e. the same
-          schema produced by the OpenTelemetry Collector's OTLP pipeline).
-          Defaults to <code>otel</code>.
+          Select the Search dataset containing OpenTelemetry spans and logs.
+          Cribl Metrics uses the separate <code>metrics</code> dataset.
+          After saving, review the scheduled searches in Setup.
         </p>
 
         <div className={s.currentRow}>
@@ -413,7 +401,7 @@ export default function SettingsPage() {
             type="button"
             className={s.primaryBtn}
             onClick={handleSave}
-            disabled={!dirty || !valid || saving}
+            disabled={!ready || !dirty || !valid || saving}
           >
             {saving ? 'Saving…' : 'Save'}
           </button>

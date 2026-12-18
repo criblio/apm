@@ -19,6 +19,7 @@
  *     builders pick up the new state on the next call.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { Button } from '@capra/core';
 import { createBrowserHttpClient } from '@criblio/app-utils/provisioner';
 import {
   apply as applyDatasetProvisioning,
@@ -26,14 +27,16 @@ import {
   EXPECTED_ACCELERATED_FIELDS,
   type ApplyResult,
   type DatasetProvisioningStatus,
+  type DatasetStatus,
 } from '../api/datasetProvisioner';
 import { resetFlatFieldsCache } from '../api/featureDetect';
 import s from './DatasetProvisioningPanel.module.css';
 
 export default function DatasetProvisioningPanel() {
-  const [status, setStatus] = useState<DatasetProvisioningStatus | null>(null);
+  const [status, setStatus] = useState<DatasetStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
+  const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<ApplyResult | null>(null);
 
@@ -54,16 +57,23 @@ export default function DatasetProvisioningPanel() {
     void refresh();
   }, [refresh]);
 
-  const allOk = !!(status?.ruleset.ok && status?.acceleratedFields.ok);
-  const canApply = !loading && !applying && status != null && !allOk;
+  const allOk = status?.kind === 'managed' && status.ruleset.ok && status.acceleratedFields.ok;
+  const canApply = !loading && !applying && !error && status?.kind === 'managed'
+    && status.ruleset.reason !== 'fetch-failed' && !allOk;
 
   const onApply = useCallback(async () => {
+    if (!canApply || !confirm) return;
+    setConfirm(false);
     setApplying(true);
     setError(null);
     setLastResult(null);
     try {
       const http = createBrowserHttpClient();
       const result = await applyDatasetProvisioning(http);
+      if ('detail' in result) {
+        setStatus(result);
+        return;
+      }
       setLastResult(result);
       // Re-read status so the UI reflects what's now on the server,
       // and clear the feature-detect cache so the next query in
@@ -75,7 +85,17 @@ export default function DatasetProvisioningPanel() {
     } finally {
       setApplying(false);
     }
-  }, [refresh]);
+  }, [canApply, confirm, refresh]);
+
+  if (status?.kind !== 'managed') {
+    return (
+      <div className={s.panel}>
+        <h2 className={s.title}>Dataset acceleration</h2>
+        <p className={s.subtitle} role="status">{loading ? 'Checking current state…' : error ?? status?.detail}</p>
+        {error && <Button variant="secondary" onClick={refresh}>Retry dataset check</Button>}
+      </div>
+    );
+  }
 
   return (
     <div className={s.panel}>
@@ -133,15 +153,19 @@ export default function DatasetProvisioningPanel() {
         </div>
       )}
 
+      {confirm && <p role="status" className={s.subtitle}>
+        Update the <code>opentelemetry_demo</code> rule in the default ruleset and
+        accelerated fields on <code>otel</code>? This can change how incoming events are routed.
+      </p>}
       <div className={s.actions}>
-        <button
-          type="button"
-          className={s.applyButton}
-          onClick={() => void onApply()}
-          disabled={!canApply}
-        >
-          {applying ? 'Applying…' : 'Provision dataset'}
-        </button>
+        {error || status.ruleset.reason === 'fetch-failed'
+          ? <Button variant="secondary" disabled={loading} onClick={refresh}>Retry dataset check</Button>
+          : confirm ? <>
+            <Button variant="secondary" onClick={() => setConfirm(false)}>Cancel</Button>
+            <Button variant="primary" disabled={!canApply} onClick={onApply}>Update otel</Button>
+          </> : <Button variant="primary" disabled={!canApply} onClick={() => setConfirm(true)}>
+            {applying ? 'Applying…' : 'Provision dataset'}
+          </Button>}
         {allOk && !applying && (
           <span className={s.allOk}>All set — no changes needed.</span>
         )}
