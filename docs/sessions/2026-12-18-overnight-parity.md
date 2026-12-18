@@ -128,3 +128,49 @@ An operation observation alone cannot satisfy that check. From 07:10 to
 11:10 all 48 cycles included the focus service. All 816 alert decisions
 matched, with two firings, two single attachments and two recoveries.
 No operation latency alert was emitted in those four hours.
+
+### Expanded Investigator benchmark
+
+On 0.21.19, both engines passed the original four payment and ad
+reviews. The answers included both windows' failure counts and the
+current rate. Four additional windows also passed. The additional runs
+made the prior count and current percentage mandatory. They also checked
+for two visible p95 measurements within 1% of independently queried
+operation gauges. This last check is supplemental. It cannot establish
+the direction of change or the model's interpretation.
+
+| Target and start in UTC | Failed requests | Spans in both waterfalls |
+| --- | --- | --- |
+| Payment, Dec 17 at 16:05 | 0/544 | 65 |
+| Payment, Dec 17 at 16:25 | 252/494 | 48 |
+| Ad, Dec 18 at 09:42 | 0/135 | 14 |
+| Ad, Dec 18 at 09:59:30 | 20/183 | 14 |
+| Cart, Dec 18 at 11:43 | 240/491 | 53 |
+
+The cart fault passed 15/15 product checks. The service badge was
+verified on a revisit 17 minutes 37 seconds after activation. The alert
+recovered at 12:21 and the incident returned to resolved in the 12:24
+fold. Both Investigators selected EmptyCart over two busier operations.
+The prior interval already contained 34 failures in 594 requests.
+To repeat that test, set `APM_PARITY_TARGET=cart` and run the fault pair
+only. A healthy cart can legitimately select a different operation.
+
+### Database lock cascade
+
+The lock test produced slow database calls and passed the product
+catalog p99 check. The runner restored the flag after that check.
+Between 12:20 and 12:50 the backend matched all 115 emitted alert
+decisions, including 13 operation observations. Each of nine firing
+transitions had one incident attachment. Several alerts were still
+recovering at 12:50.
+
+The `recommendation` benchmark on Dec 18 at 12:08 and 12:24 requires a
+measured slowdown as well as elevated errors in the second interval.
+On 0.21.19 both Investigators found 42 failures in 156 requests in
+that interval. One Server read dropped the required range from
+dependency latency, leaving a partial report. The test also misread
+thousands separators in p95 values. Version 0.21.20 supplies complete
+GET argument objects. The harness verifies their shape before sending,
+checks actual attempts independently and accepts grouped digits in
+timings. Earlier reports still use the plan reconstructed from their
+original window when checking for gaps.

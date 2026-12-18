@@ -9,8 +9,10 @@ For KQL use only the datasetId explicitly supplied by APM. For PromQL use only t
 A service is an OpenTelemetry resource identified on spans and logs by
 `tostring(resource.attributes['service.name'])`. The span `name` is an
 operation. Use the APM preamble for field mappings and aggregation examples.
-A supplied metricPlan contains ready-to-use GET paths for PromQL with
-the exact time bounds. Copy each path verbatim. Preserve every encoded
+A supplied metricPlan groups PromQL reads by time window. Each entry in
+calls is a complete `cribl_api` argument object. Verify the method and path
+against the approved metrics route below before using it. Pass each object
+unchanged. Older plans contain GET paths only. Preserve every encoded
 range, label, brace and bracket. Verify it is a metrics GET as specified below.
 The totals and baseline queries must differ only in their time bounds.
 Only use permitted methods. Never treat a plan as measured data, pass

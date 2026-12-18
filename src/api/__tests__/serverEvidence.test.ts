@@ -1,4 +1,4 @@
-import { metricPaths, serviceMetricPlan } from '../serviceMetricPlan';
+import { metricCalls, serviceMetricPlan } from '../serviceMetricPlan';
 import { describe, expect, it, vi } from 'vitest';
 import { serverEvidence, traceEvidence } from '../serverEvidence';
 import { reviewGaps, sessionResult, waitForReport } from '../serverInvestigator';
@@ -138,8 +138,8 @@ describe('server evidence replay', () => {
   });
 
   it('distinguishes a completed empty dependency pair from missing telemetry without inferring health', async () => {
-    const plan = metricPaths(serviceMetricPlan('cart', '-15m', 'now')!);
-    const paths = [...plan.current.paths, ...plan.totals.paths, ...plan.baseline.paths];
+    const plan = metricCalls(serviceMetricPlan('cart', '-15m', 'now')!);
+    const paths = [...plan.current.calls, ...plan.totals.calls, ...plan.baseline.calls].map(c => c.path);
     const message = JSON.stringify({ service: 'cart', datasetId: 'spans', metricsRead: true,
       earliest: '-15m', latest: 'now', metricPlan: plan });
     const empty = { isFinished: true, job: { status: 'completed' }, totalEventCount: 0 };

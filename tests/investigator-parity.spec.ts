@@ -4,9 +4,9 @@ import { DEFAULT_DATASET } from '../src/datasetDefault';
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { createNodeMetricsTransport } from '@criblio/app-utils/provisioner';
 import { metricsQueryPath, queryInstant } from '@criblio/app-utils/metrics';
-import { promOpReqErr } from '../src/api/metricNames';
-import { metricPaths, metricReads, serviceMetricPlan } from '../src/api/serviceMetricPlan';
-import { assessService, auditPaths, benchmarkTarget, isTargetOperation, metricAudit, readServiceEvidence } from '../eval/investigatorParity';
+import { promOpLatencyGauge, promOpReqErr } from '../src/api/metricNames';
+import { metricCalls, metricReads, serviceMetricPlan } from '../src/api/serviceMetricPlan';
+import { assessService, auditPaths, benchmarkTarget, isTargetOperation, mentionsP95Pair, metricAudit, readServiceEvidence } from '../eval/investigatorParity';
 
 // Deliberately separate from both regular CI and the flag-changing scenario
 // suite. A paid run creates ONE retained investigation for each Server case.
@@ -32,8 +32,8 @@ for (const period of ['control', 'fault'] as const) {
       let dataset: string | undefined;
       let valid = false;
       const plan = serviceMetricPlan(target.service, earliest, latest)!;
-      const paths = metricPaths(plan);
-      const plannedMetrics = server ? [...paths.current.paths, ...paths.totals.paths, ...paths.baseline.paths] :
+      const calls = metricCalls(plan);
+      const plannedMetrics = server ? [...calls.current.calls, ...calls.totals.calls, ...calls.baseline.calls].map(c => c.path) :
         metricReads(plan).map(read => metricsQueryPath(read.query, read));
       const browserMetrics: string[] = [];
       let audit: ReturnType<typeof metricAudit>;
@@ -41,19 +41,28 @@ for (const period of ['control', 'fault'] as const) {
       const dry = mode === 'dry';
       const measure = async (from: number) => {
         const counts = { requests: 0, errors: 0 };
-        const series = await queryInstant(promOpReqErr('900s', target.service), {
-          earliest: String(from), latest: String(from + 900), transport: createNodeMetricsTransport(criblCredentialsFromEnv()),
+        const transport = createNodeMetricsTransport(criblCredentialsFromEnv());
+        const read = (query: string) => queryInstant(query, {
+          earliest: String(from), latest: String(from + 900), transport,
           signal: AbortSignal.timeout(20_000),
         });
+        const series = await read(promOpReqErr('900s', target.service));
+        const operations = new Set<string>();
         for (const row of series) {
           if (!isTargetOperation(row.labels.operation, target)) continue;
+          operations.add(String(row.labels.operation));
           if (!['ok', 'error'].includes(String(row.labels.outcome)) || !Number.isSafeInteger(row._value) || row._value < 0) {
             throw Error('Unexpected operation series');
           }
           counts.requests += Number(row._value);
           if (row.labels.outcome === 'error') counts.errors += Number(row._value);
         }
-        return counts;
+        const p95 = (await read(promOpLatencyGauge(95, '900s', target.service)))
+          .filter(row => operations.has(String(row.labels.operation)));
+        if (operations.size !== 1 || p95.length !== 1 || !Number.isFinite(p95[0]._value) || p95[0]._value < 0) {
+          throw Error('Missing or ambiguous operation reference');
+        }
+        return { ...counts, p95Ms: p95[0]._value };
       };
       const reference = dry ? undefined : await measure(start);
       const prior = dry ? undefined : await measure(start - 900);
@@ -61,6 +70,11 @@ for (const period of ['control', 'fault'] as const) {
         if (!prior.requests) throw Error('No comparison traffic');
         if (!(reference.requests > 0) || (period === 'control' ? reference.errors !== 0
           : reference.errors < 3 || reference.errors / reference.requests < target.minErrorRate)) throw Error('Unverified control or fault window');
+        // This benchmark measures a dependency slowdown alongside the errors.
+        if (target.service === 'recommendation' && period === 'fault' &&
+            !(prior.p95Ms > 0 && reference.p95Ms >= 100 && reference.p95Ms / prior.p95Ms >= 3)) {
+          throw Error('Unverified operation slowdown');
+        }
       }
       const root = apmFrame(page);
       // The installed app routes seeds exclusively to Server when enabled.
@@ -92,11 +106,12 @@ for (const period of ['control', 'fault'] as const) {
             const msg = JSON.parse(req.postDataJSON().message);
             valid = msg.service === seed.service && msg.question === question && msg.datasetId === dataset &&
               msg.earliest === earliest && msg.latest === latest && !!msg.serviceReview &&
-              msg.metricPlan?.current?.paths?.length === 4 && msg.metricPlan?.totals?.paths?.length === 2 &&
-              msg.metricPlan?.baseline?.paths?.length === 2;
+              msg.metricPlan?.current?.calls?.length === 4 && msg.metricPlan?.totals?.calls?.length === 2 &&
+              msg.metricPlan?.baseline?.calls?.length === 2;
             if (valid) {
-              const proposed = [...msg.metricPlan.current.paths, ...msg.metricPlan.totals.paths, ...msg.metricPlan.baseline.paths];
-              valid = proposed.every((path, i) => path === plannedMetrics[i]);
+              const proposed = [...msg.metricPlan.current.calls, ...msg.metricPlan.totals.calls, ...msg.metricPlan.baseline.calls];
+              valid = proposed.every((call, i) => call?.method === 'GET' && call.path === plannedMetrics[i] &&
+                Object.keys(call).length === 2);
             }
             if (valid && !dry) {
               counts.starts++;
@@ -202,12 +217,13 @@ for (const period of ['control', 'fault'] as const) {
       // Check both windows separately. The previous interval may already
       // contain failures and is independent of the healthy control case.
       const priorTotals = assessService(evidence, period, start, prior, target).totals;
+      const p95Pair = mentionsP95Pair(evidence, reference.p95Ms, prior.p95Ms);
       const charts = evidence.metrics.map(m => ({ scoped: m.query.includes(target.service), current: m.text.includes(earliest) && m.text.includes(latest),
         request: m.query.includes('requests_total'), p95: m.query.includes('p95'), populated: m.populated, range: m.text.includes('step ') }));
       console.log({ charts, waterfalls: evidence.traces, truncated: evidence.truncated, audit });
       console.log({ period, engine, elapsedSeconds: Math.round((Date.now() - began) / 1000), ...counts, reference,
-        prior, priorTotals, ...score });
-      if (counts.blocked || !score.pass) throw Error('Incomplete or incorrect investigation');
+        prior, priorTotals, p95Pair, ...score });
+      if (counts.blocked || !score.pass || !score.rate || !priorTotals) throw Error('Incomplete or incorrect investigation');
       if (!audit || audit.unexpected || audit.missing || audit.attempted !== plannedMetrics.length ||
           score.metricCards !== plannedMetrics.length || ![0, 2].includes(score.emptyEdges) ||
           score.populated + score.emptyEdges !== score.metricCards) {

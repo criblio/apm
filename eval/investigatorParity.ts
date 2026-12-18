@@ -36,11 +36,15 @@ export const targets = {
   payment: { service: 'payment', operation: 'Charge', minErrorRate: 0.25 },
   // A 10% fault may be active for only half of the measured interval.
   ad: { service: 'ad', operation: 'GetAds', minErrorRate: 0.025 },
+  // The injected failures affect a minority operation. Keep its name
+  // out of the prompt and require a sample from the affected path.
+  cart: { service: 'cart', operation: 'EmptyCart', minErrorRate: 0.25 },
+  recommendation: { service: 'recommendation', operation: 'ListRecommendations', minErrorRate: 0.20 },
 };
 type Target = typeof targets.payment;
 export function benchmarkTarget(id = 'payment'): Target {
-  if (id !== 'payment' && id !== 'ad') throw Error('Unknown Investigator benchmark');
-  return targets[id];
+  if (!Object.hasOwn(targets, id)) throw Error('Unknown Investigator benchmark');
+  return targets[id as keyof typeof targets];
 }
 
 export function isTargetOperation(value: unknown, target: Target) {
@@ -55,6 +59,25 @@ interface Evidence {
   partial: boolean;
   traces: { spans: number; containsOperation: boolean }[];
   metrics: { query: string; text: string; populated: boolean }[];
+}
+
+// Supplemental evidence only. Finding the two values in prose does not
+// prove the direction, attribution or interpretation of the comparison.
+// Require separate numbers on p95 lines, with units. Handle a shared
+// suffix in a range such as "1.2 → 2.3 ms".
+export function mentionsP95Pair(e: Pick<Evidence, 'headline' | 'findings'>, currentMs: number, priorMs: number) {
+  const values: number[] = [];
+  for (const line of [e.headline, e.findings].join('\n').replace(/(\d),(?=\d{3}\b)/g, '$1').split('\n')) {
+    if (!/\bp95\b/i.test(line)) continue;
+    for (const m of line.matchAll(/\b(?:(\d+(?:\.\d+)?)\s*(?:→|->|to|vs\.?|from)\s*)?(\d+(?:\.\d+)?)\s*(ms|[uμµ]s|s)\b/gi)) {
+      const unit = m[3].toLowerCase();
+      const factor = unit === 'ms' ? 1 : unit === 's' ? 1000 : 0.001;
+      if (m[1]) values.push(Number(m[1]) * factor);
+      values.push(Number(m[2]) * factor);
+    }
+  }
+  const close = (ms: number, expected: number) => Math.abs(ms - expected) <= expected * 0.01;
+  return values.some((v, i) => close(v, currentMs) && values.some((p, j) => i !== j && close(p, priorMs)));
 }
 
 export function assessService(e: Evidence, period: 'fault' | 'control', start: number,

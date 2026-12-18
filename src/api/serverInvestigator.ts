@@ -8,7 +8,7 @@ import { buildTelemetryPreamble, tightenEarliestFromPrompt, type InvestigationSe
 import { DEFAULT_DATASET } from '../datasetDefault';
 import { getMetricsRead } from './metricsRead';
 import { investigationDiagnostics } from './investigationDiagnostics';
-import { metricReads, serviceMetricPlan, metricPaths, seconds } from './serviceMetricPlan';
+import { metricReads, serviceMetricPlan, metricCalls, seconds } from './serviceMetricPlan';
 
 // App-relative paths. The Cribl host adds the installation prefix.
 const sessions = '/agents/apm/sessions';
@@ -191,7 +191,7 @@ export async function startSession(dataset: string, input: string, signal: Abort
       'Investigate this service for the entire selected window compared with the prior equal window.',
       ...(metricPlan ? [
         'After validating the dataset, execute all eight PromQL reads in metricPlan via GET /m/default_search/search/query with searchJobSource=metrics BEFORE any KQL.',
-        'Copy each path once, including requiredRangeToken inside every sum_over_time and avg_over_time. Reads 1-4 show operation and dependency trends. Reads 5-6 are totals, 7-8 baseline. Instant reads omit step but still require the range token in both queries. No retries. Use instant totals for counts and rates per business operation.',
+        'Each calls entry is one complete cribl_api argument object. Copy it verbatim once. Check requiredRangeToken inside every sum_over_time and avg_over_time, including dependency latency. Reads 1-4 show operation and dependency trends. Reads 5-6 are totals, 7-8 baseline. Instant reads omit step but still require the range token. No retries. Use instant totals for counts and rates per business operation.',
       ] : []),
       'Use only two sequential KQL jobs for request verification. First sample up to five slow or failed inbound application requests in the final 15 minutes of the window or a shorter selected range.',
       'Prefer preferredOperation when present. Exclude metrics scrapes and health probes. Return _time, name, duration_ms, status_code, trace_id, span_id and parent_span_id.',
@@ -205,7 +205,7 @@ export async function startSession(dataset: string, input: string, signal: Abort
   const message = JSON.stringify({
     datasetId, question, serviceReview,
     earliest, latest, service: seed?.service, operation: seed?.operation,
-    metricsRead, metricPlan: metricPlan && metricPaths(metricPlan),
+    metricsRead, metricPlan: metricPlan && metricCalls(metricPlan),
     knownSignals: seed?.knownSignals?.slice(0, 10).map(line => line.slice(0, 240)),
     topology: seed?.topology?.slice(0, 6), incidentId: seed?.incidentId,
     preamble: buildTelemetryPreamble(datasetId),

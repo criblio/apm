@@ -44,16 +44,16 @@ export function metricReads(plan: NonNullable<ReturnType<typeof serviceMetricPla
     })));
 }
 
-// ARE accepts a REST path. Assemble it once so the model doesn't have to
-// transcribe selectors, ranges and URL escapes for eight independent reads.
+// Keep the whole tool argument object together. Reconstructing GET calls
+// from a list of paths lost the range on dependency latency in live ARE.
 // Use only the agent's documented parameters. The browser metrics transport
 // also includes a datasetId, which isn't part of the agent's contract.
-export function metricPaths(plan: NonNullable<ReturnType<typeof serviceMetricPlan>>) {
+export function metricCalls(plan: NonNullable<ReturnType<typeof serviceMetricPlan>>) {
   function group({ earliest, latest, queries, step, range }: {
     earliest: string; latest: string; queries: string[]; step?: number; range: string;
   }) {
     const requiredRangeToken = '[' + range + ']';
-    const paths = queries.map(query => {
+    const calls = queries.map(query => {
       const params = new URLSearchParams({ searchJobSource: 'metrics', earliest, latest });
       if (step) params.set('step', String(step));
       // Keep PromQL punctuation visible to ARE. Fully escaped functions
@@ -61,11 +61,11 @@ export function metricPaths(plan: NonNullable<ReturnType<typeof serviceMetricPla
       // Only unescape the generated range. Keep URL delimiters encoded.
       const selector = encodeURIComponent(query)
         .replace(/%5B(\d+s)%5D(?=\)\)%20by%20\([^()]*\)$)/, '[$1]');
-      return '/m/default_search/search/query?' + params + '&query=' + selector;
+      return { method: 'GET' as const, path: '/m/default_search/search/query?' + params + '&query=' + selector };
     });
     // An instant PromQL evaluation still needs a range vector inside
     // *_over_time. Show the exact token next to each group for ARE.
-    return { earliest, latest, step, requiredRangeToken, paths };
+    return { earliest, latest, step, requiredRangeToken, calls };
   }
   return { current: group(plan.current), totals: group(plan.totals), baseline: group(plan.baseline) };
 }

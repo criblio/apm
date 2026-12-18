@@ -1,4 +1,4 @@
-import { metricPaths, serviceMetricPlan } from '../serviceMetricPlan';
+import { metricCalls, serviceMetricPlan } from '../serviceMetricPlan';
 import { ENTRY_SPAN_KIND_CLAUSE, serviceRequestSample } from '../queries';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSeedPrompt, buildTelemetryPreamble, eventWindow } from '../agentContext';
@@ -95,7 +95,9 @@ describe('manual APM server sessions', () => {
       const group = plan[key];
       const token = key === 'current' ? '[60s]' : '[900s]';
       expect(sent[key].requiredRangeToken).toBe(token);
-      const decoded = sent[key].paths.map((path: string) => {
+      const decoded = sent[key].calls.map((call: { method: string; path: string }) => {
+        const { path } = call;
+        expect(call).toStrictEqual({ method: 'GET', path });
         expect(path).toContain('%7D' + token + '))');
         const [base, search] = path.split('?');
         expect(base).toBe('/m/default_search/search/query');
@@ -109,16 +111,16 @@ describe('manual APM server sessions', () => {
       expect(decoded).toEqual(group.queries);
     }
     expect(plan.baseline.queries).toEqual(plan.totals.queries);
-    expect(new URLSearchParams(sent.baseline.paths[1].split('?')[1]).get('query')).toContain('[900s]');
+    expect(new URLSearchParams(sent.baseline.calls[1].path.split('?')[1]).get('query')).toContain('[900s]');
     setMetricsRead(false);
     try { expect(buildSeedPrompt(seed)).not.toContain(JSON.stringify(plan)); } finally { setMetricsRead(true); }
   });
 
   it('keeps range vectors legible without allowing label text to supply URL parameters', () => {
     const plan = serviceMetricPlan('a?b&force=true#x%2B[900s] + (blue)', '-15m', 'now')!;
-    const encoded = metricPaths(plan);
+    const encoded = metricCalls(plan);
     for (const key of ['current', 'totals', 'baseline'] as const) {
-      encoded[key].paths.forEach((path, index) => {
+      encoded[key].calls.forEach(({ path }, index) => {
         const params = new URL(path, 'https://example.invalid').searchParams;
         expect(params.getAll('query')).toEqual([plan[key].queries[index]]);
         expect(params.has('force')).toBe(false);

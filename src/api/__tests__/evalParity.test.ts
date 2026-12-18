@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { historyCoverage, previewQuery, replayHistory } from '../../../eval/alertReplay';
-import { assessService, benchmarkTarget, isTargetOperation, metricAudit } from '../../../eval/investigatorParity';
+import { assessService, benchmarkTarget, isTargetOperation, mentionsP95Pair, metricAudit } from '../../../eval/investigatorParity';
 import { setCurrentDataset } from '@criblio/app-utils/backend-state';
 import { alertEvaluator } from '../queries';
 
@@ -102,6 +102,16 @@ describe('historical alert replay', () => {
 });
 
 describe('paired Investigator scoring', () => {
+  it('records visible p95 comparisons using distinct quantities and consistent units', () => {
+    const mentions = (findings: string) => mentionsP95Pair({ findings }, 0.8951, 1.14);
+    expect(mentions('p95 fell from 1.14 ms to 895 µs')).toBe(true);
+    expect(mentions('Average p95 1.14 → 0.895 ms')).toBe(true);
+    expect(mentionsP95Pair({ findings: 'p95 rose to 1,070.9 ms from 3.9 ms' }, 1070.92, 3.901)).toBe(true);
+    expect(mentions('Average p95 1.14 → 0.895 s')).toBe(false);
+    expect(mentions('p95 0.895 ms\nSpan duration 1.14 ms')).toBe(false);
+    expect(mentionsP95Pair({ findings: 'p95 1.14 ms' }, 1.14, 1.14)).toBe(false);
+  });
+
   it('counts exact metric attempts even when a retry leaves no visible result', () => {
     const path = '/m/default_search/search/query?query=x';
     const other = path + 'y';
@@ -127,6 +137,11 @@ describe('paired Investigator scoring', () => {
     expect(isTargetOperation('example.AdService/GetAds', target)).toBe(true);
     expect(isTargetOperation('example.AdService/GetAdsExtra', target)).toBe(false);
     expect(isTargetOperation('GET /metrics', target)).toBe(false);
+    const cart = benchmarkTarget('cart');
+    expect(isTargetOperation('example.CartService/EmptyCart', cart)).toBe(true);
+    expect(isTargetOperation('example.CartService/GetCart', cart)).toBe(false);
+    expect(isTargetOperation('example.RecommendationService/ListRecommendations', benchmarkTarget('recommendation'))).toBe(true);
+    expect(() => benchmarkTarget('constructor')).toThrow();
     expect(() => benchmarkTarget('unreviewed')).toThrow();
     const evaluated = { ...good, conclusion: 'DEGRADED', findings: 'GetAds had 14 failures of 365 vs a healthy baseline.',
       metrics: metrics.map(m => ({ ...m, query: m.query.replace('payment', 'ad') })) };

@@ -192,8 +192,11 @@ The [instructions](../config/agents/apm/agent.md) require a single JSON
 report with `headline`, `conclusion`, `evidence`, `confidence`, `gaps` and
 `nextSteps`. Each finding cites its source and window. Missing fields,
 incomplete results or denied access must be reported as gaps. The agent
-uses the same service plan as Copilot. APM builds the full encoded
-metrics paths for Server, including selectors and window lengths.
+uses the same service plan as Copilot. APM supplies complete method and
+path arguments for the eight Server reads, including selectors and window
+lengths. ARE still generates tool calls. The evaluation checks actual
+attempts against the plan and counts omissions and retries. A missing
+range can invalidate a chart even if the final diagnosis is correct.
 For a service review with a valid metrics plan, Copilot uses the supplied
 signals and skips the separate all-service comparison and recent deployment
 lookup. Other questions retain the preliminary checks. Both modes keep
