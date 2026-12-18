@@ -25,7 +25,9 @@ export function errorRateIncreased(now: Sample, prior: Sample | undefined, lowVo
   const variance = pooled * (1 - pooled) * (1 / n + 1 / m);
   return (m >= standard.prior && n >= standard.current && n * delta + tolerance >= standard.excess
           && delta ** 2 >= standard.sigma ** 2 * variance) ||
-    (lowVolume && m >= thin.prior && n * rate >= thin.errors && rate >= thin.rate
+    // Compare rates directly. Reconstructing the integer count by
+    // multiplication loses an exact two-error boundary for some volumes.
+    (lowVolume && m >= thin.prior && rate >= thin.errors / n && rate >= thin.rate
       && rate + tolerance >= base * thin.ratio && delta ** 2 >= thin.sigma ** 2 * variance);
 }
 

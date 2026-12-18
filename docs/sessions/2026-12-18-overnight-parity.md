@@ -192,3 +192,47 @@ an operation was still firing with an hourly p95 of about two seconds.
 The corresponding recent interval from 12:54 to 13:09 showed an average
 p95 gauge near 1.6 ms. Both decision engines used the same hour and
 debounce policy. The comparison adds no delay to the writer.
+
+The last operation cleared at 13:46 and no open incidents remained
+at 13:49. The complete 12:20–13:50 replay matched 364 decisions, 58
+for operations. It contained nine new firings and ten resolutions,
+including the earlier cart recovery. The final 50% payment exercise on
+0.21.21 passed 15/15 checks. The flag was restored and verified off.
+
+### Paired results on 0.21.21
+
+The final paired run included the original payment and ad windows,
+the five additional cases above, both recommendation windows and
+the last payment trial. Its control at 13:33 had zero failures in 483
+Charge requests. The 13:51 window had 225 failures in 459 requests.
+The two modes rendered 65 spans for the control and 45 for the fault.
+
+| Check | Copilot | Server |
+| --- | ---: | ---: |
+| Complete cases | 13/13 | 13/13 |
+| Planned metric attempts | 104/104 | 104/104 |
+| Extra metric attempts | 0 | 0 |
+| Both p95 values found in the report | 13/13 | 13/13 |
+| Median elapsed time | 38 s | 45 s |
+| Range | 37–73 s | 40–47 s |
+
+Timing includes navigation and rendering. These are sequential runs on
+one installation. The tests check for the requested operation and a
+multi-span trace. The paired span counts matched in all cases. They
+do not establish that every span or every causal claim was identical.
+Three ad cases had two empty dependency series each. They count only
+when both dependency reads complete without data. Model responses
+still vary. Each Server run used a new retained test session.
+
+### Low-volume boundary
+
+A synthetic sweep exposed eight disagreements in 15 low-volume cases
+where the current window contained two failures. For example, multiplying
+`2 / 49` by 49 in JavaScript gives `1.9999999999999998`. Search compares
+integer counts and flagged the regression. Version 0.21.22 compares
+the observed rate directly with the minimum error count divided by the
+request count. The browser preview and backend share this fix. The
+scheduled query, normal sensitivity and Investigator call plans are
+unchanged. Both modes matched across the 30-case sweep after the fix.
+The shared fixtures cover one error, two errors at affected volumes and
+the 1% rate threshold at 200 and 201 requests.
