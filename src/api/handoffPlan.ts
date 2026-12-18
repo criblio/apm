@@ -1,27 +1,33 @@
 import { isSameAsPlan, type ProvisionedSearch, type SavedSearchRow } from '@criblio/app-utils/provisioner';
 import { decisionInputs, sources } from './decisionInputs.js';
-import { ALERT_PREV_LOOKUP, OP_BASELINES_LOOKUP, TRACE_ORIGINATORS_LOOKUP, getProvisioningPlan } from './provisionedSearches.js';
+import { ALERT_PREV_LOOKUP, INCIDENTS_LOOKUP, OP_BASELINES_LOOKUP, TRACE_ORIGINATORS_LOOKUP, getProvisioningPlan } from './provisionedSearches.js';
 
 // Explicit opt-in per definition. No arbitrary prefix, caller-supplied KQL or stored query text.
-// Only the alert chain participates. Private incident sources stay with the operator.
+// Incident migration needs a long-lived operator process to verify recovery.
 const summary = 'criblapm__home_service_summary';
 const operations = 'criblapm__svc_operations';
 export const handoffIds = [sources.edges, summary, operations, sources.alerts, decisionInputs.id];
+export const incidentExport = 'criblapm__incidents_export';
+export const operatorIds = [...handoffIds, sources.attachments, sources.members, incidentExport];
 
 export function prerequisites(id: string): string[] {
   if (id === sources.alerts) return [summary, operations];
   if (id === decisionInputs.id) return [sources.alerts, sources.edges];
+  if (id === sources.attachments) return [sources.alerts, sources.edges];
+  if (id === sources.members) return [sources.alerts, sources.attachments];
+  if (id === incidentExport) return [sources.members];
   return [];
 }
 
 export function requiredLookups(id: string) {
+  if (id === sources.attachments || id === incidentExport) return [INCIDENTS_LOOKUP];
   if (id === sources.alerts) return [TRACE_ORIGINATORS_LOOKUP, ALERT_PREV_LOOKUP, OP_BASELINES_LOOKUP];
   return id === summary ? [TRACE_ORIGINATORS_LOOKUP] : [];
 }
 
-export function getHandoffPlan() {
+export function getHandoffPlan(operator = false) {
   const plan = getProvisioningPlan();
-  return handoffIds.map(id => {
+  return (operator ? operatorIds : handoffIds).map(id => {
     const search = plan.find(s => s.id === id);
     if (!search) throw Error('Missing APM plan entry.');
     return search;

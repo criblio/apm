@@ -8,11 +8,15 @@ export const sources = {
   edges: 'criblapm__sysarch_dependencies',
 } as const;
 
-// One extra row is a truncation sentinel. This job must remain a pure projection.
+// The virtual table can expose only the latest fold even with keepLastN=2.
+// Include one preceding membership from the last complete projection. Never
+// copy a previously carried row, or anything from a truncated projection.
+const inputId = 'criblapm__decision_inputs';
+// One extra row is a truncation sentinel. Only read cached results.
 // Rename the upstream job columns before Search attaches the reader's own metadata.
 export const maxRows = 1000;
 export const decisionInputs: ProvisionedSearch = {
-  id: 'criblapm__decision_inputs',
+  id: inputId,
   name: 'Cribl APM - decision inputs',
   description: 'Cribl APM: bounded cached inputs and outcomes for the read-only backend comparison.',
   query: `${vtResultsQuery(Object.values(sources))}
@@ -24,6 +28,17 @@ export const decisionInputs: ProvisionedSearch = {
               signal_type, alert_status, is_bad, consecutive_bad, consecutive_good, fire_count,
               parent, child, incident_id, alert_event_id, opened_at, last_fire_at,
               status, severity, o_status, o_status_time, o_severity
+    | union (
+        dataset="$vt_results"
+        | where jobName == "${inputId}" and source_job == "${sources.members}" and isnull(carried)
+        | join kind=inner (
+            dataset="$vt_results" | where jobName == "${inputId}"
+            | summarize previous_rows=count() by jobId
+            | sort by jobId desc | limit 1 | where previous_rows <= ${maxRows}
+          ) on jobId
+        | project source_job, source_run, source_time, svc, incident_id, opened_at, last_fire_at,
+                  status, severity, o_status, o_status_time, o_severity, carried=true
+      )
     | limit ${maxRows + 1}`,
   earliest: '-30m',
   latest: 'now',

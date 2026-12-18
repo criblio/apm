@@ -86,9 +86,7 @@ const HTTP_STATUS = "coalesce(toint(attributes['http.response.status_code']), to
  * numerically (`tostring(kind)` → "2"/"5"). Pure consumers (accounting,
  * fraud-detection) have only kind 5, so CONSUMER must be included.
  */
-function entrySpanKindClause(): string {
-  return `| where ${KIND} in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")`;
-}
+export const ENTRY_SPAN_KIND_CLAUSE = `| where ${KIND} in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")`;
 
 const HEX_DIGITS = '0123456789abcdef';
 
@@ -422,10 +420,10 @@ export function traceSpans(traceIds: string[], opts?: QueryOpts & { waterfallOnl
     | sort by start_time_unix_nano asc`;
 }
 
-/** Bounded request sample for an explicit follow-up on an incomplete service review. */
+/** Bounded inbound application sample for service reviews and their follow-ups. */
 export function serviceRequestSample(service: string, operation?: string) {
   return `${spansBase()}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     | where ${svcExpr()} == ${kqlStringLiteral(service)} and isnotempty(tostring(trace_id))
     ${operation ? '| where name == ' + kqlStringLiteral(operation)
       : '| where case(tolower(tostring(name)) matches regex ' + kqlStringLiteral(PROBE_OPERATION_PATTERN) + ', 1, 0) == 0'}
@@ -1114,7 +1112,7 @@ export const INCIDENT_FOLD_RETENTION_DAYS = 7;
  * stays complete). A slow daily reconciliation search can land with
  * P4.4 Phase 3 if this bites.
  */
-export function incidentStateFold(): string {
+export function incidentStateFold(mode: 'incremental' | 'recovery' = 'incremental'): string {
   const debounceSec = INCIDENT_RESOLVE_DEBOUNCE_MIN * 60;
   const closeSec = INCIDENT_CLOSE_AFTER_HOURS * 3600;
   const pruneSec = INCIDENT_FOLD_RETENTION_DAYS * 86400;
@@ -1122,7 +1120,16 @@ export function incidentStateFold(): string {
   // latest-jobId self-join keeps a keepLastN=2 retention from mixing
   // two runs (jobId's fixed-width epoch-millis prefix makes the
   // string max the newest run).
-  const prevMembers = `dataset="$vt_results"
+  // For one private recovery run, rebuild the complete member set first.
+  // Starting the incremental query with an empty cache gives every member
+  // a one-service severity until the *next* run, even in a large incident.
+  const prevMembers = mode === 'recovery' ? `${incidentEventsBase()}
+        | where event_type == "attached"
+        | extend svc=tostring(services)
+        | summarize _time=max(_time) by event_id=tostring(event_id), incident_id, svc
+        | summarize first_seen=min(_time), last_fire_at=max(_time), fire_n=count() by incident_id, svc
+        | extend opened_at=toreal(0), title="", root_service="",
+                 o_status="", o_status_time=toreal(0), o_severity=""` : `dataset="$vt_results"
         | where jobName == "criblapm__incidents_state"
         | join kind=inner (
             dataset="$vt_results"
@@ -1161,7 +1168,9 @@ export function incidentStateFold(): string {
           ) on jobId
         | extend svc=tostring(svc)
         | summarize live_bad=countif(tostring(alert_status) in ("pending", "firing", "resolving")) by svc`;
-  return `${prevMembers}
+  // The historical seed already includes every attachment in the window.
+  // Avoid scanning the full dataset again for empty incremental deltas.
+  const members = mode === 'recovery' ? prevMembers : `${prevMembers}
     | join kind=leftouter (
         ${attachDelta}
       ) on incident_id, svc
@@ -1179,7 +1188,8 @@ export function incidentStateFold(): string {
                   last_fire_at=toreal(d_last), fire_n=tolong(d_n),
                   opened_at=toreal(0), title="", root_service="",
                   o_status="", o_status_time=toreal(0), o_severity=""
-      )
+      )`;
+  return `${members}
     | join kind=leftouter (
         ${incidentEventsBase()}
         | where event_type == "opened"
@@ -1259,12 +1269,12 @@ export function incidentStateFold(): string {
     // live 2026-08-19 — the page then windowed the timeline from the
     // newest member and hid older warroom notes). The carried rows are
     // authoritative for incident-level fields: prev wins.
-    | extend title=iff(isnotnull(prev_title) and isnotempty(tostring(prev_title))
+    ${mode === 'recovery' ? '' : `| extend title=iff(isnotnull(prev_title) and isnotempty(tostring(prev_title))
                        and not(tostring(prev_title) == strcat("Incident ", incident_id)),
                        tostring(prev_title), title),
              root_service=iff(isnotnull(prev_root) and isnotempty(tostring(prev_root)),
                               tostring(prev_root), root_service),
-             opened_at=iff(isnotnull(prev_opened) and prev_opened > 0, toreal(prev_opened), opened_at)
+             opened_at=iff(isnotnull(prev_opened) and prev_opened > 0, toreal(prev_opened), opened_at)`}
     | extend inc_last_fire=iff(isnotnull(prev_inc_last) and prev_inc_last > last_fire_at,
                                toreal(prev_inc_last), last_fire_at),
              inc_bad_n=iff(isnotnull(inc_bad), tolong(inc_bad), tolong(0)),
@@ -1460,7 +1470,7 @@ export function serviceTimeSeries(
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
     ${svcFilter}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -1524,7 +1534,7 @@ export function serviceOperations(service: string, opts?: QueryOpts): string {
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
     | where svc==${s}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -1583,7 +1593,7 @@ function instanceRollup(service: string | undefined, opts?: QueryOpts): string {
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
     | where ${inventory ? 'isnotempty(svc)' : 'svc==' + kqlStringLiteral(service)}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -1624,7 +1634,7 @@ export function allServiceOperations(): string {
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(tostring(status.code)=="2")
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -2351,7 +2361,7 @@ export function metricRequestsExport(): string {
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             outcome=iff(tostring(status.code)=="2", "error", "ok")
     | where isnotempty(svc)
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize value=count() by bin(_time, 1m), svc, operation, outcome
     | project-rename _time=bin_time_1m
@@ -2374,7 +2384,7 @@ export function metricStatusClassExport(): string {
             http_status=${HTTP_STATUS},
             grpc_status=toint(attributes['rpc.grpc.status_code'])
     | where isnotempty(svc)
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | extend status_class=case(
         http_status == 503, "503",
@@ -2417,7 +2427,7 @@ export function metricLatencyPercentileExport(
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0
     | where isnotempty(svc) and dur_ms >= 0
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize value=percentile(dur_ms, ${q}) by ${groupBy}
     | project-rename _time=bin_time_1m
@@ -2444,7 +2454,7 @@ export function metricDurationExport(opts?: { sampleRate?: number }): string {
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
             _time=bin(_time, 1m)
     | where isnotempty(svc) and dur_ms >= 0
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${sampleFirstHexClause(opts?.sampleRate ?? 1)}
     ${streamFilterSpanKqlClause()}
     | project _time, svc, operation, dur_ms

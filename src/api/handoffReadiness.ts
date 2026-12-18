@@ -9,6 +9,24 @@ type ScheduledJob = {
   appOwner?: SearchRow['appOwner']; timeCreated: number; timeCompleted: number;
 };
 
+// The default order can return the oldest 200 jobs in a busy workspace.
+// Drop the entire boundary timestamp on a short page so a second run at
+// the same instant cannot be hidden on the next page.
+export async function recentScheduledJobs(http: HttpClient) {
+  const page = await http.get(jobsPath + '?type=scheduled&offset=0&limit=200&sortExp=timeCreated&sortDir=desc') as {
+    items: ScheduledJob[]; offset: number; count: number; totalCount: number;
+  };
+  if (!Array.isArray(page?.items) || page.offset !== 0 || page.items.length !== page.count ||
+      !Number.isSafeInteger(page.totalCount) || page.totalCount < page.count ||
+      page.items.some((j, i) => !Number.isFinite(j.timeCreated) ||
+        (i > 0 && j.timeCreated > page.items[i - 1].timeCreated))) {
+    throw Error('Check scheduled run order and access before continuing.');
+  }
+  const boundary = page.items.at(-1);
+  return page.totalCount > page.count && boundary
+    ? page.items.filter(j => j.timeCreated > boundary.timeCreated) : page.items;
+}
+
 // A delayed run can be absent from the job list even after its nominal tick.
 // Require the current tick to have finished and leave time for both API writes.
 export function checkWindow(nextRun: number | undefined) {
@@ -31,11 +49,10 @@ export async function checkReadiness(http: HttpClient, target: ProvisionedSearch
     }
     return want;
   });
-  const page = await http.get(jobsPath + '?type=scheduled&offset=0&limit=200') as { items: ScheduledJob[] };
-  if (!Array.isArray(page?.items)) throw Error('Check scheduled job access before continuing.');
+  const jobs = await recentScheduledJobs(http);
   const cadence = parseInt(getSearchCadence(), 10) * 60_000;
   function latest(want: ProvisionedSearch) {
-    const runs = page.items.filter(j => j.id.startsWith(want.id + '.')).sort((a, b) => b.timeCreated - a.timeCreated);
+    const runs = jobs.filter(j => j.id.startsWith(want.id + '.'));
     const job = runs[0];
     if (!job || job.status !== 'completed' || !job.isPrivate || job.query !== want.query ||
         !Number.isFinite(job.timeCreated) || !Number.isFinite(job.timeCompleted) ||
@@ -59,7 +76,10 @@ export async function checkReadiness(http: HttpClient, target: ProvisionedSearch
     const data = await http.get(jobsPath + '/' + encodeURIComponent(job.id) + '/results?offset=0&limit=1');
     const [header, row] = typeof data === 'string' ? data.trim().split('\n').map(line => JSON.parse(line)) : [data];
     // A service without dependencies can legitimately produce no edges.
-    const usable = want.id === sources.edges ? header?.totalEventCount === 0 || (row?.parent && row?.child)
+    const usable = want.id === sources.attachments ? header?.totalEventCount === 0 ||
+        (row?.record_kind === 'incident' && row?.incident_id && row?.event_id)
+      : want.id === sources.members ? header?.totalEventCount > 0 && row?.incident_id && row?.svc && row?.status
+      : want.id === sources.edges ? header?.totalEventCount === 0 || (row?.parent && row?.child)
       : header?.totalEventCount > 0 && row?.svc &&
         (want.id !== sources.alerts || (row.record_kind === 'evaluation' && row.event_id && row.evaluation_id));
     if (!usable || header?.job?.id !== job.id || header.isFinished !== true || header.offset !== 0) {

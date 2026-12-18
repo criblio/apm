@@ -3,6 +3,8 @@ import { notificationsPath, savedSearchNotificationId } from '@criblio/app-utils
 import { version } from '../../package.json';
 import { getHandoffPlan, ownership, requiredLookups, type SearchRow } from './handoffPlan';
 import { checkReadiness, checkWindow } from './handoffReadiness';
+import { sources } from './decisionInputs';
+import { recoveryDefinition } from './incidentRecovery';
 
 type Options = { http: HttpClient; endpoint: '/endpoints/searchHandoff' | '/a/apm/endpoints/searchHandoff' };
 type Receipt = { state: 'legacy' | 'owned'; id: string; installationId: string; creator?: string; expected: string; nextRun?: number };
@@ -31,7 +33,7 @@ export async function checkBindings(http: HttpClient, id: string) {
 }
 
 export async function reviewHandoff({ http, endpoint }: Options, id: string): Promise<Receipt> {
-  const plan = getHandoffPlan();
+  const plan = getHandoffPlan(endpoint === '/a/apm/endpoints/searchHandoff');
   const want = plan.find(row => row.id === id);
   if (!want) throw Error('This search is outside the migration plan.');
   const inventory = await listProvisioned(http, 'criblapm__', { requireComplete: true }) as SearchRow[];
@@ -63,7 +65,8 @@ export async function reviewHandoff({ http, endpoint }: Options, id: string): Pr
 }
 
 // One operator-confirmed ID. Never retry a DELETE or POST after an uncertain response.
-export async function handoff(options: Options, reviewed: Receipt) {
+export async function handoff(options: Options, reviewed: Receipt,
+  recovery?: { hours: number; recheck: () => Promise<void>; finish: () => Promise<void> }) {
   const { id, installationId } = reviewed;
   const { http, endpoint } = options;
   const check = await reviewHandoff(options, id);
@@ -72,16 +75,23 @@ export async function handoff(options: Options, reviewed: Receipt) {
   if (reviewed.state !== 'legacy' || check.creator !== reviewed.creator || check.expected !== reviewed.expected) throw Error('Search creator changed.');
   const path = savedSearchesPath(id);
   const last = await http.get(path) as { count: number; items: SearchRow[] };
-  const want = getHandoffPlan().find(item => item.id === id)!;
+  const want = getHandoffPlan(endpoint === '/a/apm/endpoints/searchHandoff').find(item => item.id === id)!;
   if (last?.count !== 1 || last.items?.length !== 1 || last.items[0]?.user !== reviewed.creator ||
       ownership(want, last.items[0], installationId) !== 'legacy') throw Error('Definition changed before deletion.');
+  if ((id === sources.members) !== !!recovery) throw Error('Use the verified incident recovery command.');
+  const payload = recovery ? {
+    action: 'recover', hours: recovery.hours, id, version, installationId,
+    expected: JSON.stringify(savedSearchBody(recoveryDefinition(want, recovery.hours))),
+  } : { action: 'create', id, version, installationId, expected: reviewed.expected };
+  await recovery?.recheck();
   checkWindow(check.nextRun);
   await http.del(path);
   try {
-    await http.post(endpoint, { action: 'create', id, version, installationId, expected: reviewed.expected });
+    await http.post(endpoint, payload);
   } catch {
     // A timeout can mean the POST committed. Only a fresh verified receipt counts.
   }
+  await recovery?.finish();
   const receipt = await reviewHandoff(options, id);
   if (receipt.installationId !== installationId || receipt.state !== 'owned') throw Error('Handoff not verified.');
   return receipt;

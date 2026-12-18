@@ -102,7 +102,7 @@ test('the writer requires fresh inputs and warns about detecting alerts before c
     if (path.endsWith('/search/jobs')) return respond(searches.map(row => ({
       ...row, id: row.id + '.run', status: running ? 'running' : 'completed', isPrivate: true,
       timeCreated: Date.now() - 60_000, timeCompleted: Date.now() - 5_000,
-    })));
+    })).sort((a, b) => b.timeCreated - a.timeCreated));
     if (path.endsWith('/results')) {
       const header = { isFinished: true, job: { id: path.split('/').at(-2) }, offset: 0, totalEventCount: 1 };
       return route.fulfill({ body: JSON.stringify(header) + '\n' + JSON.stringify({ svc: 'test' }) });

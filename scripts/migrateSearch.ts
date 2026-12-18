@@ -4,11 +4,15 @@ import { reviewHandoff, handoff } from '../src/api/searchHandoff';
 import { reviewOwnership } from '../src/api/searchOwnership';
 import { readSettings } from './readSettings';
 import { configureProvisioning } from '../src/api/provisioningSettings';
-import { handoffIds } from '../src/api/handoffPlan';
+import { operatorIds } from '../src/api/handoffPlan';
+import { sources } from '../src/api/decisionInputs';
+import { prepareRecovery } from './recoverIncidents';
 
 const [action, id, ...rest] = process.argv.slice(2);
-if (!['--review', '--delete-and-recreate'].includes(action) || !handoffIds.includes(id) || rest.length) {
-  console.error('Specify --review or --delete-and-recreate and one exact supported search ID.');
+const recover = id === sources.members;
+if (!['--review', ...(recover ? ['--prove-recovery', '--recover-and-restore'] : ['--delete-and-recreate'])].includes(action)
+    || !operatorIds.includes(id) || rest.length) {
+  console.error('Specify --review or --delete-and-recreate and an exact ID. Incident state requires --prove-recovery or --recover-and-restore.');
   process.exit(1);
 }
 try {
@@ -22,8 +26,10 @@ try {
     throw Error('Independent ownership check failed.');
   }
   console.log({ id, state: before.state, visible: inventory.visible, ownership: inventory.counts });
-  if (action === '--delete-and-recreate' && before.state === 'legacy') {
-    await handoff(options, before);
+  const proof = recover && before.state === 'legacy' && action !== '--review'
+    ? await prepareRecovery(http, before.installationId, before.creator!) : undefined;
+  if (['--delete-and-recreate', '--recover-and-restore'].includes(action) && before.state === 'legacy') {
+    await handoff(options, before, proof);
     const after = await reviewOwnership(http);
     if (after.searches.find(s => s.id === id)?.owner !== 'currentInstallation') throw Error('Verification failed.');
     console.log({ id, state: 'verified', ownership: after.counts });

@@ -33,6 +33,8 @@ export { SETTINGS_KEY, loadAppSettings };
 // Wait for hydration before routing an Investigate seed to either engine.
 // The retired provider's opt-in must never start an ARE session.
 export const areInvestigations = createStore<boolean | null>(null);
+// Setup must not check or offer to modify the default dataset while KV loads.
+export const settingsReady = createStore(false);
 
 export interface AppSettings {
   dataset?: string;
@@ -132,5 +134,6 @@ export async function loadDatasetAndApplySettings(context?: { signal: AbortSigna
   const settings = await loadAppSettings({ signal: context?.signal });
   context?.signal.throwIfAborted();
   applyAppSettings(settings);
+  settingsReady.set(true);
   return typeof settings.dataset === 'string' ? settings.dataset : undefined;
 }

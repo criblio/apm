@@ -4,6 +4,8 @@ import { version } from '../package.json';
 import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { loadAppSettings } from '../src/api/storedSettings.js';
 import { getHandoffPlan, ownership, prerequisites, type SearchRow } from '../src/api/handoffPlan.js';
+import { sources } from '../src/api/decisionInputs.js';
+import { recoveryDefinition } from '../src/api/incidentRecovery.js';
 
 type Context = { appId: string; installationId: string };
 
@@ -20,7 +22,7 @@ export async function onRequest(request: Request, context: Context) {
     configureProvisioning(await loadAppSettings({
       reader: (key, init) => fetch('/api/v1/kvstore/' + key, init),
     }));
-    const plan = getHandoffPlan();
+    const plan = getHandoffPlan(true);
     const target = plan.find(s => s.id === body.id);
     if (!target) return fail(400);
     const reply = (state: string) => Response.json({ id: target.id, state, version, installationId });
@@ -38,8 +40,11 @@ export async function onRequest(request: Request, context: Context) {
     if (body.action === 'inspect' && Object.keys(body).length === 3) {
       return reply(await owner(target.id));
     }
-    if (body.action !== 'create' || body.installationId !== installationId || Object.keys(body).length !== 5 ||
-        body.expected !== JSON.stringify(savedSearchBody(target))) {
+    const recover = target.id === sources.members;
+    if (body.action !== (recover ? 'recover' : 'create') || body.installationId !== installationId ||
+        Object.keys(body).length !== (recover ? 6 : 5)) return fail(409);
+    const definition = recover ? recoveryDefinition(target, body.hours) : target;
+    if (body.expected !== JSON.stringify(savedSearchBody(definition))) {
       return fail(409);
     }
     for (const id of prerequisites(target.id)) {
@@ -48,7 +53,7 @@ export async function onRequest(request: Request, context: Context) {
     // Lookup and scheduled output checks use the operator's permissions.
     // Native Search ownership and the exact definition are the receipt.
     // Never infer permission from shared app KV.
-    const state = await resumeSearchHandoff({ prefix: 'criblapm__', plan: [target] }, {
+    const state = await resumeSearchHandoff({ prefix: 'criblapm__', plan: [definition] }, {
       appId, installationId, id: target.id, signal, verifiedLookups: new Set(),
       stillApproved: async receipt => receipt.installationId === installationId && receipt.definition.id === target.id,
       record: async () => { /* The operator verifies the native owner independently. */ },

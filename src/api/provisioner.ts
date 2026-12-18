@@ -16,9 +16,12 @@
  */
 import {
   applyProvisioningActions,
+  diffProvisioned,
+  listProvisioned,
   planOnly as fwPlanOnly,
   unprovisionAll as fwUnprovisionAll,
   type HttpClient,
+  type PlanAction,
   type ProvisionerConfig,
 } from '@criblio/app-utils/provisioner';
 import {
@@ -42,6 +45,40 @@ export async function reconcile(http: HttpClient) {
   return { ...preview, ...applied };
 }
 export const planOnly = (http: HttpClient) => fwPlanOnly(http, APM_PROVISIONER_CONFIG);
+
+/** A successful PATCH response alone doesn't establish what the scheduler
+ * will run. Re-read the inventory once, without retrying any writes. */
+export async function verifySavedSearches(http: HttpClient) {
+  const plan = getProvisioningPlan();
+  const label = 'Verify scheduled searches';
+  try {
+    const saved = await listProvisioned(http, CRIBLAPM_PREFIX, { requireComplete: true });
+    const pending = diffProvisioned(plan, saved).flatMap(action =>
+      action.kind === 'create' || action.kind === 'update' ? [action.want.id] : []);
+    if (!pending.length) return [{ label, ok: true }];
+    return [{ label, ok: false, detail: `Missing or different searches: ${pending.join(', ')}. Review the preview and access in Search before applying again.` }];
+  } catch {
+    return [{ label, ok: false, detail: 'Could not verify saved searches. Check Search permissions and run Preview again.' }];
+  }
+}
+
+/** Tie pending metric definitions to the affected panels without displaying
+ * any query text from the workspace. */
+export function pendingMetrics(actions: PlanAction[]): string[] {
+  const panels = new Set<string>();
+  for (const action of actions) {
+    if (action.kind !== 'create' && action.kind !== 'update') continue;
+    const id = action.want.id;
+    if (id.startsWith('criblapm__metric_req_lat_')) panels.add('service latency');
+    else if (id.startsWith('criblapm__metric_op_lat_')) panels.add('operation latency');
+    else if (id === 'criblapm__metric_requests') panels.add('requests and errors');
+    else if (id === 'criblapm__metric_status_class') panels.add('status mix');
+    else if (id.startsWith('criblapm__metric_edge_')) panels.add('service dependencies');
+    else if (id === 'criblapm__metric_messaging' || id === 'criblapm__metric_msg_lat_p95') panels.add('messaging dependencies');
+  }
+  return [...panels];
+}
+
 export const unprovisionAll = (http: HttpClient) =>
   fwUnprovisionAll(http, CRIBLAPM_PREFIX);
 
