@@ -27,6 +27,28 @@ coverage or speedup. Local checks passed for 851 unit tests and 101 browser
 tests, plus package inspection and static security checks. The write paths
 for validation events and history transfer have only been tested with mocks.
 
+## First-run setup
+
+In 0.21.27, **Configuration → Setup** asks for the existing telemetry name
+when the saved search inventory is empty and no event destination is bound.
+Choose **Set up event storage** and review both names, retention and the
+shared settings change. The app resolves the metrics engine, creates the
+log dataset through Search, reads it back and saves both names in one KV
+write. Scheduled search provisioning stays unavailable until verification
+succeeds. The CLI uses the same creation and verification code. For a new
+workspace with a different source, see [first install](../development.md#first-install).
+
+![New installation with a federated telemetry source](screenshots/2026-12-18-event-storage/first-run.png)
+
+The 0.21.27 checks passed for 860 unit tests, 103 local Chromium tests,
+type checking, lint, packaging, inspection and static security checks.
+The browser tests used synthetic data. A blank installation without
+`otel` or saved settings accepted a Lake source. Changing the source
+invalidated a pending confirmation. A lost response after creation left KV
+unchanged. Retry verified and reused the dataset with one creation request
+in total. The existing installation preview in the staging host offered no
+create action and its provisioning dry run had 35 unchanged definitions.
+
 ## Operator workflow
 
 Use an operator with access to the original APM searches, both datasets
@@ -72,9 +94,25 @@ ingestion settles. Never replay a write blindly.
 
 ## Before switching routing
 
-The live canary, history copy and switch remain pending. Keep the original
-writer active during preparation. Verify the marked round trip, then copy
-and compare reviewed intervals. Track coverage independently, including
+The live canary, history copy and switch remain pending. Two additional
+15-minute samples, six and 29 days back, each matched 54 distinct supported
+IDs in the source and zero in the destination. Both datasets use the same
+provider. Its direct user and team access lists were empty. The current
+private snapshot carried 21 memberships and required 102 hours of incident
+history at the time of review.
+
+After copying, run `npm run provision:events -- --verify-state otel apm_events`
+before switching. It checks the latest 15 minutes of event fingerprints,
+then rebuilds incident membership from the staged dataset and the current
+alert publication. It compares all carried fields, including manual status
+and severity changes, against the same installation's private snapshot
+before and after the rebuild. It stops if the source changes or no valid
+snapshot is available. This check complements the full interval audit.
+In staging the empty destination correctly failed the recent-history gate.
+Successful reconstruction on copied data remains unverified.
+
+Keep the original writer active during preparation. Verify the marked round
+trip, then copy and compare reviewed intervals. Track coverage independently, including
 retention boundaries, IDs repeated across windows and late arrivals.
 Run a final overlap check and verify the incident fold against the current
 private state using [the recovery procedure](../development.md#recover-private-incident-state).

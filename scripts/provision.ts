@@ -15,7 +15,8 @@
  * mandatory, and the waiver expires in code.
  */
 import { criblCredentialsFromEnv, loadTestEnv } from '@criblio/app-tooling/playwright';
-import { bindEventStorage, readSettings } from './readSettings.js';
+import { parseArgs } from 'node:util';
+import { bindEventStorage, firstInstallSettings, readSettings } from './readSettings.js';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -56,15 +57,24 @@ function actionLabel(a: PlanAction): string {
 async function main(): Promise<void> {
   loadTestEnv(resolve(REPO_ROOT, '.env'));
   const credentials = criblCredentialsFromEnv();
-  const dryRun = process.argv.includes('--dry');
-  const firstInstall = process.argv.includes('--first-install');
+  const { values: { dry: dryRun, 'first-install': firstInstall, telemetry: requested } } = parseArgs({
+    options: {
+      dry: { type: 'boolean', default: false },
+      'first-install': { type: 'boolean', default: false },
+      telemetry: { type: 'string' },
+    },
+  });
   const http = await createNodeHttpClient(credentials);
 
-  const settings = await readSettings(credentials);
+  const saved = await readSettings(credentials);
+  const settings = firstInstallSettings(saved, firstInstall, requested);
   configureProvisioning(settings);
   const telemetry = getCurrentDataset();
   const initial = await planOnly(http);
   const configured = eventDatasetStore.get();
+  if (firstInstall && initial.current.length) {
+    throw Error('Existing searches found. First install cannot replace their event history.');
+  }
   if (configured) {
     await inspectEventStorage(http, telemetry, configured);
   } else if (!initial.current.length) {
@@ -78,11 +88,9 @@ async function main(): Promise<void> {
     }
     if (!dryRun) {
       const id = await provisionEventStorage(http, telemetry, storage);
-      await bindEventStorage(credentials, settings, id);
+      await bindEventStorage(credentials, saved, id, requested);
     }
     configureProvisioning({ ...settings, eventDataset: storage.id });
-  } else if (firstInstall) {
-    throw Error('Existing searches found. First install cannot replace their event history.');
   }
   console.log('Telemetry:', telemetry, 'APM events:', getEventDataset());
 

@@ -11,14 +11,14 @@ import { alertView, desiredPolicy } from '../src/api/alertAuthority.js';
 import { sources } from '../src/api/decisionInputs.js';
 import { kqlDatasetId } from '../src/api/kqlSafety.js';
 import { readSettings } from './readSettings.js';
-import { MigrationError, checkEventAccess, checkStagedEvents, checkWindow, transferWindow } from './eventHistory.js';
+import { MigrationError, checkEventAccess, checkStagedEvents, checkWindow, transferWindow, verifyStagedMembership } from './eventHistory.js';
 
 const [action, source, target, ...args] = process.argv.slice(2);
 const range = action === '--compare' || action === '--copy';
-if ((!range && !['--review', '--prepare', '--canary'].includes(action)) || !source ||
+if ((!range && !['--review', '--prepare', '--canary', '--verify-state'].includes(action)) || !source ||
     target !== DEFAULT_EVENT_DATASET || source === target || args.length !== (range ? 2 : 0) ||
     !args.every(value => /^\d{10}$/.test(value))) {
-  console.error('Usage: npm run provision:events -- (--review|--prepare|--canary|--compare|--copy) SOURCE apm_events [START_SEC END_SEC]');
+  console.error('Usage: npm run provision:events -- (--review|--prepare|--canary|--compare|--copy|--verify-state) SOURCE apm_events [START_SEC END_SEC]');
   process.exit(1);
 }
 
@@ -78,6 +78,24 @@ async function main() {
     if (range) checkWindow(window, current.retentionDays);
   }
   await verifyDestination();
+  if (action === '--verify-state') {
+    const status = await http.get('/apps/apm/backend/status') as {
+      items: { state: string; installationId: string }[];
+    };
+    const fold = installed.plan.find(row => row.id === sources.members);
+    if (!fold || status?.items?.length !== 1 || status.items[0].state !== 'succeeded') {
+      throw new MigrationError('Check backend readiness and the scheduled incident fold.');
+    }
+    const end = Math.floor(Date.now() / 1000);
+    const recent = await transferWindow(http, source, { start: end - 900, end });
+    if (recent.missing || !recent.source) {
+      throw new MigrationError('Latest 15 minutes are missing or incomplete. Keep the original writer.');
+    }
+    configureProvisioning({ ...initial, eventDataset: target });
+    const state = await verifyStagedMembership(http, status.items[0].installationId, fold.query);
+    await verifyDestination();
+    console.log('Matched recent events and rebuilt incident state', { events: recent.source, ...state });
+  }
   if (action === '--canary') console.log('Verified marked events', await checkStagedEvents(http, source));
   if (range) {
     const report = await transferWindow(http, source, window, action === '--copy' ? verifyDestination : undefined);

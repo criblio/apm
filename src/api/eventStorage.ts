@@ -45,8 +45,9 @@ async function read(http: HttpClient, id: string, optional = false) {
  * remain available. Recreating a lost history would mask a recovery problem. */
 export async function inspectEventStorage(http: HttpClient, telemetry: string, configured?: string): Promise<StoragePlan> {
   const id = eventDatasetSetting(configured) ?? DEFAULT_EVENT_DATASET;
-  const source = await read(http, kqlDatasetId(telemetry));
-  if (!source?.type || source.managedBy === 'lhe_metrics' || source.engineDeleted || (configured === undefined && id === telemetry)) {
+  const source = await read(http, kqlDatasetId(telemetry), true);
+  if (!source) throw Error('Could not find ' + telemetry + '. Enter the existing dataset containing your spans and logs.');
+  if (!source.type || source.managedBy === 'lhe_metrics' || source.engineDeleted || (configured === undefined && id === telemetry)) {
     throw Error('Choose a separate telemetry dataset containing spans and logs.');
   }
   const metrics = await read(http, 'metrics');

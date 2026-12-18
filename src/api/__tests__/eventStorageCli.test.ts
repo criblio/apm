@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bindEventStorage } from '../../../scripts/readSettings';
+import { bindEventStorage, firstInstallSettings } from '../../../scripts/readSettings';
 
 vi.mock('@criblio/app-utils/auth', () => ({ getCachedBearerToken: vi.fn(async () => '') }));
 
@@ -31,6 +31,25 @@ describe('first-install CLI event storage binding', () => {
       { method: 'PUT', url: kvPath, body: bound },
       { method: 'GET', url: kvPath },
     ]);
+  });
+
+  it('supports a new federated source when the default telemetry dataset does not exist', async () => {
+    const next = firstInstallSettings({}, true, 'federated');
+    expect(next).toEqual({ dataset: 'federated' });
+    const requests = mockSettings(Response.json({}), new Response(), Response.json({ ...next, eventDataset: destination }));
+    await bindEventStorage(credentials, {}, destination, 'federated');
+    expect(requests[1].body).toEqual({ dataset: 'federated', eventDataset: destination });
+    mockSettings(Response.json({}), new Response(), Response.json({ eventDataset: destination }));
+    await expect(bindEventStorage(credentials, {}, destination, 'federated')).rejects.toThrow('confirm');
+  });
+
+  it('does not redirect installed sources or accept ambiguous first-install inputs', () => {
+    expect(() => firstInstallSettings({}, false, 'new_source')).toThrow('first-install');
+    expect(() => firstInstallSettings(selected, true, 'new_source')).toThrow('first-install');
+    expect(() => firstInstallSettings({ eventDataset: destination }, true, 'new_source')).toThrow('first-install');
+    expect(() => firstInstallSettings({}, true, 'bad | id')).toThrow();
+    expect(() => firstInstallSettings({}, true, '')).toThrow();
+    expect(firstInstallSettings(bound, true, 'federated')).toEqual(bound);
   });
 
   it('distinguishes an absent settings key from an unavailable store', async () => {

@@ -36,10 +36,8 @@ const DATASET_SUGGESTIONS = [
   'main',
   'default_events',
   'default_logs',
-  'default_metrics',
   'default_spans',
   'cribl_logs',
-  'cribl_metrics',
 ];
 
 const DATASET_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
@@ -261,10 +259,56 @@ export default function SettingsPage() {
 
   const cadenceInfo = CADENCE_OPTIONS.find((o) => o.value === currentCadence);
 
+  const firstRun = ready && legacyAlert === false && fresh && !configuredEvents;
+  const datasetField = <>
+    <div className={s.field}>
+      <label className={s.label} htmlFor="dataset-input">
+        Dataset name
+      </label>
+      <input
+        id="dataset-input"
+        disabled={saving} maxLength={128}
+        className={s.input}
+        type="text"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        placeholder="otel"
+        spellCheck={false}
+        autoCapitalize="none"
+        autoComplete="off"
+        list="dataset-suggestions"
+      />
+      <datalist id="dataset-suggestions">
+        {DATASET_SUGGESTIONS.map((d) => (
+          <option key={d} value={d} />
+        ))}
+      </datalist>
+      {!valid && trimmed.length > 0 && (
+        <div className={s.fieldHelp} style={{ color: 'var(--cds-color-danger)' }}>
+          Only letters, numbers, underscore, and hyphen are allowed.
+        </div>
+      )}
+    </div>
+
+    <div className={s.suggestions}>
+      {DATASET_SUGGESTIONS.map((d) => (
+        <button
+          key={d}
+          type="button"
+          className={`${s.suggestion} ${draft === d ? s.suggestionActive : ''}`}
+          disabled={saving} onClick={() => setDraft(d)}
+        >
+          {d}
+        </button>
+      ))}
+    </div>
+  </>;
+
   const navGroups: readonly NavGroup[] = [
     {
       title: 'Setup',
       items: [
+        ...(firstRun ? [{ id: 'dataset', label: 'Telemetry dataset' }] : []),
         { id: 'event-storage', label: 'APM event storage' },
         { id: 'provisioning', label: 'Provisioning' },
         { id: 'ownership', label: 'Search ownership' },
@@ -275,7 +319,7 @@ export default function SettingsPage() {
     {
       title: 'Workspace',
       items: [
-        { id: 'dataset', label: 'Dataset' },
+        ...(!firstRun ? [{ id: 'dataset', label: 'Dataset' }] : []),
         { id: 'cadence', label: 'Detection cadence' },
         { id: 'low-volume', label: 'Low-volume mode' },
       ],
@@ -323,12 +367,20 @@ export default function SettingsPage() {
           {/* ── Setup ────────────────────────────────────────── */}
           <h2 className={s.groupHeading}>Setup</h2>
           <p className={s.groupHelp}>
-            Review scheduled searches for <code>{currentDataset}</code>, check dataset compatibility and configure investigations.
+            {firstRun ? 'Choose your telemetry source. APM sets up event storage before you provision scheduled searches.'
+              : <>Review scheduled searches for <code>{currentDataset}</code>, check dataset compatibility and configure investigations.</>}
           </p>
 
+          {firstRun && <div id="dataset" className={s.card}>
+            <h2 className={s.sectionTitle}>Telemetry dataset</h2>
+            <p className={s.sectionHelp}>Choose the existing dataset with your OpenTelemetry spans and logs.
+              APM saves this choice when you confirm event storage.</p>
+            {datasetField}
+          </div>}
           {ready && legacyAlert !== null && <EventStorage
-            key={JSON.stringify([currentDataset, configuredEvents, fresh])}
-            telemetry={currentDataset} configured={configuredEvents} fresh={fresh} onVerified={setVerifiedEvents} />}
+            key={JSON.stringify([currentDataset, configuredEvents, fresh, firstRun && trimmed])}
+            telemetry={firstRun ? (valid ? trimmed : '') : currentDataset} current={currentDataset}
+            configured={configuredEvents} fresh={fresh} onVerified={setVerifiedEvents} saving={saving} onSaving={setSaving} />}
 
           <div id="provisioning" className={s.card}>
             {legacyAlert === true && <StatusBanner kind="error">
@@ -383,7 +435,7 @@ export default function SettingsPage() {
             alerts get delivered.
           </p>
 
-          <div id="dataset" className={s.card}>
+          {!firstRun && <div id="dataset" className={s.card}>
         <h2 className={s.sectionTitle}>Dataset</h2>
         <p className={s.sectionHelp}>
           Select the Search dataset containing OpenTelemetry spans and logs.
@@ -398,46 +450,7 @@ export default function SettingsPage() {
           <span className={s.currentValue}>{currentDataset}</span>
         </div>
 
-        <div className={s.field}>
-          <label className={s.label} htmlFor="dataset-input">
-            Dataset name
-          </label>
-          <input
-            id="dataset-input"
-            className={s.input}
-            type="text"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="otel"
-            spellCheck={false}
-            autoCapitalize="none"
-            autoComplete="off"
-            list="dataset-suggestions"
-          />
-          <datalist id="dataset-suggestions">
-            {DATASET_SUGGESTIONS.map((d) => (
-              <option key={d} value={d} />
-            ))}
-          </datalist>
-          {!valid && trimmed.length > 0 && (
-            <div className={s.fieldHelp} style={{ color: 'var(--cds-color-danger)' }}>
-              Only letters, numbers, underscore, and hyphen are allowed.
-            </div>
-          )}
-        </div>
-
-        <div className={s.suggestions}>
-          {DATASET_SUGGESTIONS.map((d) => (
-            <button
-              key={d}
-              type="button"
-              className={`${s.suggestion} ${draft === d ? s.suggestionActive : ''}`}
-              onClick={() => setDraft(d)}
-            >
-              {d}
-            </button>
-          ))}
-        </div>
+        {datasetField}
 
         <div className={s.actions}>
           <button
@@ -458,7 +471,7 @@ export default function SettingsPage() {
           </button>
           {flash && <span className={s.successFlash}>{flash}</span>}
         </div>
-      </div>
+      </div>}
 
       <div id="cadence" className={s.card}>
         <h2 className={s.sectionTitle}>Detection cadence</h2>

@@ -88,12 +88,14 @@ stands up the OpenTelemetry Demo and ships it into Cribl Cloud.
 
 Open the app, go to the **Configuration** tab, and:
 
-1. **Workspace → Dataset** — set to the dataset receiving your OTel data
-   (default `otel`).
-2. On first install, open **Setup → APM event storage**. Choose **Set up event
-   storage** and review the destination before confirming. APM verifies
-   `apm_events` before saving it. Existing installations keep their history
-   in place. An upgrade does not copy events or switch writers.
+1. On first install, enter the existing dataset receiving your spans and
+   logs under **Setup → Telemetry dataset**. The default is `otel`.
+2. Choose **Set up event storage**. Confirm both dataset names. APM creates
+   `apm_events` on the engine serving `metrics` with 30 days of retention,
+   verifies it and saves both settings together. If a previous attempt already
+   created it, review the proposed reuse. On existing installations, use
+   **Workspace → Dataset** to change telemetry. Upgrades keep history and
+   writers in place.
 3. In **Setup → Provisioning**, choose **Preview plan**. Review the searches
    and choose **Apply**.
 4. Check **Setup → Dataset acceleration**. The built-in acceleration rule

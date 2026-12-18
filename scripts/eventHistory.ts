@@ -4,13 +4,16 @@ import { readExportStats } from '@criblio/app-utils/metrics-backfill';
 import type { HttpClient } from '@criblio/app-utils/provisioner';
 import { runSearchJob, SearchJobError } from '@criblio/app-utils/search-job';
 import { alertSnapshotFields } from '../backend/alertTransport.js';
-import { DEFAULT_EVENT_DATASET as target } from '../src/api/eventDataset.js';
+import { DEFAULT_EVENT_DATASET as target, getEventDataset } from '../src/api/eventDataset.js';
 import {
   ALERT_EVENT_DATATYPE, DEPLOY_EVENT_DATATYPE, GENERATED_EVENTS, GENERATED_EVENT_SCHEMA_VERSION,
   INCIDENT_APP_PRODUCER, INCIDENT_GROUPER_PRODUCER, INVESTIGATION_PRODUCER, STORED_DATATYPE_EXPR,
 } from '../src/api/generatedEventContract.js';
 import { kqlDatasetId } from '../src/api/kqlSafety.js';
 import { sources } from '../src/api/decisionInputs.js';
+import { incidentStateFold } from '../src/api/queries.js';
+import { membershipSnapshot, recoveryLimit } from '../src/api/incidentRecovery.js';
+import { installedMembership } from './recoverIncidents.js';
 
 // Only local, static messages may be shown by the CLI. Search and API
 // exceptions can embed raw job data and must never pass through to stdout.
@@ -172,6 +175,23 @@ export async function checkStagedEvents(http: HttpClient, source: string) {
   const originals = await privateJob(http, GENERATED_EVENTS.canaryRead(verdict.canaryId, source), '-15m', 'now');
   if (originals.length !== 1 || originals[0].rows !== 0) throw new MigrationError('Could not exclude unexpected routing.');
   return { rows: verdict.rows, types: verdict.types };
+}
+
+// Require a fresh private state before and after the cold read. The CLI
+// supplies the installed query for validation only. Never execute it here.
+export async function verifyStagedMembership(http: HttpClient, installation: string, originalQuery: string) {
+  if (getEventDataset() !== target || !originalQuery) throw new MigrationError('Check staged incident routing.');
+  const snapshot = () => installedMembership(http, installation, originalQuery);
+  const before = await snapshot();
+  const query = incidentStateFold('recovery') + ' | limit ' + (recoveryLimit + 1);
+  const rebuilt = await privateJob(http, query, '-' + before.hours + 'h', 'now');
+  if (rebuilt.length !== before.members || membershipSnapshot(rebuilt) !== before.snapshot) {
+    throw new MigrationError('Staged incident membership differs. Keep the original writer.');
+  }
+  if ((await snapshot()).snapshot !== before.snapshot) {
+    throw new MigrationError('Incident state advanced during verification. Compare again.');
+  }
+  return { hours: before.hours, members: before.members };
 }
 
 export async function transferWindow(http: HttpClient, source: string, window: EventWindow,

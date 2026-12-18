@@ -116,9 +116,14 @@ workspace before running it. Preview reconciliation with
 
 ### First install
 
-Choose the telemetry dataset in **Configuration → Workspace → Dataset**.
-In **Setup → APM event storage**, review the target and confirm creation or
-reuse. Then preview and apply the scheduled searches. Creating a dataset
+On a fresh install open **Configuration → Setup → Telemetry dataset**.
+Enter the existing source even if the suggested `otel` dataset is missing.
+In **APM event storage**, confirm both names. APM creates the event dataset
+through Search and verifies its placement before saving both names together
+in `settings/app`. Review reuse if an interrupted attempt already created
+the dataset. Then preview and apply the scheduled searches.
+[First-run verification](sessions/2026-12-18-event-migration.md#first-run-setup)
+covers an empty workspace and a lost response. Creating a dataset
 can incur charges. Check access for operators and readers, and review retention
 in Search before writing events. Keep at least seven days for incident
 recovery, plus the history you want to query. APM requests 30 days on
@@ -128,7 +133,12 @@ and the [Search API](https://docs.cribl.io/cribl-as-code/api-reference/control-p
 
 The equivalent CLI preview is `npm run provision -- --dry`. A normal
 `npm run provision` (also run by deploy) creates storage for an empty
-installation with no saved settings. If a new installation already has
+installation with no saved settings and an existing `otel` source. For a
+different source the operator can preview with
+`npm run provision -- --dry --first-install --telemetry lake_spans`
+and repeat without `--dry` to provision. Replace `lake_spans` with the
+actual telemetry ID. This option cannot redirect an installed source.
+If a new installation already has
 settings or a previous setup created the dataset, check that there are no
 existing APM searches or history to preserve. Preview with
 `npm run provision -- --dry --first-install` and explicitly apply with

@@ -4,6 +4,7 @@ import { configureProvisioning } from '../provisioningSettings';
 import { getHandoffPlan, incidentExport, prerequisites } from '../handoffPlan';
 import { sources } from '../decisionInputs';
 import { membershipSnapshot, recoveryDefinition, recoveryHours } from '../incidentRecovery';
+import { verifyStagedMembership } from '../../../scripts/eventHistory';
 import { prepareRecovery } from '../../../scripts/recoverIncidents';
 import { onRequest } from '../../../backend/searchHandoff';
 import { version } from '../../../package.json';
@@ -35,6 +36,45 @@ describe('private incident recovery', () => {
     for (const n of [-1, 0, 1.2, 169, Infinity]) expect(() => recoveryDefinition(fold, n)).toThrow();
     expect(() => recoveryHours([{ ...member, first_seen: 1 }])).toThrow();
   });
+
+  it.each(['match', 'changed', 'missing', 'drift', 'wrong owner', 'stale', 'wrong route'])(
+    'verifies a private staged recovery without executing the installed definition (%s)', async issue => {
+      const expected = load().query;
+      const id = sources.members + '.run';
+      const job = { id, query: expected, status: 'completed', isPrivate: true, appOwner: context,
+        timeCreated: Date.now() - (issue === 'stale' ? 2_000_000 : 20_000), timeCompleted: Date.now() };
+      const listing = { items: [job], count: 1, totalCount: 1, offset: 0 };
+      const header = { job: { id }, offset: 0, isFinished: true, persistedEventCount: 1, totalEventCount: 1 };
+      const page = (row: typeof member) => JSON.stringify(header) + '\n' + JSON.stringify(row);
+      const other = { ...member, o_severity: 'sev1' };
+      const responses = [listing, page(member),
+        issue === 'missing' ? { ...header, persistedEventCount: 0, totalEventCount: 0 }
+          : page(issue === 'changed' ? other : member),
+        listing, page(issue === 'drift' ? other : member)];
+      const http = {
+        get: vi.fn(async () => responses.shift()),
+        post: vi.fn(async (path: string, body: unknown) => {
+          expect(path).toBe('/m/default_search/search/jobs');
+          expect(body).toMatchObject({ isPrivate: true });
+          return { items: [{ id: '123.read', status: 'completed' }] };
+        }),
+        patch: vi.fn(), del: vi.fn(),
+      };
+      if (issue !== 'wrong route') configureProvisioning({ eventDataset: 'apm_events' });
+      const check = verifyStagedMembership(http, issue === 'wrong owner' ? 'another' : context.installationId, expected);
+      if (issue === 'match') await expect(check).resolves.toEqual({ hours: 3, members: 1 });
+      else await expect(check).rejects.toThrow();
+      if (['stale', 'wrong owner', 'wrong route'].includes(issue)) expect(http.post).not.toHaveBeenCalled();
+      else {
+        expect(http.post).toHaveBeenCalledTimes(1);
+        const body = http.post.mock.calls[0][1] as Record<string, unknown>;
+        expect(body).toMatchObject({ isPrivate: true, earliest: '-3h', latest: 'now' });
+        expect(body.query).toContain('dataset="apm_events"');
+        expect(body.query).not.toMatch(/dataset="otel"|criblapm__incidents_state|\|\s*(export|send)\b/);
+      }
+      expect(http.patch).not.toHaveBeenCalled();
+      expect(http.del).not.toHaveBeenCalled();
+    });
 
   it('compares all carried fields, rejecting duplicate keys, missing data and changes in overrides', () => {
     const other = { ...member, svc: 'b' };

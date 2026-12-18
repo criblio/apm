@@ -63,16 +63,18 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-for (const theme of ['light', 'dark'] as const) {
-  test('first install verifies event storage before provisioning in ' + theme, async ({ page }) => {
+for (const mode of ['light', 'dark', 'blank', 'lost-response'] as const) {
+  const theme = mode === 'dark' ? 'dark' : 'light';
+  const blank = mode === 'blank' || mode === 'lost-response';
+  test('first install verifies event storage before provisioning in ' + mode, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme });
     await page.addInitScript(() => {
       Object.assign(window, { CRIBL_BASE_PATH: '/', CRIBL_API_URL: location.origin + '/api/v1' });
     });
-    let settings: Record<string, unknown> = { dataset: 'lake_spans', lowVolumeMode: true };
+    let settings: Record<string, unknown> | undefined = blank ? undefined : { dataset: 'lake_spans', lowVolumeMode: true };
     const engine = { type: 'cribl_search', engine: 'test', provider: 'local' };
     let saved: Record<string, unknown> | undefined;
-    let denied = true;
+    let denied = !blank;
     const writes: string[] = [];
     await page.route('**/api/v1/**', async route => {
       const request = route.request();
@@ -80,11 +82,15 @@ for (const theme of ['light', 'dark'] as const) {
       if (request.method() !== 'GET' && !/\/(?:search\/jobs|endpoints\/lifecycleStatus)$/.test(pathname)) writes.push(request.method() + ' ' + pathname);
       if (pathname.endsWith('/kvstore/settings/app')) {
         if (request.method() === 'PUT') settings = JSON.parse(request.postData()!);
+        if (!settings) return route.fulfill({ status: 404, json: { message: 'Key not found' } });
         return route.fulfill({ json: settings });
       }
       if (pathname.endsWith('/search/saved')) return route.fulfill({ json: { items: [], count: 0, totalCount: 0, offset: 0 } });
       if (pathname.includes('/search/saved/')) return route.fulfill({
         status: 404, json: { status: 'error', message: 'Item not found' },
+      });
+      if (pathname.endsWith('/datasets/otel')) return route.fulfill({
+        status: 404, json: { status: 'error', message: "Item 'otel' not found" },
       });
       if (pathname.endsWith('/datasets/lake_spans')) return route.fulfill({ json: { items: [{ id: 'lake_spans', type: 'cribl_lake' }] } });
       if (pathname.endsWith('/datasets/metrics')) return route.fulfill({ json: { items: [{ ...engine, id: 'metrics', managedBy: 'lhe_metrics' }] } });
@@ -98,6 +104,7 @@ for (const theme of ['light', 'dark'] as const) {
       }
       if (pathname.endsWith('/search/datasets') && request.method() === 'POST') {
         saved = { ...engine, ...request.postDataJSON() };
+        if (mode === 'lost-response') return route.fulfill({ status: 504 });
         return route.fulfill({ json: { items: [saved] } });
       }
       if (pathname.endsWith('/search/query')) return route.fulfill({ body: '{"isFinished":true,"totalEventCount":0}\n' });
@@ -108,20 +115,44 @@ for (const theme of ['light', 'dark'] as const) {
     if (theme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
     const storage = page.locator('#event-storage');
     const preview = page.getByRole('button', { name: 'Preview plan' });
-    await expect(storage.getByRole('alert')).toContainText('Permissions');
+    await expect(storage.getByRole('alert')).toContainText(blank ? 'otel' : 'Permissions');
     await expect(preview).toHaveCount(0);
-    denied = false;
-    await storage.getByRole('button', { name: 'Retry storage check' }).press('Enter');
+    if (blank) {
+      const input = page.getByLabel('Dataset name', { exact: true });
+      await input.fill('lake|invalid');
+      await expect(storage).toContainText('valid telemetry dataset');
+      await input.fill('lake_spans');
+    } else {
+      denied = false;
+      await storage.getByRole('button', { name: 'Retry storage check' }).press('Enter');
+    }
     const setup = storage.getByRole('button', { name: 'Set up event storage' });
     await setup.press('Enter');
     await expect(storage.getByRole('status')).toContainText('settings/app');
     await storage.getByRole('button', { name: 'Cancel' }).press('Enter');
     expect(writes).toEqual([]);
     await setup.press('Enter');
+    await expect(storage.getByRole('status')).toContainText('lake_spans');
+    if (blank) {
+      const input = page.locator('#dataset-input');
+      await input.fill('otel');
+      await expect(storage.getByRole('button', { name: 'Create dataset' })).toHaveCount(0);
+      await input.fill('lake_spans');
+      await setup.press('Enter');
+      expect(writes).toEqual([]);
+    }
     await storage.getByRole('button', { name: 'Create dataset' }).press('Enter');
+    if (mode === 'lost-response') {
+      await expect(storage.getByRole('alert')).toContainText('Could not confirm creation');
+      await expect(preview).toHaveCount(0);
+      expect(settings).toBeUndefined();
+      await storage.getByRole('button', { name: 'Retry storage check' }).press('Enter');
+      await setup.press('Enter');
+      await storage.getByRole('button', { name: 'Use existing dataset' }).press('Enter');
+    }
     await expect(storage).toContainText('Verified apm_events');
     await expect(preview).toBeVisible();
-    expect(settings).toEqual({ dataset: 'lake_spans', eventDataset: 'apm_events', lowVolumeMode: true });
+    expect(settings).toEqual({ dataset: 'lake_spans', eventDataset: 'apm_events', ...(!blank && { lowVolumeMode: true }) });
     expect(saved).toMatchObject({ id: 'apm_events', engine: 'test', retentionPeriod: 30, type: 'cribl_search', provider: 'local' });
     await page.reload();
     await expect(storage).toContainText('Verified apm_events');
