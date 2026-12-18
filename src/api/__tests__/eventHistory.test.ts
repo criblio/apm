@@ -28,6 +28,19 @@ function client(...responses: unknown[]) {
 }
 
 describe('existing installation event history', () => {
+  it('restores typed scalar fields after the join without converting IDs or text', () => {
+    for (const retries of [false, true]) {
+      const projection = copyQuery('source', range, retries).split('on event_id').at(-1)!;
+      for (const field of ['schema_version', 'fire_count', 'error_ref_n', 'curr_error_rate', 'first_seen', 'n_spans']) {
+        expect(projection).toContain(`${field}=iff(tostring(toreal(${field})) == tostring(${field}), toreal(${field}), ${field})`);
+      }
+      for (const field of ['low_volume', 'is_bad', 'is_persistent']) {
+        expect(projection).toContain(`${field}=iff(tostring(${field}) in ("true","false"), tostring(${field}) == "true", ${field})`);
+      }
+      expect(projection).not.toMatch(/\b(?:alert_id|event_id|version|note|title|conclusion|services)=/);
+    }
+  });
+
   it('limits scans, excludes probes, and projects only event fields before export', () => {
     checkWindow(range, 30, range.end);
     const copy = copyQuery('source', range);

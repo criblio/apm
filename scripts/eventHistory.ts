@@ -85,6 +85,28 @@ export function fingerprintQuery(dataset: string, window: EventWindow, archived 
     | limit ${maxRows + 1}`;
 }
 
+// Search can return projected fields as text even for numeric and boolean
+// input. Restore the product types at the export boundary, preserving nulls
+// and any legacy value that would change its fingerprint on conversion.
+const numericFields = new Set([
+  'schema_version', 'evaluated_at', 'curr_requests', 'curr_errors', 'curr_p95_us',
+  'prev_requests', 'prev_errors', 'prev_p95_us', 'curr_error_rate', 'prev_error_rate',
+  'prev_bad', 'prev_good', 'prev_fire_count', 'prior_ref_n', 'prior_ref_errors',
+  'consecutive_bad', 'consecutive_good', 'fire_count', 'error_ref_n', 'error_ref_errors',
+  'first_seen', 'n_spans',
+]);
+const booleanFields = new Set(['is_bad', 'is_persistent', 'low_volume']);
+
+function exportField(field: string) {
+  if (numericFields.has(field)) {
+    return `${field}=iff(tostring(toreal(${field})) == tostring(${field}), toreal(${field}), ${field})`;
+  }
+  if (booleanFields.has(field)) {
+    return `${field}=iff(tostring(${field}) in ("true","false"), tostring(${field}) == "true", ${field})`;
+  }
+  return field;
+}
+
 export function copyQuery(source: string, window: EventWindow, archived = false) {
   if (kqlDatasetId(source) === target) throw new MigrationError('Cannot copy history into itself.');
   return `${scan(source, window)}
@@ -93,7 +115,7 @@ export function copyQuery(source: string, window: EventWindow, archived = false)
         ${scan(target, window)}
         | project event_id${archived ? ', original_stamp=toreal(_time)' : ''}
       ) on event_id${archived ? ', original_stamp' : ''}
-    | project _time, dataset="${target}", ${fields.join(', ')}
+    | project _time, dataset="${target}", ${fields.map(exportField).join(', ')}
     | limit ${maxRows}
     | export tee=false to search "${target}"`;
 }

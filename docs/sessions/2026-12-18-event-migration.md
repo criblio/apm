@@ -2,9 +2,45 @@
 
 ## Main staging on December 18, 2026
 
-Created `apm_events` as a Search log dataset alongside `metrics`. The active
-backend, scheduled definitions, incident lookup and `settings/app` stayed
-on their original paths. The original event destination is `otel`.
+APM 0.21.27 now stores its event history in `apm_events` on the same
+lakehouse engine as `metrics`. Telemetry and original history remain in
+`otel`. This upgrade required no new app grants.
+
+![Verified event storage in Configuration](screenshots/2026-12-18-event-storage/verified-app-events.png)
+
+### Cutover and verification
+
+- Verified 153,392 records across 44 contiguous intervals, including both
+  measurements in 53 [archived pairs](#archived-evaluation-retries).
+  The total covers each interval at copy time. The rolling 30-day retention
+  window moves during the copy.
+- Matched all 204 events in the final hour and rebuilt 21 incident
+  memberships from 103 hours of history. Two late incident jobs blocked
+  earlier attempts before any patches. At 21:49 UTC the guard confirmed
+  a settled cycle, then the operator command changed the six definitions
+  and `settings/app`. All 35 searches matched the updated plan.
+- Each of the 21:50 and 21:55 UTC evaluations published 17 snapshots.
+  All 34 matched durable IDs and decisions in `apm_events` and none
+  appeared in `otel`. All 17 alerts carried their previous status, good
+  and bad counters and fire count across both boundaries. The independent
+  incident rebuild still matched all 21 memberships.
+- Comparing 36 hours before the switch through APM readers matched all
+  40 transitions, derived episodes and 12 noise-budget rows. Both sources
+  had zero deployment rows in that sample.
+
+Search returned some numeric and boolean fields as text after projecting
+the historical rows. APM converts these fields on read. The value hashes
+use the string representation and do not verify native types. The operator
+command now restores numeric and boolean types in its final projection.
+An export-free replay matched the original types and values of all 34
+alert fields across 17 snapshots. Existing copies were left intact.
+External queries over the migrated history should cast fields explicitly.
+New backend writes retained native types.
+
+### Preparation before the switch
+
+The initial storage preparation created `apm_events` and kept the
+original writer, readers and settings in place.
 
 | Check | Result |
 | --- | --- |
@@ -43,7 +79,7 @@ workspace with a different source, see [first install](../development.md#first-i
 
 ![New installation with a federated telemetry source](screenshots/2026-12-18-event-storage/first-run.png)
 
-The 0.21.27 checks passed for 860 unit tests, 103 local Chromium tests,
+The 0.21.27 checks passed for 874 unit tests, 103 local Chromium tests,
 type checking, lint, packaging, inspection and static security checks.
 The browser tests used synthetic data. A blank installation without
 `otel` or saved settings accepted a Lake source. Changing the source
