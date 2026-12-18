@@ -29,16 +29,16 @@ evidence, automated evaluations and framework upgrades.
 
 [Product comparisons](#product-gaps-and-delivery-order) · [Engineering priorities](#engineering-priorities) · [Audit](#roadmap-audit)
 
-### Decision migration under evaluation
+### Alert evaluation handoff
 
-The [manual comparison](docs/sessions/2026-12-17-backend-comparison.md)
-replays Search decisions in TypeScript. The existing scheduled searches
-already evaluate alerts and group incidents without an open browser.
-Measure coverage, disagreement, cost and recovery before switching any
-writer. The [private alert trial](docs/sessions/2026-12-18-alert-ownership.md)
-covers the evaluator and its inputs. Open work includes private incident
-coverage, a durable TypeScript write path and noninteractive agent
-authorization. The comparison has no dispatch path.
+The [backend evaluator](docs/sessions/2026-12-18-alert-authority.md)
+now processes unfiltered operation inputs as well as service observations.
+The existing Search writer stays active until an operator verifies the new
+grant, previews the installed function and changes the existing evaluator
+to a read-only view. Verify durable events, publication latency, retries
+and rollback before general rollout. Keep incident grouping in Search.
+Evaluate Lakehouse Engine and app KV separately for retention, cold starts,
+concurrent writes, access control and history. Keep automated investigations off.
 
 ### Delivery order and acceptance criteria
 
@@ -125,10 +125,10 @@ values to calibrate, not a confidence guarantee.
   user identifiers out of model state. Treat app KV as member-writable.
   Check input integrity before allowing predictions to suppress alerts.
 - Current [policies](config/policies.yml) allow saved-search creation,
-  dataset reads, queries and exports. There is no direct job API grant.
+  job submission, dataset reads, queries and exports.
   Verify private result visibility for each identity. Do not assume
   Search can read app KV.
-  Validate the handoff and least privilege first. Keep one Search writer
+  Validate the handoff and least privilege first. Keep one writer
   for alert transitions, run predictions without paging, track drift and
   provide a rollback switch.
 

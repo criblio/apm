@@ -163,7 +163,10 @@ declares these methods separately.
 | DELETE | `/m/default_search/search/jobs/*` | Agent grant for cleanup. APM cannot approve deletion. Let jobs expire. |
 
 The [backend comparison](sessions/2026-12-17-backend-comparison.md)
-uses the app-wide query grant to read a fixed scheduled result. The agent
+uses the app-wide query grant to read a fixed scheduled result. The
+[alert evaluator](development.md#transfer-alert-evaluation) can submit
+private Search jobs through the app-wide job POST and read its own
+results through the query route. Only the agent has a job DELETE grant. The agent
 has a separate grant on the same route. Its instructions restrict requests to `searchJobSource=metrics`, APM series, the requested
 and preceding intervals, and eight reads. The platform checks the HTTP method
 and path. It cannot enforce the query parameters or the read count. Review

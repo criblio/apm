@@ -1,6 +1,6 @@
 import { loadAppSettings } from '../src/api/storedSettings.js';
-import { BackendRequestError, reconcileBackendBatch } from '@criblio/app-utils/backend-provisioner';
-import { APM_PROVISIONER_CONFIG } from '../src/api/provisioner.js';
+import { BackendRequestError, createBackendHttpClient } from '@criblio/app-utils/backend-provisioner';
+import { planOnly } from '../src/api/provisioner.js';
 import { configureProvisioning } from '../src/api/provisioningSettings.js';
 
 // No caller inputs, credentials, receipts or apply options. Return only counts.
@@ -13,13 +13,19 @@ export async function previewSearches() {
       signal,
       reader: (key, init) => fetch(`/api/v1/kvstore/${key}`, init),
     }));
-    // The framework snapshots the plan synchronously before the first Search read.
-    const result = await reconcileBackendBatch(APM_PROVISIONER_CONFIG, {
-      installationId: 'preview-only', maxRequests: 5, signal,
+    const client = createBackendHttpClient({ signal });
+    let requests = 0;
+    const { actions } = await planOnly({
+      ...client,
+      get(path) {
+        if (++requests > 5) throw Error('Inventory request budget exceeded');
+        return client.get(path);
+      },
     });
+    const count = (kind: string) => actions.filter(action => action.kind === kind).length;
     return {
-      state: 'preview', unchanged: result.unchanged, missing: result.create.length,
-      changed: result.update.length, obsolete: result.obsolete.length, review: result.review.length,
+      state: 'preview', unchanged: count('noop'), missing: count('create'),
+      changed: count('update'), obsolete: count('delete'), review: count('noop') + count('update'),
     };
   } catch (error) {
     if (error instanceof BackendRequestError && error.status === 403) return { state: 'denied' };

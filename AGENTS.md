@@ -29,8 +29,9 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   `/m/default_search/search/saved` and `/m/default_search/search/saved/*`
   for the lifecycle preview, `/m/default_search/search/datasets/*`
   for runtime dataset selection and `/m/default_search/search/query`
-  for the [decision comparison](docs/sessions/2026-12-17-backend-comparison.md).
-  This last grant allows general queries app-wide. Limit backend use to
+  for the [decision comparison](docs/sessions/2026-12-17-backend-comparison.md)
+  and the backend evaluator's own job receipts.
+  This last grant allows general queries app-wide. Limit the comparison to
   cached results of the exact enabled `criblapm__decision_inputs` definition.
   Never force a run, interpolate caller input or issue inline KQL from the
   comparison. POST on the saved-search collection supports only explicit
@@ -68,8 +69,11 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
 - Use host fetch for both Cribl and external HTTPS calls. Despite the generic
   pass-through note below, external API calls go through Cribl's proxy.
   APM enforces empty external proxies. The [embedded Investigator](docs/server-side-investigations.md)
-  declares its own Search grants under `config/agents/apm/`. Keep job writes
-  out of the app-wide policy. The agent's GET on `/m/default_search/search/query`
+  declares its own Search grants under `config/agents/apm/`. The app-wide
+  POST on `/m/default_search/search/jobs` permits arbitrary submissions by
+  members. Limit backend use to private measurements and validated alert
+  batches in `evaluateAlerts`. Never grant app-wide job deletion.
+  The agent's GET on `/m/default_search/search/query`
   permits more than metrics. Keep instructions scoped to PromQL with
   `searchJobSource=metrics`. Review the agent instructions, policy and
   `embeddedAgent.test.ts` together. Server mode uses the signed-in member's
@@ -80,8 +84,13 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   approval, approve a deletion or replay an ambiguous write.
   Keep automatic agent starts and incident-to-agent linking disconnected
   until backend authorization, ownership and linking are validated.
-  Search remains the sole automated alert and incident writer. Compare
-  TypeScript decisions without dispatching or persisting them.
+  Keep exactly one alert evaluator. Installations retain their current
+  writer. The [backend handoff](docs/development.md#transfer-alert-evaluation)
+  requires a successful installed preview and an approved operator change to
+  the exact app-owned `criblapm__home_alerts` view. Never enable that mode
+  through a preference, a schedule body or a normal upgrade. Only read
+  job IDs returned to this evaluation. Keep incident grouping and writes
+  in Search. The comparison endpoint must remain read-only in both modes.
 - KV is shared within the app. Namespace personal preferences with the
   member ID. Read text, validate parsed data and finish hydration before
   saving defaults. Distinguish missing keys from failed reads. Write each

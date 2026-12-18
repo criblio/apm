@@ -6,6 +6,10 @@ endpoints:
   - name: compareDecisions
     script: backend/compareDecisions.ts
     description: Compare scheduled alert and incident decisions with TypeScript, reporting counts only.
+  - name: evaluateAlerts
+    script: backend/evaluateAlerts.ts
+    timeout: 55
+    description: Evaluate service and operation alerts after the operator transfers authority.
   - name: searchHandoff
     script: backend/searchHandoff.ts
     description: Check ownership or create one missing, approved APM search from its bundled definition.

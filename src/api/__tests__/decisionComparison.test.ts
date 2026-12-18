@@ -273,12 +273,14 @@ describe('replay and scheduled endpoint', () => {
     expect(decisionInputs.query).toContain('sort by jobId desc | limit 1 | where previous_rows <= ' + maxRows);
     expect(decisionInputs.query).toMatch(/carried=true\s*\)\s*\| limit 1001$/);
     const grants = parse(readFileSync('config/policies.yml', 'utf8')).policies;
-    const paths = ['saved', 'saved/*', 'datasets/*', 'query', 'srr/exportToSearchEngine', 'srr/exportToLookup']
-      .map(s => '/m/default_search/search/' + s);
-    expect(grants).toEqual(paths.map((object, i) => ({ object, actions: i === 0 ? ['GET', 'POST'] : ['GET'] })));
+    const expected = Object.entries({
+      saved: ['GET', 'POST'], 'saved/*': ['GET'], 'datasets/*': ['GET'], query: ['GET'],
+      'srr/exportToSearchEngine': ['GET'], 'srr/exportToLookup': ['GET'], jobs: ['POST'],
+    }).map(([path, actions]) => ({ object: '/m/default_search/search/' + path, actions }));
+    expect(grants).toEqual(expected);
     const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
     for (const script of [scripts.deploy, scripts['inspect:pack']]) {
-      const grants = paths.map((p, i) => (i === 0 ? 'GET+POST:' : 'GET:') + p);
+      const grants = expected.map(({ object, actions }) => actions.join('+') + ':' + object);
       expect(script).toContain("--only-grants '" + grants.join(',') + "'");
     }
   });
