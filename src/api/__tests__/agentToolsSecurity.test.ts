@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { setCurrentDataset } from '@criblio/app-utils/dataset';
 import { createApmToolExecutors, executeToolCall, requiresApproval } from '../agentTools';
 import type { SearchClient } from '../searchClient';
+import { operationTotals, serviceMetricPlan } from '../serviceMetricPlan';
 
 beforeAll(() => setCurrentDataset('otel'));
 
@@ -12,6 +13,46 @@ function runSearch(argumentsObject: Record<string, unknown>) {
     arguments: JSON.stringify(argumentsObject),
   };
 }
+
+describe('service review outcome totals', () => {
+  const earliest = '1800000000';
+  const latest = '1800000900';
+  const plan = serviceMetricPlan('test "orders"', earliest, latest)!;
+  const query = plan.totals.queries[0];
+  const ok = { operation: 'write', outcome: 'ok', _value: 60 };
+  const failed = { operation: 'write', outcome: 'error', _value: 20 };
+  const base = { kind: 'metrics' as const, description: 'Requests', query, earliest, latest, rows: [ok, failed] };
+
+  it('computes outcomes per operation with the observed denominator and keeps the original chart rows', async () => {
+    const rows = [ok, failed, { ...ok, operation: 'read' }, { ...failed, operation: 'delete' }];
+    const metricsTransport = vi.fn(async () => [
+      JSON.stringify({ isFinished: true, totalEventCount: rows.length, job: { status: 'completed' } }),
+      ...rows.map(row => JSON.stringify({ ...row, _time: 1800000900, _kind: 'sample' })),
+    ].join('\n'));
+    const { executeToolCall } = createApmToolExecutors({ metricsTransport });
+    const result = await executeToolCall({ id: 'metrics', name: 'run_metrics_query',
+      arguments: JSON.stringify({ query, earliest, latest }) });
+    expect(metricsTransport).toHaveBeenCalledOnce();
+    expect(result.ui).toMatchObject({ rows });
+    expect(JSON.parse(result.content.split('\n')[1])).toEqual({ earliest, latest, observations: [
+      { operation: 'write', requests: 80, failures: 20, failurePercent: 25 },
+      { operation: 'read', requests: 60, failures: 0, failurePercent: 0 },
+      { operation: 'delete', requests: 20, failures: 20, failurePercent: 100 },
+    ] });
+    expect(result.content).toContain('4 rows');
+  });
+
+  it('leaves ambiguous, filtered, missing, trend and irregular results untouched', () => {
+    for (const change of [
+      { query: query.replace('svc=', 'outcome="ok",svc=') }, { query: plan.totals.queries[1] },
+      { query: query + ' or vector(0)' }, { latest: '1800000800' }, { step: 60 }, { error: 'timeout' },
+      { rows: [] }, { rows: [ok, ok] }, { rows: [{ ...ok, outcome: 'unknown' }] },
+      ...[0, -1, NaN, 0.5, '20', null].map(_value => ({ rows: [{ ...ok, _value }] })),
+    ]) expect(operationTotals({ ...base, ...change })).toBeUndefined();
+    expect(JSON.parse(operationTotals({ ...base, earliest: '-30m', latest: '-15m' })!))
+      .toMatchObject({ earliest: '-30m', latest: '-15m' });
+  });
+});
 
 describe('Investigator query security boundary', () => {
   it('auto-runs queries without a prompt — safety is the read-only guard, not approval', () => {

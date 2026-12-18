@@ -1,6 +1,7 @@
 import {
   promEdgeLatencyGauge, promEdgeReqErr, promOpLatencyGauge, promOpReqErr, promServiceLatencyGauge, promServiceReqErr,
 } from './metricNames';
+import type { MetricsQueryUi } from '@criblio/app-utils/agent-tools';
 
 export function seconds(time: string, now: number): number {
   if (/^\d{10}$/.test(time)) return Number(time);
@@ -42,6 +43,39 @@ export function metricReads(plan: NonNullable<ReturnType<typeof serviceMetricPla
       query, earliest: group.earliest, latest: group.latest,
       step: group === plan.current ? plan.current.step : undefined,
     })));
+}
+
+// Copilot receives individual outcome rows. A missing failure series in
+// an otherwise complete count is easy to mistake for missing coverage.
+// Summarize only a canonical, unfiltered instant read over the exact
+// window. Never infer a zero from an absent operation or a trend bucket.
+export function operationTotals(ui: MetricsQueryUi) {
+  const { query, earliest, latest, rows } = ui;
+  if (ui.step != null || ui.error || !rows?.length || rows.length > 50 || query.length > 1500) return;
+  const label = /\{svc=("(?:[^"\\]|\\.)*")/.exec(query)?.[1];
+  if (!label) return;
+  let service: string;
+  try { service = JSON.parse(label); } catch { return; }
+  if (serviceMetricPlan(service, earliest, latest)?.totals.queries[0] !== query) return;
+  const groups = new Map<string, { ok?: number; error?: number }>();
+  for (const { operation, outcome, _value } of rows) {
+    if (typeof operation !== 'string' || !operation.trim() || operation.length > 200 ||
+        (outcome !== 'ok' && outcome !== 'error') || typeof _value !== 'number' ||
+        !Number.isSafeInteger(_value) || _value < 0) return;
+    const group = groups.get(operation) ?? {};
+    if (group[outcome] !== undefined) return;
+    group[outcome] = _value;
+    groups.set(operation, group);
+  }
+  const observations = [];
+  for (const [operation, group] of groups) {
+    const failures = group.error ?? 0;
+    const requests = (group.ok ?? 0) + failures;
+    if (!requests || !Number.isSafeInteger(requests)) return;
+    observations.push({ operation, failures, requests, failurePercent: 100 * failures / requests });
+  }
+  const result = JSON.stringify({ earliest, latest, observations });
+  if (result.length <= 2400) return result;
 }
 
 // Keep the whole tool argument object together. Reconstructing GET calls

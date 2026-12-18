@@ -174,3 +174,21 @@ GET argument objects. The harness verifies their shape before sending,
 checks actual attempts independently and accepts grouped digits in
 timings. Earlier reports still use the plan reconstructed from their
 original window when checking for gaps.
+
+Server then passed both recommendation windows and all four initial ad
+and payment reviews on 0.21.20. All six runs used the eight planned
+metric paths and returned the correct counts and matching traces.
+Copilot passed four. Its healthy recommendation report omitted counts
+and it returned unknown for the ad fault. On 0.21.21 Copilot additionally
+receives measured operation totals with the bounds of each complete
+instant count. These come from the existing response. Invalid, duplicate,
+filtered or absent outcomes never trigger a fabricated observation.
+The tests still score the model's visible answer independently.
+
+The lock exercise also showed why recovery can look slow. Service
+measurements returned to normal before the hour used for the operation
+rule expired. At 13:11 the product catalog service alert was clear but
+an operation was still firing with an hourly p95 of about two seconds.
+The corresponding recent interval from 12:54 to 13:09 showed an average
+p95 gauge near 1.6 ms. Both decision engines used the same hour and
+debounce policy. The comparison adds no delay to the writer.

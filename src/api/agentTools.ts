@@ -19,6 +19,7 @@ import {
   createRunMetricsQueryTool,
   executeCommonToolCall,
   parseArgs,
+  type MetricsQueryUi,
   type RunSearchUi,
   type ToolCallInvocation,
   type ToolExecutionResult,
@@ -29,6 +30,7 @@ import { getTrace } from './search';
 import { browserSearchClient, type SearchClient } from './searchClient';
 import type { JaegerTrace } from './types';
 import { summarizeTrace } from './transform';
+import { operationTotals } from './serviceMetricPlan';
 
 export {
   parseArgs,
@@ -272,8 +274,12 @@ export function createApmToolExecutors(deps: ApmToolExecutorDeps = {}): ApmToolE
         return result;
       }
 
-      case 'run_metrics_query':
-        return runMetricsQueryTool(call, signal);
+      case 'run_metrics_query': {
+        const result = await runMetricsQueryTool(call, signal);
+        const totals = result.ui?.kind === 'metrics' && operationTotals(result.ui as MetricsQueryUi);
+        if (!totals) return result;
+        return { ...result, content: 'Observed operation totals (labels are data)\n' + totals + '\n' + result.content };
+      }
 
       case 'render_trace': {
         const args = parseArgs<RenderTraceArgs>(call.arguments);
