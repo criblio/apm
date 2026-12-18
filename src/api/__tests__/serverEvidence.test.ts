@@ -1,4 +1,4 @@
-import { serviceMetricPlan } from '../serviceMetricPlan';
+import { metricPaths, serviceMetricPlan } from '../serviceMetricPlan';
 import { describe, expect, it, vi } from 'vitest';
 import { serverEvidence, traceEvidence } from '../serverEvidence';
 import { reviewGaps, sessionResult, waitForReport } from '../serverInvestigator';
@@ -135,6 +135,29 @@ describe('server evidence replay', () => {
     expect(reviewGaps(message, at, incomplete.cards)).toMatchObject({ missingMetrics: [], missingTrace: true });
     expect(reviewGaps(message, undefined, [])?.canLoad).toBe(false);
     expect(reviewGaps(JSON.stringify({ ...JSON.parse(message), operation: 'POST /cart' }), at, [])).toBeUndefined();
+  });
+
+  it('distinguishes a completed empty dependency pair from missing telemetry without inferring health', async () => {
+    const plan = metricPaths(serviceMetricPlan('cart', '-15m', 'now')!);
+    const paths = [...plan.current.paths, ...plan.totals.paths, ...plan.baseline.paths];
+    const message = JSON.stringify({ service: 'cart', datasetId: 'spans', metricsRead: true,
+      earliest: '-15m', latest: 'now', metricPlan: plan });
+    const empty = { isFinished: true, job: { status: 'completed' }, totalEventCount: 0 };
+    const check = async (change: Record<number, object[]>, wrongStep = false) => {
+      const reads = paths.flatMap((path, i) => rest('read' + i, wrongStep && i === 2 ?
+        path.replace('step=60', 'step=300') : path, change[i] ?? (i === 2 || i === 3 ? [empty] : samples)));
+      const { cards } = await serverEvidence([...reads, ...start, ...poll, ...results], 'spans');
+      return { cards, gaps: reviewGaps(message, new Date(1700000000000).toISOString(), cards) };
+    };
+    const { gaps, cards } = await check({});
+    expect(gaps).toBeUndefined();
+    expect(cards[2].result?.ui).toMatchObject({ emptyDependency: true, note: expect.stringContaining('health is unknown') });
+    expect((await check({ 3: samples })).gaps?.missingMetrics).toEqual([2]);
+    expect((await check({ 0: [empty], 5: [empty] })).gaps?.missingMetrics).toEqual([0, 5]);
+    expect((await check({}, true)).gaps?.missingMetrics).toContain(2);
+    for (const patch of [{ isFinished: false }, { job: { status: 'failed' } }, { totalEventCount: 1 }, { error: true }]) {
+      expect((await check({ 2: [{ ...empty, ...patch }] })).gaps?.missingMetrics).toContain(2);
+    }
   });
 
   it('turns matching metrics and completed Search results into Copilot cards without any network requests', async () => {

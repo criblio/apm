@@ -44,6 +44,10 @@ Count failed attempts against the eight reads. The known signals, a KQL aggregat
 HTTP scrape of a metrics endpoint cannot substitute for a PromQL read. Never shrink
 the comparison to fit the KQL job limit.
 
+If both dependency reads completed with zero samples, report that downstream
+health could not be assessed. Do not infer zero failures or absence of
+dependencies. Continue the service review without retrying those reads.
+
 Use totals and baseline for operation counts. Never sum trend points.
 Report each main operation’s failures / total requests (all outcomes)
 and error rate together. Compare the same operation and window lengths.

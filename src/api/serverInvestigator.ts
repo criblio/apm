@@ -497,10 +497,18 @@ export function reviewGaps(message: string, createdAt: unknown, cards: ServerExc
   const reads = metricReads(plan);
   const missingMetrics: number[] = [];
   if (seed.metricsRead === true) {
+    const matching = reads.map(read => screens.filter(ui => ui.kind === 'metrics' && !ui.error &&
+      ui.query === read.query && ui.earliest === read.earliest && ui.latest === read.latest && ui.step === read.step));
+    // A service can have no observed outgoing calls. Require both exact
+    // edge reads to confirm that. One empty response alongside populated
+    // dependency data still indicates an evidence gap.
+    const dependencies = reads.flatMap((read, i) => /_over_time\(criblapm_edge_/.test(read.query) ? [i] : []);
+    const noEdges = dependencies.length === 2 && dependencies.every(i =>
+      matching[i].length === 1 && matching[i][0].emptyDependency === true);
     for (const [i, read] of reads.entries()) {
-      if (!screens.some(ui => ui.kind === 'metrics' && !ui.error && ui.query === read.query &&
-          ui.earliest === read.earliest && ui.latest === read.latest &&
-          (read.step ? Array.isArray(ui.series) && ui.series.length : Array.isArray(ui.rows) && ui.rows.length))) {
+      if (noEdges && dependencies.includes(i)) continue;
+      if (!matching[i].some(ui => read.step ? Array.isArray(ui.series) && ui.series.length :
+          Array.isArray(ui.rows) && ui.rows.length)) {
         missingMetrics.push(i);
       }
     }

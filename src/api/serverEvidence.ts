@@ -111,6 +111,16 @@ async function metricCard(id: string, path: string, body: string, status: string
   const { ui } = await tool({ id, name, arguments: JSON.stringify(args) });
   if (!ui) return;
   if (ui.error) return toolEntry(id, name, { ...args, kind: 'metrics', error: 'Incomplete metrics response. This chart is unavailable.' });
+  // An exact empty receipt is different from an empty series after
+  // decoding, for example an invalid sample or incomplete response.
+  if (step && /_over_time\(criblapm_edge_/.test(query) && !body.trim().includes('\n')) {
+    const header = object(body);
+    if (header?.isFinished === true && header.totalEventCount === 0 && isRow(header.job) &&
+        header.job.status === 'completed' && header.error == null && header.job.error == null) {
+      return toolEntry(id, name, { ...args, kind: 'metrics', emptyDependency: true, rows: [],
+        note: 'No dependency samples in this window. Downstream health is unknown.' });
+    }
+  }
   return toolEntry(id, name, ui);
 }
 

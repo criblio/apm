@@ -3,9 +3,10 @@ import { apmFrame, gotoApm } from './helpers/apmApp';
 import { DEFAULT_DATASET } from '../src/datasetDefault';
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { createNodeMetricsTransport } from '@criblio/app-utils/provisioner';
-import { queryInstant } from '@criblio/app-utils/metrics';
+import { metricsQueryPath, queryInstant } from '@criblio/app-utils/metrics';
 import { promOpReqErr } from '../src/api/metricNames';
-import { assessService, benchmarkTarget, isTargetOperation, metricAudit, readServiceEvidence } from '../eval/investigatorParity';
+import { metricPaths, metricReads, serviceMetricPlan } from '../src/api/serviceMetricPlan';
+import { assessService, auditPaths, benchmarkTarget, isTargetOperation, metricAudit, readServiceEvidence } from '../eval/investigatorParity';
 
 // Deliberately separate from both regular CI and the flag-changing scenario
 // suite. A paid run creates ONE retained investigation for each Server case.
@@ -30,7 +31,11 @@ for (const period of ['control', 'fault'] as const) {
       let session: string | undefined;
       let dataset: string | undefined;
       let valid = false;
-      let plannedMetrics: string[] = [];
+      const plan = serviceMetricPlan(target.service, earliest, latest)!;
+      const paths = metricPaths(plan);
+      const plannedMetrics = server ? [...paths.current.paths, ...paths.totals.paths, ...paths.baseline.paths] :
+        metricReads(plan).map(read => metricsQueryPath(read.query, read));
+      const browserMetrics: string[] = [];
       let audit: ReturnType<typeof metricAudit>;
       let armed = false;
       const dry = mode === 'dry';
@@ -83,8 +88,11 @@ for (const period of ['control', 'fault'] as const) {
               msg.earliest === earliest && msg.latest === latest && !!msg.serviceReview &&
               msg.metricPlan?.current?.paths?.length === 4 && msg.metricPlan?.totals?.paths?.length === 2 &&
               msg.metricPlan?.baseline?.paths?.length === 2;
+            if (valid) {
+              const proposed = [...msg.metricPlan.current.paths, ...msg.metricPlan.totals.paths, ...msg.metricPlan.baseline.paths];
+              valid = proposed.every((path, i) => path === plannedMetrics[i]);
+            }
             if (valid && !dry) {
-              plannedMetrics = [...msg.metricPlan.current.paths, ...msg.metricPlan.totals.paths, ...msg.metricPlan.baseline.paths];
               counts.starts++;
               const receipt = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
               if (receipt.status() === 202) session = (await receipt.json()).items?.[0]?.sessionId;
@@ -117,7 +125,14 @@ for (const period of ['control', 'fault'] as const) {
         const req = route.request();
         // The shell loads dashboard jobs before settings or routing are ready.
         if (dry || !armed || !dataset) return route.abort();
-        if (req.method() === 'GET') return route.continue();
+        if (req.method() === 'GET') {
+          const url = new URL(req.url());
+          const path = '/m/default_search/search/query';
+          if (!server && url.pathname.endsWith(path) && url.searchParams.get('searchJobSource') === 'metrics') {
+            browserMetrics.push(path + '?' + url.searchParams);
+          }
+          return route.continue();
+        }
         if (!server && dataset && req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/jobs')
           && counts.jobs < 8) {
           counts.jobs++;
@@ -176,15 +191,17 @@ for (const period of ['control', 'fault'] as const) {
         console.log({ modelHttp, clientErrors, ...flags, held: await held.isVisible(), banner: await terminal.isVisible() });
       }
       const evidence = await readServiceEvidence(root, target);
+      if (!server) audit = auditPaths(browserMetrics, plannedMetrics);
       const score = assessService(evidence, period, start, reference, target);
       const charts = evidence.metrics.map(m => ({ scoped: m.query.includes(target.service), current: m.text.includes(earliest) && m.text.includes(latest),
         request: m.query.includes('requests_total'), p95: m.query.includes('p95'), populated: m.populated, range: m.text.includes('step ') }));
       console.log({ charts, waterfalls: evidence.traces, truncated: evidence.truncated, audit });
       console.log({ period, engine, elapsedSeconds: Math.round((Date.now() - began) / 1000), ...counts, reference, ...score });
       if (counts.blocked || !score.pass) throw Error('Incomplete or incorrect investigation');
-      if (server && (!audit || audit.unexpected || audit.missing || audit.attempted !== plannedMetrics.length ||
-          score.metricCards !== plannedMetrics.length)) {
-        throw Error('Server metric attempts or results differ from the verified plan');
+      if (!audit || audit.unexpected || audit.missing || audit.attempted !== plannedMetrics.length ||
+          score.metricCards !== plannedMetrics.length || ![0, 2].includes(score.emptyEdges) ||
+          score.populated + score.emptyEdges !== score.metricCards) {
+        throw Error('Metric attempts or results differ from the verified plan');
       }
     });
   }

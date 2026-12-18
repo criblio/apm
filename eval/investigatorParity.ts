@@ -2,9 +2,15 @@ import type { FrameLocator, Page } from '@playwright/test';
 
 // Count attempts in the latest snapshot, including failed calls that
 // produced no chart. Keep arguments and telemetry out of test logs.
-export function metricAudit(turns: unknown, planned: string[]) {
+export function auditPaths(attempts: string[], planned: string[]) {
   const pending = new Set(planned);
-  let attempted = 0, unexpected = 0;
+  const unexpected = attempts.filter(path => !pending.delete(path)).length;
+  return { attempted: attempts.length, unexpected, missing: pending.size,
+    missingReads: [...pending].map(p => planned.indexOf(p) + 1) };
+}
+
+export function metricAudit(turns: unknown, planned: string[]) {
+  const attempts: string[] = [];
   if (!Array.isArray(turns)) return;
   for (const turn of turns) {
     if (!Array.isArray(turn?.transcript)) return;
@@ -17,13 +23,11 @@ export function metricAudit(turns: unknown, planned: string[]) {
         try { args = typeof input === 'string' ? JSON.parse(input) : input; } catch { return; }
         if (typeof args?.path !== 'string') return;
         if (args.path.split('?')[0] !== '/m/default_search/search/query') continue;
-        attempted++;
-        if (args.method !== 'GET' || !pending.delete(args.path)) unexpected++;
+        attempts.push(args.method === 'GET' ? args.path : '');
       }
     }
   }
-  return { attempted, unexpected, missing: pending.size,
-    missingReads: [...pending].map(p => planned.indexOf(p) + 1) };
+  return auditPaths(attempts, planned);
 }
 
 // An operation-specific benchmark. This must not add demo identifiers to
@@ -90,9 +94,11 @@ export function assessService(e: Evidence, period: 'fault' | 'control', start: n
   });
   const rate = [...text.matchAll(/(\d+(?:\.\d+)?)\s*%/g)]
     .some(m => Math.abs(Number(m[1]) - 100 * k / n) <= 1);
+  const emptyEdges = e.metrics.filter(m => !m.populated && /_over_time\(criblapm_edge_/.test(m.query) &&
+    /No series returned|No dependency samples in this window/.test(m.text)).length;
   return {
     verdict, correct, conclusionFormat, operation, totals, rate, baseline, requests, p95, waterfall, partial: e.partial,
-    metricCards: e.metrics.length, populated: e.metrics.filter(m => m.populated).length,
+    metricCards: e.metrics.length, populated: e.metrics.filter(m => m.populated).length, emptyEdges,
     traces: e.traces.length, pass: correct && conclusionFormat && totals && operation && baseline && requests && p95 && waterfall && !e.partial,
   };
 }

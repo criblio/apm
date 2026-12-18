@@ -41,3 +41,54 @@ diagnosis cannot pass the waterfall check with a capped trace.
 Prior to live model use, both engines accepted both fixed historical
 windows in the staging browser with session and Search writes blocked.
 Local checks included 776 unit tests and 95 Chromium tests.
+
+## Findings during the run
+
+- The shipping slowdown raised operation p99 to 5,002 ms while its p95
+  remained near 1 ms. The UI check passed. As expected for a p95 policy,
+  the alert stayed quiet. Replay from 07:25 to 08:00 matched all 119 events.
+- With the ad fault enabled, the 08:21 evaluation entered pending, the
+  08:26 fire attached to one incident and the 08:46 evaluation cleared
+  the alert. The backend agreed at each step. The first browser trial
+  passed 13 of 14 checks. The service badge appeared after the scheduled
+  evaluation. The 15-minute Overview still said all services were healthy
+  when the one-hour view showed the firing alert. The shorter lookback
+  compared against an already affected period. Version 0.21.16 reads the
+  scheduled decision for every lookback and deduplicates local signals.
+  The badge also considers all operations from the most recent evaluation.
+- The AI slowdown was ineligible. No inbound traffic reached the service.
+- Recommendation cache growth passed all four regression and chart checks
+  but only 4 of 14 checks overall. No incident formed. One scheduled p95
+  reached 82.8 ms against 2.7 ms previously, under the service rule's
+  100 ms floor. Neither evaluator fired. A missed scenario expectation
+  and a disagreement between evaluators are separate outcomes.
+- Five read-only synthetic tests passed on the Leader. The new latency
+  sequence runs the real KQL expressions and the TypeScript evaluator for
+  eight observations. It checks a brief improvement, relapse without a
+  second firing, one recovery and suppression of the quiet operation.
+  From 08:00 through 09:35 all 323 historical alert decisions matched.
+
+### Metric paths and evidence
+
+For the payment control (04:55–05:10) the reference was 0 failures in
+618 Charge requests. The fault (05:12–05:27) had 196 in 462. Both modes
+returned the right diagnoses, counts and 63- and 43-span traces. Server
+omitted the 900-second selector from two instant p95 reads on 0.21.14.
+Explicit reminders on 0.21.15 still failed. Keeping the function syntax and
+range legible in the GET paths on 0.21.16 produced all eight expected reads
+and eight populated cards in the same fault test.
+
+The ad control (07:55–08:10) had 0 failures in 175 GetAds requests. The
+fault (08:13–08:28) had 16 in 133. Both modes found the right counts and
+displayed matching seven- and fourteen-span paths on 0.21.16. Only Server
+reported an incomplete investigation. Independent reads and the retained
+fault receipt confirmed that both dependency queries completed with zero
+samples. The correction requires two exact, completed, empty reads and
+reports unknown downstream health. A gap in a single edge series,
+incomplete response or missing service series remains a partial result.
+
+The paired browser test now checks Copilot requests as well as Server
+tool attempts. Use `APM_PARITY_TARGET=payment` or `ad` with the
+[opt-in test](2026-12-17-parity.md). Choose two completed 15-minute
+intervals with verified operation traffic. The benchmark selects the
+service and leaves the operation and expected result out of the question.

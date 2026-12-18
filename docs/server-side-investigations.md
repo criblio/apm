@@ -200,7 +200,11 @@ inside both `sum_over_time` and `avg_over_time`.
 Four operation and dependency trends show timing. Two instant reads
 per window measure requests by operation and outcome and the mean of
 the reported operation p95 gauges. Summing points on a chart can include
-data outside the window. Earlier six-read reports keep their original checks. APM's `metricsRead: false` setting tells it to skip metrics.
+data outside the window. A pair of completed dependency reads with zero
+samples leaves downstream health unknown. The cards show this limitation
+without suggesting a retry. Missing responses, one-sided gaps, failed
+requests and absent service measurements still mark the report partial.
+Earlier six-read reports keep their original checks. APM's `metricsRead: false` setting tells it to skip metrics.
 The agent can sample up to six sequential KQL jobs, one hour per job and
 25 rows per result in general. The second job of a service review can
 return up to 100 projected spans of a single sampled trace. APM verifies
