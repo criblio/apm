@@ -199,8 +199,12 @@ per window measure requests by operation and outcome and the mean of
 the reported operation p95 gauges. Summing points on a chart can include
 data outside the window. Earlier six-read reports keep their original checks. APM's `metricsRead: false` setting tells it to skip metrics.
 The agent can sample up to six sequential KQL jobs, one hour per job and
-25 rows per result. A service review prioritizes the sampled span, its
-parent and failures before limiting rows. A full page may omit other spans.
+25 rows per result in general. The second job of a service review can
+return up to 100 projected spans of a single sampled trace. APM verifies
+the exact template, both IDs from a completed sample in that exchange
+and a window of at most three minutes containing the sample time.
+The sample is ranked first, then errors and the remaining spans by time.
+A full page may omit other spans.
 A single trace cannot establish the health of an entire service. The model is
 `default` with 32 turns and 300 seconds per message.
 
@@ -249,7 +253,8 @@ with the held call and verifies the complete body, method, app path,
 read-only KQL pipeline, dataset, bounds and final row limit. Time bounds
 use relative seconds, minutes or hours with `now` allowed as the end,
 or Unix seconds for historical data. Each job covers at most an hour
-and returns at most 25 rows. Other actions can only be rejected. The client
+and returns at most 25 rows except for the fixed sampled trace above.
+Other actions can only be rejected. The client
 checks that the approval is unchanged before sending a single
 `POST /agents/apm/sessions/{sessionId}/approvals/{approvalId}` with
 `{"decision":"approve"}` or `{"decision":"reject"}`. The acknowledgement

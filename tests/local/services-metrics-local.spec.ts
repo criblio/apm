@@ -532,6 +532,8 @@ test('the unedited six-hour Service Detail action requires metrics and an applic
   expect(seed.serviceReview.preferredOperation).toBe('POST /purchase');
   expect(seed.serviceReview.task).toContain('all eight PromQL reads');
   expect(seed.serviceReview.task).toContain('full path');
+  expect(seed.serviceReview.traceTemplate).toContain('trace_id == "{trace_id}"');
+  expect(seed.serviceReview.traceTemplate).toMatch(/limit 100$/);
   expect(seed.metricPlan.current).toMatchObject({ earliest: '-6h', latest: 'now', step: 900 });
   expect(seed.metricPlan.baseline).toMatchObject({ earliest: '-43200s', latest: '-6h' });
   await expect(main.getByText(/Missing 8 of 8/)).toBeVisible();

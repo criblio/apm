@@ -112,7 +112,7 @@ function renderApmToolCard(
       if (path.related || path.capped) traces[0].warnings = [
         ...(traces[0].warnings ?? []),
         ...(path.related ? [`${path.related} related record${path.related === 1 ? '' : 's'} without span timings omitted.`] : []),
-        ...(path.capped ? ['Reached the 25-row limit. This trace may be incomplete.'] : []),
+        ...(path.capped ? [`Reached the ${path.limit}-row limit. This trace may be incomplete.`] : []),
       ];
       return <TraceCard ui={{
         kind: 'trace',

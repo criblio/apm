@@ -1,7 +1,8 @@
 import { serviceMetricPlan } from '../serviceMetricPlan';
 import { describe, expect, it, vi } from 'vitest';
 import { serverEvidence, traceEvidence } from '../serverEvidence';
-import { reviewGaps, waitForReport } from '../serverInvestigator';
+import { reviewGaps, sessionResult, waitForReport } from '../serverInvestigator';
+import { reviewTraceTemplate } from '../queries';
 
 const jobs = '/m/default_search/search/jobs';
 const query = 'dataset="spans" | project service_name, name, trace_id, span_id, parent_span_id, start_time_unix_nano, end_time_unix_nano, status_code | limit 25';
@@ -30,6 +31,71 @@ const response = [{ isFinished: true, totalEventCount: 1, job }, {
 const results = rest('read', jobs + '/job1/results?offset=0&limit=25', response);
 
 describe('server evidence replay', () => {
+  const template = reviewTraceTemplate('spans');
+  const request = { trace_id: 'c'.repeat(32), span_id: 'e'.repeat(16), _time: 1700000000.44, name: 'order' };
+  const sample = [
+    ...rest('submit', jobs, [{ items: [{ id: 'sample' }] }], {
+      query: 'dataset="spans" | project _time, trace_id, span_id, name | limit 5', earliest: '-15m', latest: 'now',
+    }),
+    ...rest('fetch', jobs + '/sample/results?offset=0&limit=5', [
+      { isFinished: true, totalEventCount: 1, job: { id: 'sample' } }, request,
+    ]),
+  ];
+  const lookup = {
+    query: template.replace('{trace_id}', request.trace_id).replace('{span_id}', request.span_id),
+    earliest: '1699999940', latest: '1700000060',
+  };
+  it('binds the larger second approval to the exact sampled span, fields, time and verified service review', () => {
+    function approval(patch: Partial<typeof lookup> = {}, evidence = sample, traceTemplate = template) {
+      const body = JSON.stringify({ ...lookup, ...patch });
+      const content = JSON.stringify({ question: 'Review', service: 'store', datasetId: 'spans', serviceReview: { traceTemplate } });
+      return sessionResult({
+        state: 'idle', approvalMode: 'ask', lastSettled: 2,
+        approvals: [{ id: 'second', status: 'pending', method: 'POST', path: '/api/v1/a/apm' + jobs,
+          body, bodyBytes: new TextEncoder().encode(body).length }],
+        turns: [
+          { seq: 1, inboxProgress: { lastMessageSeq: 1, messageDone: true },
+            transcript: [{ role: 'user', content }, { kind: 'heldCall', approvalId: 'first' }] },
+          { seq: 2, inboxProgress: { lastMessageSeq: 2, messageDone: true },
+            transcript: [...evidence, { kind: 'heldCall', approvalId: 'second' }] },
+        ],
+      }, content)?.approval?.search;
+    }
+    expect(approval()).toEqual({ ...lookup, dataset: 'spans' });
+    for (const query of [
+      lookup.query.replace(request.trace_id, '0'.repeat(32)), lookup.query.replace(request.span_id, 'f'.repeat(16)),
+      lookup.query.replace('limit 100', 'limit 101'), lookup.query.replace('project ', 'project attributes, '),
+      lookup.query.replace('dataset="spans"', 'dataset="other"'), lookup.query.replace('and isnotnull', 'or isnotnull'),
+    ]) expect(approval({ query })).toBeUndefined();
+    expect(approval({ earliest: '1699999400' })).toBeUndefined();
+    expect(approval({ latest: '1699999999' })).toBeUndefined();
+    expect(approval({}, sample.slice(2))).toBeUndefined();
+    expect(approval({}, sample.slice(0, -1))).toBeUndefined();
+    expect(approval({}, sample, '')).toBeUndefined();
+  });
+
+  it('renders 65 projected spans, warns at 100 and rejects unrelated and incomplete pages', async () => {
+    const read = async (size: number, total = size, foreign = false) => {
+      const spans = Array.from({ length: size }, (_, i) => ({
+        ...response[1], trace_id: foreign && i === 1 ? 'x' : request.trace_id,
+        span_id: i ? i.toString(16).padStart(16, '0') : request.span_id,
+      }));
+      const { cards, missingResults } = await serverEvidence([
+        ...sample, ...rest('new', jobs, [{ items: [job] }], lookup),
+        ...rest('read', jobs + '/job1/results?offset=0&limit=100', [{ isFinished: true, totalEventCount: total, job }, ...spans]),
+      ], 'spans');
+      const ui = cards[1]?.result?.ui;
+      return { missingResults, trace: ui && traceEvidence(ui) };
+    };
+    const done = await read(65);
+    expect(done.trace?.spans).toHaveLength(65);
+    expect(done.trace?.capped).toBe(false);
+    expect((await read(100)).trace?.capped).toBe(true);
+    for (const invalid of [await read(101), await read(25, 65), await read(65, 65, true)]) {
+      expect(invalid).toEqual({ missingResults: 1, trace: undefined });
+    }
+  });
+
   it('separates related records from timed spans only when both trace and span IDs match', () => {
     const span = response[1];
     const log = { trace_id: span.trace_id, span_id: span.span_id, service_name: span.service_name };
