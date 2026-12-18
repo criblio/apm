@@ -62,6 +62,7 @@ export function replayHistory(rows: Row[], lowVolume: boolean, focus: string) {
   const events: { at: number; status: AlertStatus; signal: string; matched: boolean }[] = [];
   let matched = 0, different = 0, fires = 0, singleLink = 0, resolved = 0, focusSteps = 0;
   let completeInputs = 0, operations = 0;
+  let lastBucket = 0;
   const history = rows.filter(r => r.record_kind === 'evaluation').sort((a, b) => number(a._time) - number(b._time));
   for (const r of rows) {
     if (r.record_kind !== 'incident' || r.event_type !== 'attached' || !r.incident_id) continue;
@@ -81,6 +82,7 @@ export function replayHistory(rows: Row[], lowVolume: boolean, focus: string) {
       continue;
     }
     seen.add(String(row.event_id));
+    lastBucket = Math.max(lastBucket, bucket);
     const last = state.get(id);
     let input: Observation | undefined;
     try { input = recorded(row); } catch {
@@ -152,6 +154,11 @@ export function replayHistory(rows: Row[], lowVolume: boolean, focus: string) {
         events.push({ at, status: out.alert_status, signal: out.signal_type, matched: matches });
       }
     }
+  }
+  // An active alert must be evaluated until it recovers. An operation
+  // disappearing entirely would evade the check for gaps between rows.
+  for (const { prior, bucket } of state.values()) {
+    if (prior.status !== 'ok' && bucket < lastBucket) skipped.gaps++;
   }
   return { evaluations: history.length, completeInputs, operations, matched, different, fields, skipped, signals,
     fires, singleLink, resolved, focusSteps, events };

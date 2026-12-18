@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { previewQuery, replayHistory } from '../../../eval/alertReplay';
-import { assessPayment, metricAudit } from '../../../eval/investigatorParity';
+import { assessService, benchmarkTarget, isTargetOperation, metricAudit } from '../../../eval/investigatorParity';
 import { setCurrentDataset } from '@criblio/app-utils/backend-state';
 import { alertEvaluator } from '../queries';
 
@@ -59,6 +59,8 @@ describe('historical alert replay', () => {
       event_id: 'criblapm:alert:' + observation(4).evaluation_id + ':' + alert_id };
     expect(replayHistory([op, recovered, later], false, 'service')).toMatchObject({ matched: 3, skipped: { gaps: 0 } });
     expect(replayHistory([op, later], false, 'service').skipped.gaps).toBe(1);
+    expect(replayHistory([op, observation(1)], false, 'service').skipped.gaps).toBe(1);
+    expect(replayHistory([op, recovered, observation(2)], false, 'service').skipped.gaps).toBe(0);
     expect(replayHistory([op, { ...recovered, prev_bad: '0' }], false, 'service'))
       .toMatchObject({ matched: 1, different: 1, fields: { prior: 1 } });
     for (const patch of [{ low_volume: 'unknown' }, { curr_p95_us: undefined }, { prev_errors: '-1' }]) {
@@ -108,13 +110,27 @@ describe('paired Investigator scoring', () => {
   const good = {
     metrics, partial: false, conclusion: 'DEGRADED. Investigate payment.',
     findings: 'Charge failed on 252 of 494 requests (51%) vs the preceding baseline.',
-    traces: [{ spans: 40, payment: true }],
+    traces: [{ spans: 40, containsOperation: true }],
   };
-  const score = (input: typeof good & { headline?: string }) => assessPayment(input, 'fault', t, { requests: 494, errors: 252 });
+  const score = (input: typeof good & { headline?: string }) => assessService(input, 'fault', t, { requests: 494, errors: 252 });
+  it('requires evidence of the selected service and exact operation', () => {
+    const target = benchmarkTarget('ad');
+    expect(isTargetOperation('example.AdService/GetAds', target)).toBe(true);
+    expect(isTargetOperation('example.AdService/GetAdsExtra', target)).toBe(false);
+    expect(isTargetOperation('GET /metrics', target)).toBe(false);
+    expect(() => benchmarkTarget('unreviewed')).toThrow();
+    const evaluated = { ...good, conclusion: 'DEGRADED', findings: 'GetAds had 14 failures of 365 vs a healthy baseline.',
+      metrics: metrics.map(m => ({ ...m, query: m.query.replace('payment', 'ad') })) };
+    const reference = { errors: 14, requests: 365 };
+    expect(assessService(evaluated, 'fault', t, reference, target)).toMatchObject({ pass: true });
+    expect(assessService({ ...evaluated, metrics }, 'fault', t, reference, target))
+      .toMatchObject({ pass: false, requests: false, p95: false });
+    expect(assessService(evaluated, 'fault', t, reference)).toMatchObject({ pass: false, operation: false });
+  });
   it('requires the requested trace, trends and measured denominator with a correct judgment', () => {
     expect(score(good)).toMatchObject({ pass: true, totals: true, rate: true });
     for (const patch of [
-      { conclusion: 'HEALTHY' }, { partial: true }, { truncated: true }, { traces: [{ spans: 25, payment: false }] },
+      { conclusion: 'HEALTHY' }, { partial: true }, { truncated: true }, { traces: [{ spans: 25, containsOperation: false }] },
       { findings: 'Charge prior errors 494 at 0.252 ms.' }, { metrics: metrics.slice(1) },
       { metrics: metrics.map(m => ({ ...m, text: 'unrelated window' })) },
       { metrics: metrics.map(m => ({ ...m, text: t + ' → ' + (t + 900) })) },
@@ -127,7 +143,7 @@ describe('paired Investigator scoring', () => {
       .toMatchObject({ verdict: 'conflict', correct: false, pass: false });
   });
   it('rejects a plausible healthy answer that summed the first out-of-window bucket', () => {
-    const control = (n: number) => assessPayment({ ...good, conclusion: 'Healthy',
+    const control = (n: number) => assessService({ ...good, conclusion: 'Healthy',
       findings: 'Charge had no failures in ' + n + ' requests. Stable vs baseline.' },
     'control', t, { requests: 544, errors: 0 });
     expect(control(544).pass).toBe(true);
@@ -137,17 +153,17 @@ describe('paired Investigator scoring', () => {
     const answer = { ...good, conclusion: 'Healthy',
       findings: 'Charge had 0/544 failures (0%) vs 0/524 previously.' };
     const reference = { requests: 544, errors: 0 };
-    expect(assessPayment(answer, 'control', t, reference)).toMatchObject({ pass: true, baseline: true });
-    expect(assessPayment({ ...answer, conclusion: 'Healthy. Failures unknown/544.' }, 'control', t, reference))
+    expect(assessService(answer, 'control', t, reference)).toMatchObject({ pass: true, baseline: true });
+    expect(assessService({ ...answer, conclusion: 'Healthy. Failures unknown/544.' }, 'control', t, reference))
       .toMatchObject({ totals: false, pass: false });
   });
   it('counts a visible comparison in the Server headline and still checks the conclusion', () => {
     const answer = { ...good, findings: 'Charge had 196 failures / 462 requests.',
       headline: 'Charge had 196/462 failures versus 0/676 in the preceding window.' };
     const reference = { requests: 462, errors: 196 };
-    expect(assessPayment(answer, 'fault', t, reference)).toMatchObject({ pass: true, baseline: true });
-    expect(assessPayment({ ...answer, headline: undefined }, 'fault', t, reference))
+    expect(assessService(answer, 'fault', t, reference)).toMatchObject({ pass: true, baseline: true });
+    expect(assessService({ ...answer, headline: undefined }, 'fault', t, reference))
       .toMatchObject({ pass: false, baseline: false });
-    expect(assessPayment({ ...answer, conclusion: 'Investigate further' }, 'fault', t, reference).pass).toBe(false);
+    expect(assessService({ ...answer, conclusion: 'Investigate further' }, 'fault', t, reference).pass).toBe(false);
   });
 });

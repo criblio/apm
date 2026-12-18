@@ -5,17 +5,18 @@ import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { createNodeMetricsTransport } from '@criblio/app-utils/provisioner';
 import { queryInstant } from '@criblio/app-utils/metrics';
 import { promOpReqErr } from '../src/api/metricNames';
-import { assessPayment, metricAudit, readPaymentEvidence } from '../eval/investigatorParity';
+import { assessService, benchmarkTarget, isTargetOperation, metricAudit, readServiceEvidence } from '../eval/investigatorParity';
 
 // Deliberately separate from both regular CI and the flag-changing scenario
 // suite. A paid run creates ONE retained investigation for each Server case.
 test.use({ trace: 'off', screenshot: 'off', video: 'off', serviceWorkers: 'block' });
 test.describe.configure({ retries: 0 });
 const mode = process.env.APM_PARITY_MODE;
+const target = benchmarkTarget(process.env.APM_PARITY_TARGET);
 for (const period of ['control', 'fault'] as const) {
   const start = Number(process.env['APM_PARITY_' + period.toUpperCase()]);
   for (const engine of ['Copilot', 'Server'] as const) {
-    test(`payment parity ${period} ${engine}`, async ({ page }) => {
+    test(`${target.service} parity ${period} ${engine}`, async ({ page }) => {
       test.skip(!['dry', 'live'].includes(mode ?? '') || !start, 'Explicit opt-in and historical bounds required');
       process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1';
       test.setTimeout(390_000);
@@ -23,8 +24,8 @@ for (const period of ['control', 'fault'] as const) {
       const server = engine === 'Server';
       const earliest = String(start);
       const latest = String(start + 900);
-      const question = `Investigate payment from epoch second ${earliest} to ${latest} UTC. Compare requests, errors and p95 with the preceding equal window. Show a representative application trace. Start the conclusion with HEALTHY, DEGRADED or UNKNOWN. Identify the main business operation and quantify its failures and total requests. Explain uncertainty and next steps.`;
-      const seed = { service: 'payment', earliest, latest, serviceReview: {}, question };
+      const question = `Investigate ${target.service} from epoch second ${earliest} to ${latest} UTC. Compare requests, errors and p95 with the preceding equal window. Show a representative application trace. Start the conclusion with HEALTHY, DEGRADED or UNKNOWN. Identify the main business operation and quantify its failures and total requests. Explain uncertainty and next steps.`;
+      const seed = { service: target.service, earliest, latest, serviceReview: {}, question };
       const counts = { starts: 0, approvals: 0, modelTurns: 0, jobs: 0, blocked: 0 };
       let session: string | undefined;
       let dataset: string | undefined;
@@ -35,12 +36,12 @@ for (const period of ['control', 'fault'] as const) {
       const dry = mode === 'dry';
       const reference = { requests: 0, errors: 0 };
       if (!dry) {
-        const series = await queryInstant(promOpReqErr('900s', 'payment'), {
+        const series = await queryInstant(promOpReqErr('900s', target.service), {
           earliest, latest, transport: createNodeMetricsTransport(criblCredentialsFromEnv()),
           signal: AbortSignal.timeout(20_000),
         });
         for (const row of series) {
-          if (!/\bcharge\b/i.test(String(row.labels.operation))) continue;
+          if (!isTargetOperation(row.labels.operation, target)) continue;
           if (!['ok', 'error'].includes(String(row.labels.outcome)) || !Number.isSafeInteger(row._value) || row._value < 0) {
             throw Error('Unexpected operation series');
           }
@@ -48,7 +49,7 @@ for (const period of ['control', 'fault'] as const) {
           if (row.labels.outcome === 'error') reference.errors += Number(row._value);
         }
         if (!(reference.requests > 0) || (period === 'control' ? reference.errors !== 0
-          : reference.errors / reference.requests < 0.25)) throw Error('Unverified control or fault window');
+          : reference.errors < 3 || reference.errors / reference.requests < target.minErrorRate)) throw Error('Unverified control or fault window');
       }
       const root = apmFrame(page);
       // The installed app routes seeds exclusively to Server when enabled.
@@ -174,9 +175,9 @@ for (const period of ['control', 'fault'] as const) {
         }));
         console.log({ modelHttp, clientErrors, ...flags, held: await held.isVisible(), banner: await terminal.isVisible() });
       }
-      const evidence = await readPaymentEvidence(root);
-      const score = assessPayment(evidence, period, start, reference);
-      const charts = evidence.metrics.map(m => ({ scoped: m.query.includes('payment'), current: m.text.includes(earliest) && m.text.includes(latest),
+      const evidence = await readServiceEvidence(root, target);
+      const score = assessService(evidence, period, start, reference, target);
+      const charts = evidence.metrics.map(m => ({ scoped: m.query.includes(target.service), current: m.text.includes(earliest) && m.text.includes(latest),
         request: m.query.includes('requests_total'), p95: m.query.includes('p95'), populated: m.populated, range: m.text.includes('step ') }));
       console.log({ charts, waterfalls: evidence.traces, truncated: evidence.truncated, audit });
       console.log({ period, engine, elapsedSeconds: Math.round((Date.now() - began) / 1000), ...counts, reference, ...score });

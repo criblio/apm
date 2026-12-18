@@ -1,4 +1,4 @@
-import { readPaymentEvidence } from '../../eval/investigatorParity';
+import { readServiceEvidence } from '../../eval/investigatorParity';
 import { expect, test, type Page } from '@playwright/test';
 import { installPreviewBase, openCopilotPrompt } from '../helpers/apmApp';
 
@@ -362,8 +362,8 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(main.getByText(/sum_over_time/)).toBeVisible();
     await expect(main.getByText(/private result/)).toHaveCount(0);
     await expect(main.locator('svg path[d]').first()).toBeVisible();
-    const evidence = await readPaymentEvidence(page);
-    expect(evidence.traces).toEqual([{ spans: 2, payment: false }]);
+    const evidence = await readServiceEvidence(page);
+    expect(evidence.traces).toEqual([{ spans: 2, containsOperation: false }]);
     expect(evidence.metrics.some(m => m.populated)).toBe(true);
     await page.setViewportSize({ width: 1260, height: 1260 });
     await page.locator('main > div').filter({ has: main }).screenshot({ path: test.info().outputPath('evidence-' + theme + '.png') });

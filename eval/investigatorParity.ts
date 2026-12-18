@@ -27,18 +27,33 @@ export function metricAudit(turns: unknown, planned: string[]) {
 
 // An operation-specific benchmark. This must not add demo identifiers to
 // the Investigator itself, or include the expected operation in the prompt.
+export const targets = {
+  payment: { service: 'payment', operation: 'Charge', minErrorRate: 0.25 },
+  // A 10% fault may be active for only half of the measured interval.
+  ad: { service: 'ad', operation: 'GetAds', minErrorRate: 0.025 },
+};
+type Target = typeof targets.payment;
+export function benchmarkTarget(id = 'payment'): Target {
+  if (id !== 'payment' && id !== 'ad') throw Error('Unknown Investigator benchmark');
+  return targets[id];
+}
+
+export function isTargetOperation(value: unknown, target: Target) {
+  return typeof value === 'string' && value.split(/[./]/).at(-1)?.toLowerCase() === target.operation.toLowerCase();
+}
+
 interface Evidence {
   truncated?: boolean;
   headline?: string;
   conclusion: string;
   findings: string;
   partial: boolean;
-  traces: { spans: number; payment: boolean }[];
+  traces: { spans: number; containsOperation: boolean }[];
   metrics: { query: string; text: string; populated: boolean }[];
 }
 
-export function assessPayment(e: Evidence, period: 'fault' | 'control', start: number,
-  reference: { requests: number; errors: number }) {
+export function assessService(e: Evidence, period: 'fault' | 'control', start: number,
+  reference: { requests: number; errors: number }, target = targets.payment) {
   // Score the diagnosis separately from the requested conclusion format.
   // Never rescue an explicit contradictory verdict with the other field.
   const label = (s = '') => s.trim().match(/^(healthy|degraded|unknown)\b/i)?.[1]?.toLowerCase();
@@ -50,14 +65,14 @@ export function assessPayment(e: Evidence, period: 'fault' | 'control', start: n
   // Server renders its headline outside the summary card. Include that
   // visible evidence, while still requiring a correctly labelled conclusion.
   const answer = [e.headline, e.findings, e.conclusion].filter(Boolean).join('\n');
-  const operation = /\bcharge\b/i.test(answer);
+  const operation = answer.split(/\W+/).some(word => word.toLowerCase() === target.operation.toLowerCase());
   // This measures *visible trend charts*. Instant values without time labels
   // cannot prove a chart was rendered for the selected window.
-  const scope = e.metrics.filter(m => m.populated && /\bstep \d+s?\b/i.test(m.text) && /svc\s*=\s*"payment"/.test(m.query)
+  const scope = e.metrics.filter(m => m.populated && /\bstep \d+s?\b/i.test(m.text) && /\bsvc\s*=\s*"([^"]+)"/.exec(m.query)?.[1] === target.service
     && m.text.includes(String(start)) && m.text.includes(String(start + 900)));
   const requests = scope.some(m => /criblapm_requests_total/.test(m.query));
   const p95 = scope.some(m => /criblapm_(?:request|op)_latency_ms/.test(m.query) && /p95/.test(m.query));
-  const waterfall = !e.truncated && e.traces.some(trace => trace.payment && trace.spans > 1);
+  const waterfall = !e.truncated && e.traces.some(trace => trace.containsOperation && trace.spans > 1);
   const baseline = /\b(?:baseline|prior|previous(?:ly)?|preceding)\b/i.test(answer);
 
   // Score the answer only, never the question, chart axes or raw job output.
@@ -82,8 +97,8 @@ export function assessPayment(e: Evidence, period: 'fault' | 'control', start: n
 }
 
 /** Read only the visible fresh report. Never write prompts, queries, traces or summaries to test artifacts. */
-export function readPaymentEvidence(root: FrameLocator | Page) {
-  return root.locator('body').evaluate(body => {
+export function readServiceEvidence(root: FrameLocator | Page, target = targets.payment) {
+  return root.locator('body').evaluate((body, target) => {
     const report = Array.from(body.querySelectorAll<HTMLElement>('[class$="__summaryCard"]'))
       .filter(el => el.getClientRects().length).at(-1);
     return {
@@ -95,8 +110,9 @@ export function readPaymentEvidence(root: FrameLocator | Page) {
       traces: Array.from(body.querySelectorAll<HTMLElement>('[class*="_traceTreeWrap_"]'))
         .filter(el => el.getClientRects().length).map(el => ({
           spans: el.querySelectorAll('[class*="_serviceName_"]').length,
-          payment: Array.from(el.querySelectorAll('[class*="_serviceName_"]')).some(name =>
-            name.textContent === 'payment' && /charge/i.test(name.nextElementSibling?.textContent ?? '')),
+          containsOperation: Array.from(el.querySelectorAll('[class*="_serviceName_"]')).some(name =>
+            name.textContent === target.service &&
+            name.nextElementSibling?.textContent?.trim().split(/[./]/).at(-1)?.toLowerCase() === target.operation.toLowerCase()),
         })),
       metrics: Array.from(body.querySelectorAll<HTMLElement>('code[class$="__query"]'))
         .filter(el => el.getClientRects().length).map(el => ({
@@ -105,5 +121,5 @@ export function readPaymentEvidence(root: FrameLocator | Page) {
             !el.parentElement.querySelector('[class$="__error"],[class$="__empty"]'),
         })),
     };
-  });
+  }, target);
 }
