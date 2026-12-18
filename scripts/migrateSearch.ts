@@ -32,6 +32,6 @@ try {
   const message = error instanceof Error ? error.message : '';
   console.error('Migration stopped. Inspect the exact ID before any further action.',
     message.match(/^(GET|POST|DELETE) [^? ]+(?:\?[^ ]+)? failed \(\d+\)/)?.[0] ??
-    (/^[A-Za-z ,.-]{1,96}$/.test(message) ? message : 'Inspect Search and backend permissions.'));
+    (/^[A-Za-z ,.-]{1,96}(?:criblapm__[a-z_]+)?$/.test(message) ? message : 'Inspect Search and backend permissions.'));
   process.exitCode = 1;
 }

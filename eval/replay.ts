@@ -1,4 +1,5 @@
 // Standalone, bounded read. No provisioning, injections, closures or agent calls.
+import { isDeepStrictEqual } from 'node:util';
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { createNodeHttpClient } from '@criblio/app-utils/provisioner';
 import { compareCached } from '../backend/compareDecisions.js';
@@ -35,9 +36,25 @@ async function preview() {
 async function main() {
   const [from, to, focus] = process.argv.slice(2);
   if (from === '--cached') {
+    if (process.argv.length > 4 || (to !== undefined && to !== '--compare-app')) {
+      throw new UsageError('Use --cached alone or with --compare-app.');
+    }
     const http = await createNodeHttpClient(criblCredentialsFromEnv());
     const report = await compareCached(path => http.get(path));
     console.log(JSON.stringify({ identity: 'operator', ...report }));
+    if (to === '--compare-app') {
+      if (!('alerts' in report) || !report.alerts?.matched) {
+        throw new UsageError('No scored operator alert decisions to compare.');
+      }
+      // This installed handler only reads the cache. Never print an unverified response.
+      const app = await http.post('/a/apm/endpoints/compareDecisions', {}).catch(() => {
+        throw new UsageError('APM could not read the comparison. Check deployment and private results access.');
+      });
+      if (!isDeepStrictEqual(app, report)) {
+        throw new UsageError('Reports differ. Check for a new scheduled evaluation between reads, then verify ownership.');
+      }
+      console.log(JSON.stringify({ identity: 'app', sameReport: true, evaluatedAt: report.evaluatedAt }));
+    }
     if (!('alerts' in report) || report.state !== 'compared' || !report.alerts?.matched ||
         report.alerts.different || report.incidents.different || report.correlation.different) process.exitCode = 1;
     return;

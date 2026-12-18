@@ -31,12 +31,14 @@ evidence, automated evaluations and framework upgrades.
 
 ### Decision migration under evaluation
 
-The [0.21.2 branch comparison](docs/sessions/2026-12-17-backend-comparison.md)
+The [manual comparison](docs/sessions/2026-12-17-backend-comparison.md)
 replays Search decisions in TypeScript. The existing scheduled searches
 already evaluate alerts and group incidents without an open browser.
 Measure coverage, disagreement, cost and recovery before switching any
-writer. Open work includes a durable write path, ownership-safe provisioning
-and noninteractive agent authorization. The comparison has no dispatch path.
+writer. The [private alert trial](docs/sessions/2026-12-18-alert-ownership.md)
+covers the evaluator and its inputs. Open work includes private incident
+coverage, a durable TypeScript write path and noninteractive agent
+authorization. The comparison has no dispatch path.
 
 ### Delivery order and acceptance criteria
 
@@ -122,12 +124,13 @@ values to calibrate, not a confidence guarantee.
   expiration, callback count and runtime. Keep raw spans, secrets and
   user identifiers out of model state. Treat app KV as member-writable.
   Check input integrity before allowing predictions to suppress alerts.
-- Current [policies](config/policies.yml) grant saved-search and dataset
-  reads. They do not grant job submissions or results access. A backend
-  scheduler cannot assume those grants or that Search can read app KV.
+- Current [policies](config/policies.yml) allow saved-search creation,
+  dataset reads, queries and exports. There is no direct job API grant.
+  Verify private result visibility for each identity. Do not assume
+  Search can read app KV.
   Validate the handoff and least privilege first. Keep one Search writer
   for alert transitions, run predictions without paging, track drift and
-  provide a rollback switch. No model-specific grants in 0.19.7.
+  provide a rollback switch.
 
 ### Follow-ups from the 14-case evaluation
 

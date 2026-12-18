@@ -3,7 +3,7 @@ import { savedSearchBody, savedSearchesPath } from '@criblio/app-utils/provision
 import { version } from '../package.json';
 import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { loadAppSettings } from '../src/api/storedSettings.js';
-import { getHandoffPlan, ownership, type SearchRow } from '../src/api/handoffPlan.js';
+import { getHandoffPlan, ownership, prerequisites, type SearchRow } from '../src/api/handoffPlan.js';
 
 type Context = { appId: string; installationId: string };
 
@@ -26,18 +26,26 @@ export async function onRequest(request: Request, context: Context) {
     const reply = (state: string) => Response.json({ id: target.id, state, version, installationId });
     const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
       ? AbortSignal.timeout(12_000) : undefined;
-    if (body.action === 'inspect' && Object.keys(body).length === 3) {
-      const data = await createBackendHttpClient({ signal }).get(savedSearchesPath(target.id)) as {
+    const client = createBackendHttpClient({ signal });
+    const owner = async (id: string) => {
+      const expected = plan.find(s => s.id === id);
+      const data = await client.get(savedSearchesPath(id)) as {
         count: number; items: SearchRow[];
       };
-      if (data?.count !== 1 || data.items?.length !== 1) return fail(409);
-      return reply(ownership(target, data.items[0], installationId));
+      if (!expected || data?.count !== 1 || data.items?.length !== 1) return 'review';
+      return ownership(expected, data.items[0], installationId);
+    };
+    if (body.action === 'inspect' && Object.keys(body).length === 3) {
+      return reply(await owner(target.id));
     }
     if (body.action !== 'create' || body.installationId !== installationId || Object.keys(body).length !== 5 ||
         body.expected !== JSON.stringify(savedSearchBody(target))) {
       return fail(409);
     }
-    // Lookup checks use the operator's permissions. The backend never seeds them.
+    for (const id of prerequisites(target.id)) {
+      if (await owner(id) !== 'owned') return fail(409);
+    }
+    // Lookup and scheduled output checks use the operator's permissions.
     // Native Search ownership and the exact definition are the receipt.
     // Never infer permission from shared app KV.
     const state = await resumeSearchHandoff({ prefix: 'criblapm__', plan: [target] }, {

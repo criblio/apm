@@ -11,3 +11,6 @@ policies:
   # Cached decision inputs only in code. This route also permits arbitrary queries.
   - object: /m/default_search/search/query
     actions: [GET]
+  # Search checks this capability for export to a Search dataset. It permits writes app-wide.
+  - object: /m/default_search/search/srr/exportToSearchEngine
+    actions: [GET]
