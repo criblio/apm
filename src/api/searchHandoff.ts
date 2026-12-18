@@ -2,9 +2,10 @@ import { listProvisioned, savedSearchBody, savedSearchesPath, type HttpClient } 
 import { notificationsPath, savedSearchNotificationId } from '@criblio/app-utils/notifications';
 import { version } from '../../package.json';
 import { getHandoffPlan, ownership, requiredLookups, type SearchRow } from './handoffPlan';
+import { checkReadiness, checkWindow } from './handoffReadiness';
 
 type Options = { http: HttpClient; endpoint: '/endpoints/searchHandoff' | '/a/apm/endpoints/searchHandoff' };
-type Receipt = { state: 'legacy' | 'owned'; id: string; installationId: string; creator?: string; expected: string };
+type Receipt = { state: 'legacy' | 'owned'; id: string; installationId: string; creator?: string; expected: string; nextRun?: number };
 type Notification = { id?: string; conf?: { savedQueryId?: string } };
 
 export async function checkBindings(http: HttpClient, id: string) {
@@ -30,7 +31,8 @@ export async function checkBindings(http: HttpClient, id: string) {
 }
 
 export async function reviewHandoff({ http, endpoint }: Options, id: string): Promise<Receipt> {
-  const want = getHandoffPlan().find(row => row.id === id);
+  const plan = getHandoffPlan();
+  const want = plan.find(row => row.id === id);
   if (!want) throw Error('This search is outside the migration plan.');
   const inventory = await listProvisioned(http, 'criblapm__', { requireComplete: true }) as SearchRow[];
   const current = inventory.find(row => row.id === id);
@@ -42,7 +44,9 @@ export async function reviewHandoff({ http, endpoint }: Options, id: string): Pr
       !info.installationId.trim()) throw Error('Cannot verify APM installation.');
   const state = ownership(want, current, info.installationId);
   if (state === 'review' || state !== info.state) throw Error('Search edited, foreign or inconsistent.');
+  let nextRun: number | undefined;
   if (state === 'legacy') {
+    nextRun = await checkReadiness(http, want, current, plan, inventory, info.installationId);
     for (const name of requiredLookups(id)) {
       const file = name + '.csv';
       const lookup = await http.get('/m/default_search/system/lookups/' + file) as {
@@ -53,8 +57,9 @@ export async function reviewHandoff({ http, endpoint }: Options, id: string): Pr
       }
     }
     await checkBindings(http, id);
+    checkWindow(nextRun);
   }
-  return { state, id, installationId: info.installationId, creator: current.user, expected: JSON.stringify(savedSearchBody(want)) };
+  return { state, id, installationId: info.installationId, creator: current.user, expected: JSON.stringify(savedSearchBody(want)), nextRun };
 }
 
 // One operator-confirmed ID. Never retry a DELETE or POST after an uncertain response.
@@ -70,6 +75,7 @@ export async function handoff(options: Options, reviewed: Receipt) {
   const want = getHandoffPlan().find(item => item.id === id)!;
   if (last?.count !== 1 || last.items?.length !== 1 || last.items[0]?.user !== reviewed.creator ||
       ownership(want, last.items[0], installationId) !== 'legacy') throw Error('Definition changed before deletion.');
+  checkWindow(check.nextRun);
   await http.del(path);
   try {
     await http.post(endpoint, { action: 'create', id, version, installationId, expected: reviewed.expected });

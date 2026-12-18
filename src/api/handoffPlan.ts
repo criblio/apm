@@ -1,14 +1,21 @@
 import { isSameAsPlan, type ProvisionedSearch, type SavedSearchRow } from '@criblio/app-utils/provisioner';
-import { sources } from './decisionInputs.js';
-import { TRACE_ORIGINATORS_LOOKUP, getProvisioningPlan } from './provisionedSearches.js';
+import { decisionInputs, sources } from './decisionInputs.js';
+import { ALERT_PREV_LOOKUP, OP_BASELINES_LOOKUP, TRACE_ORIGINATORS_LOOKUP, getProvisioningPlan } from './provisionedSearches.js';
 
 // Explicit opt-in per definition. No arbitrary prefix, caller-supplied KQL or stored query text.
-// Search checks export permission at creation. Keep writers and their private
-// consumers with the operator until both creation and execution are verified.
+// Only the alert chain participates. Private incident sources stay with the operator.
 const summary = 'criblapm__home_service_summary';
-export const handoffIds = [sources.edges, summary, 'criblapm__svc_operations'];
+const operations = 'criblapm__svc_operations';
+export const handoffIds = [sources.edges, summary, operations, sources.alerts, decisionInputs.id];
+
+export function prerequisites(id: string): string[] {
+  if (id === sources.alerts) return [summary, operations];
+  if (id === decisionInputs.id) return [sources.alerts, sources.edges];
+  return [];
+}
 
 export function requiredLookups(id: string) {
+  if (id === sources.alerts) return [TRACE_ORIGINATORS_LOOKUP, ALERT_PREV_LOOKUP, OP_BASELINES_LOOKUP];
   return id === summary ? [TRACE_ORIGINATORS_LOOKUP] : [];
 }
 

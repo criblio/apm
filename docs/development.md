@@ -36,7 +36,7 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   to replay historical alerts, preview a decision without exporting it,
   or compare both Investigators on fixed windows. The live Investigator
   check consumes model quota and retains Server sessions.
-- The package requires empty external proxies and four app-wide GET grants plus the saved-search collection POST.
+- The package requires empty external proxies and five app-wide GET grants plus the saved-search collection POST.
   Inspect [agent permissions](server-side-investigations.md) separately.
   Keep the agent definition in `config/agents/apm/` so the SDK packages
   it with the existing installation.
@@ -56,8 +56,11 @@ and scaffold version can differ. Keep the Search-specific dedupe list.
 Do not ship sample functions, schedules or grants. The inspector verifies the
 packaged policy and deploy also verifies the server preinstall response.
 Both enforce GET on `/m/default_search/search/saved`,
-`/m/default_search/search/saved/*`, `/m/default_search/search/query` and
-`/m/default_search/search/datasets/*`. The query route can execute inline
+`/m/default_search/search/saved/*`, `/m/default_search/search/query`,
+`/m/default_search/search/datasets/*` and `/m/default_search/search/srr/exportToSearchEngine`.
+Search checks the last grant when exporting to a Search dataset. Treat it
+as permission to write across accessible datasets. Review who can use the
+app before upgrading. The query route can execute inline
 or saved queries. Only use the verified cached projection in the backend.
 The dataset grant covers all dataset IDs and their children. It can expose data
 outside the configured dataset through APM. Limit app sharing accordingly.
@@ -111,14 +114,24 @@ Check for local edits before applying it. The ownership review accepts a
 matching user-created search whether it came from Settings or the CLI.
 An attributed app ID alone does not establish ownership.
 
-Version 0.21.8 supports only the three read-only producers verified in
+Start with the three read-only producers verified in
 [staging](sessions/2026-12-17-search-handoff.md). They are
 `criblapm__sysarch_dependencies`, `criblapm__home_service_summary` and
 `criblapm__svc_operations`. Moving them changes who can see cached data.
-Check access with a representative user. Keep the evaluator, grouper,
-incident state and decision comparison with the operator. The evaluator
-requires separate permission to export to a Search dataset. A private
-comparison without access to its inputs can succeed with zero alert rows.
+Check access with a representative user. Version 0.21.9 also allows
+`criblapm__home_alerts` and then `criblapm__decision_inputs`.
+These two transfers require operator access to scheduled Search history,
+private job results and required lookups. APM checks for recent app-owned
+inputs and a completed current run with at least 20 seconds to the next
+tick. This does not lock the scheduler. Wait for actual completion, as
+[jitter can delay a run](sessions/2026-12-17-scheduled-export.md).
+
+Verify unique evaluation events in the dataset after moving the evaluator.
+If they are missing, restore the original writer under the operator before
+continuing. Never run a second writer alongside it. Confirm a fresh
+comparison includes the new alert IDs. Keep the grouper, incident state
+and lookup exports with the operator. Private incident rows can be absent
+in an app-owned comparison even when alerts match. Treat this as partial.
 
 1. Pause concurrent CLI deploys, provisioning and Unprovision. Review only
    one search at a time. Use a Search administrator who can see every
@@ -144,6 +157,19 @@ and use `--delete-and-recreate ID` only after explicit confirmation.
 The CLI checks the active installation independently. Never use Unprovision
 to transfer ownership. Keep the comparison separate from the alert writer.
 
+After the first app-owned projection completes, compare its counts using
+both the operator and the installed backend.
+
+```sh
+node --env-file=.env --import tsx eval/replay.ts --cached --compare-app
+```
+
+The command never forces a new run. `sameReport: true` means both readers
+returned the same aggregate report and evaluation time. Missing coverage
+or a decision mismatch still exits nonzero. If a new cache arrives between
+reads, repeat the check once the schedule settles. Count each evaluation
+only once. Confirm the writer's event IDs in the dataset independently.
+
 ## App lifecycle
 
 The CLI builds the UI and five backend bundles as part of `npm run package`.
@@ -163,8 +189,9 @@ After the KV check succeeds, the upgrade hook, schedule and Settings use
 the same read-only saved-search comparison. It reads `settings/app` and uses
 the CLI plan with at most five Search inventory requests. Settings and the
 backend log show aggregate counts only. A matching search still needs ownership
-review because this preview stores no receipts. No Search write grants or
-automatic adoption are enabled. A denied preview means the backend cannot list
+review because this preview stores no receipts. The lifecycle handler
+never uses the app's saved-search create or dataset export permissions.
+A denied preview means the backend cannot list
 saved searches. An unavailable preview can also indicate invalid settings,
 an incomplete inventory or a timeout. Check these independently of KV readiness.
 Use the provisioning panel or CLI for changes.

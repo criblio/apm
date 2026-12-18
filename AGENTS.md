@@ -36,6 +36,12 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   comparison. POST on the saved-search collection supports only explicit
   [ownership handoffs](docs/development.md#review-saved-search-ownership) in our
   backend code. Every app member can exercise this broad create grant.
+  GET on `/m/default_search/search/srr/exportToSearchEngine` lets the
+  scheduled evaluator export events. Treat it as an app-wide write
+  capability across accessible Search datasets. Only transfer the
+  reviewed alert chain. Check the operator's scheduled results, keep
+  the incident searches in place and verify a fresh durable evaluation
+  before transferring the comparison. See the [export test](docs/sessions/2026-12-17-scheduled-export.md).
   Keep deletion with the authorized operator. Never infer consent from
   missing results, a frontend preference, shared KV or a timer.
   New installs use member permissions plus these

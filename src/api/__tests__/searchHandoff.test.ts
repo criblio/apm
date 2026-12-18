@@ -100,7 +100,7 @@ describe('operator-led private saved search migration', () => {
     await expect(handoff(options, reviewed)).rejects.toThrow(/notification/);
     expect(writes).toEqual([]);
   });
-  it('moves only the three private read-only inputs with non-default settings and checks required lookups', async () => {
+  it('moves the alert chain in order with non-default settings and checks required lookups and private results', async () => {
     const settings = { dataset: 'other', lowVolumeMode: true, searchCadence: '2m', metricsEmit: false };
     configureProvisioning(settings);
     const plan = getHandoffPlan();
@@ -108,7 +108,25 @@ describe('operator-led private saved search migration', () => {
     const list = (items: unknown[]) => ({ count: items.length, items, totalCount: items.length, offset: 0 });
     const writes: string[] = [];
     let lookups = false;
+    let problem = '';
     function get(path: string) {
+      if (path.includes('/search/jobs?')) return list([...rows.values()].map(row => ({
+        ...row, id: row.id + '.run', status: 'completed', isPrivate: true,
+        timeCreated: Date.now() - 10_000, timeCompleted: Date.now() - 1_000,
+        ...(row.id === sources.alerts && problem === 'busy' ? { status: 'running' } : {}),
+        ...(row.id === sources.alerts && problem === 'late' ? { timeCreated: Date.now() - 105_000 } : {}),
+        ...(row.appOwner && problem === 'stale' ? { timeCreated: Date.now() - 250_000 } : {}),
+        ...(row.appOwner && problem === 'foreign' ? { appOwner: { ...context, installationId: 'old' } } : {}),
+      })));
+      if (path.includes('/results?')) {
+        const job = { id: path.split('/').at(-2) };
+        const header = { job, offset: 0, totalEventCount: 1, isFinished: true };
+        if (problem === 'empty') return { ...header, totalEventCount: 0 };
+        return JSON.stringify(header) + '\n' + JSON.stringify({
+          svc: 'test', parent: 'source', child: 'dest', event_id: 'event', evaluation_id: 'window',
+          record_kind: problem === 'invalid' ? 'other' : 'evaluation',
+        });
+      }
       if (path.includes('/notifications?')) return list([]);
       if (path.includes('/system/lookups/')) return list(lookups ? [{ id: path.split('/').pop() }] : []);
       return path.includes('?') ? list([...rows.values()]) : list([rows.get(path.split('/').pop()!)].filter(Boolean));
@@ -117,6 +135,7 @@ describe('operator-led private saved search migration', () => {
       if (path.endsWith('/kvstore/settings/app')) return Response.json(settings);
       if (init.method === 'GET') {
         const data = get(path);
+        if (typeof data === 'string' || !('count' in data)) throw Error('The backend must not read job results.');
         return Response.json(data, { status: data.count ? 200 : 404 });
       }
       const body = JSON.parse(String(init.body));
@@ -135,17 +154,33 @@ describe('operator-led private saved search migration', () => {
     const opts = { http, endpoint };
     const dependent = plan.find(row => requiredLookups(row.id).length)!;
     await expect(reviewHandoff(opts, dependent.id)).rejects.toThrow(/lookup/);
-    expect(plan.map(s => s.id)).toEqual([sources.edges, 'criblapm__home_service_summary', 'criblapm__svc_operations']);
+    expect(plan.map(s => s.id)).toEqual([sources.edges, 'criblapm__home_service_summary', 'criblapm__svc_operations',
+      sources.alerts, decisionInputs.id]);
+    const evaluator = plan.find(s => s.id === sources.alerts)!;
+    await expect(reviewHandoff(opts, evaluator.id)).rejects.toThrow(/required input/);
+    // Calling the backend directly must also fail before a missing writer can be created.
+    rows.delete(evaluator.id);
+    const denied = await request({ action: 'create', version, id: evaluator.id, installationId: context.installationId,
+      expected: JSON.stringify(savedSearchBody(evaluator)) });
+    expect(denied.status).toBe(409);
+    rows.set(evaluator.id, { ...evaluator, user: 'other' });
     expect(writes).toEqual([]);
     lookups = true;
     for (const s of plan) {
       const before = await reviewHandoff(opts, s.id);
+      if (s.id === sources.alerts || s.id === decisionInputs.id) {
+        for (problem of s.id === sources.alerts ? ['busy', 'late', 'stale', 'foreign', 'empty'] : ['invalid']) {
+          await expect(handoff(opts, before)).rejects.toThrow(/run|output/);
+          expect(rows.get(s.id)?.user).toBe('other');
+        }
+        problem = '';
+      }
       expect((await handoff(opts, before)).state).toBe('owned');
     }
     expect(writes).toEqual(plan.map(s => s.id));
     expect(writes).not.toContain('criblapm__incidents_export');
   });
-  it.each([decisionInputs.id, sources.alerts, sources.attachments, sources.members])(
+  it.each(['criblapm__home_alerts_prev', 'criblapm__incidents_export', sources.attachments, sources.members])(
     'blocks %s at both boundaries before an operator can delete it', async blocked => {
       const { options, writes } = workspace();
       await expect(reviewHandoff(options, blocked)).rejects.toThrow(/outside/);

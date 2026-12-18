@@ -11,7 +11,8 @@ app-scoped KV and provisions Search resources for derived results and alerts.
 ## Review access before sharing APM
 
 **Share APM only with members trusted to read all Search datasets and
-saved-search definitions in this workspace.** APM requests GET on
+saved-search definitions, create saved searches and export events to
+accessible Search datasets in this workspace.** APM requests GET on
 `/m/default_search/search/datasets/*` because administrators select the
 telemetry dataset at runtime. This setting directs queries but cannot
 limit authorization. Members may gain access through APM to unrelated data
@@ -27,8 +28,15 @@ authorized operator, use `node --env-file=.env --import tsx eval/replay.ts --cac
 Keep results private. A partial comparison exits nonzero. The grant itself allows general inline
 and saved queries, including queries that create jobs. Review this access
 even with Server investigations off. Both the comparison and lifecycle
-preview report aggregate counts. Provisioning changes still
-require the permissions of the person or CLI applying them.
+preview report aggregate counts.
+
+The [ownership migration](docs/development.md#move-a-private-schedule-to-apm)
+uses POST on `/m/default_search/search/saved` to recreate a reviewed
+schedule under APM. The grant also permits creating unrelated searches.
+Search checks `GET /m/default_search/search/srr/exportToSearchEngine`
+when exporting alert events. Despite its HTTP method this capability
+permits writes. Both grants apply even if you never migrate. Only the
+operator can remove the original using their own Search permissions.
 
 The [embedded ADE Investigator](docs/server-side-investigations.md) has
 separate grants to read datasets, query metrics, submit Search jobs, read
