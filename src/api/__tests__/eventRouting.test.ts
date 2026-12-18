@@ -50,7 +50,10 @@ describe('operator event routing', () => {
     const end = now / 1000;
     const range = Array.from({ length: 40 }, (_, i) => ({ start: end - (40 - i) * 64800,
       end: end - (39 - i) * 64800, events: 20, missing: 0, source: 'otel', target: 'apm_events' }));
-    reviewedHistory(range, 'otel', 30, end);
+    expect(reviewedHistory(range, 'otel', 30, end)).toEqual({ minimum: 780, repeats: 0 });
+    expect(reviewedHistory([{ ...range[0], repeats: 3 }, ...range.slice(1)], 'otel', 30, end).repeats).toBe(3);
+    expect(() => reviewedHistory([...range.slice(0, -1), { ...range.at(-1), repeats: 3 }], 'otel', 30, end)).toThrow();
+    expect(() => reviewedHistory([{ ...range[0], repeats: 11 }, ...range.slice(1)], 'otel', 30, end)).toThrow();
     for (const bad of [[], range.slice(1), range.slice(0, -1), range.filter((_, i) => i !== 5),
       ...[{ source: 'wrong' }, { missing: 1 }, { events: 5001 }, { target: 'wrong' }, { end: end + 1 }]
         .map(patch => [{ ...range[0], ...patch }, ...range.slice(1)])]) {

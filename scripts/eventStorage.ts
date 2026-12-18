@@ -18,12 +18,13 @@ import { MigrationError, checkEventAccess, checkStagedEvents, checkStagedIds, ch
 
 const [action, source, target, ...args] = process.argv.slice(2);
 const switching = action === '--switch';
-const batch = action === '--backfill' || action === '--audit-history';
+const archived = action === '--backfill-retries' || action === '--audit-retries';
+const batch = archived || action === '--backfill' || action === '--audit-history';
 const range = batch || action === '--compare' || action === '--copy';
 if ((!range && !switching && !['--review', '--prepare', '--canary', '--verify-state', '--preview-switch'].includes(action)) || !source ||
     target !== DEFAULT_EVENT_DATASET || source === target || args.length !== (range ? 2 : switching ? 1 : 0) ||
     (range && !args.every(value => /^\d{10}$/.test(value)))) {
-  console.error('Usage: npm run provision:events -- (--review|--prepare|--canary|--compare|--copy|--audit-history|--backfill|--verify-state|--preview-switch|--switch) SOURCE apm_events [START_SEC END_SEC | RECEIPTS.json]');
+  console.error('Usage: npm run provision:events -- (--review|--prepare|--canary|--compare|--copy|--audit-history|--backfill|--audit-retries|--backfill-retries|--verify-state|--preview-switch|--switch) SOURCE apm_events [START_SEC END_SEC | RECEIPTS.json]');
   process.exit(1);
 }
 
@@ -90,8 +91,8 @@ async function main() {
     }
     if (switching) {
       const receipts = JSON.parse(await readFile(args[0], 'utf8'));
-      const minimum = reviewedHistory(receipts, source, plan.retentionDays, Math.floor(Date.now() / 1000));
-      console.log('Verified distinct staged event IDs', await checkStagedIds(http, minimum, plan.retentionDays));
+      const { minimum, repeats } = reviewedHistory(receipts, source, plan.retentionDays, Math.floor(Date.now() / 1000));
+      console.log('Verified distinct staged event IDs', await checkStagedIds(http, minimum, plan.retentionDays, repeats));
     }
     if (!switching) {
       const changes = await prepareRouting(http, await activeInstallation(http), installed.plan, candidate);
@@ -150,10 +151,13 @@ async function main() {
         checkWindow({ start: part.start, end: part.start + 1 }, plan.retentionDays);
       };
       console.log('Checking', part.start, part.end);
-      const result = await transferWindow(http, source, part, action === '--backfill' ? guard : undefined, seen);
+      const previous = seen.size;
+      const result = await transferWindow(http, source, part,
+        action === '--backfill' || action === '--backfill-retries' ? guard : undefined, seen, archived);
+      const repeats = result.source - (seen.size - previous);
       console.log('Compared', part.start, part.end, result.source, 'missing', result.missing, 'cumulative', seen.size);
       if (result.missing) throw new MigrationError('Incomplete history range.');
-      console.log(JSON.stringify({ source, target, ...part, events: result.source, missing: result.missing }));
+      console.log(JSON.stringify({ source, target, ...part, events: result.source, missing: result.missing, repeats }));
     }
   } else if (range) {
     const report = await transferWindow(http, source, window, action === '--copy' ? verifyDestination : undefined);

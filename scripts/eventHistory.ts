@@ -70,38 +70,54 @@ function scan(dataset: string, window: EventWindow) {
 
 // Hash each field separately with an explicit null marker so embedded
 // separators in service names and notes cannot shift column boundaries.
-export function fingerprintQuery(dataset: string, window: EventWindow) {
+export function fingerprintQuery(dataset: string, window: EventWindow, archived = false) {
   const digests = fields.map(f => `iff(isnull(${f}), "-", hash_sha256(tostring(${f})))`);
+  // A legacy evaluator can measure a traffic bin twice. For reviewed
+  // archival pairs only, prove equality of every field except measurements
+  // of request volume and rate. The full digest below still covers them.
+  const stable = digests.filter((_, i) =>
+    !['curr_requests', 'prev_requests', 'curr_error_rate', 'prev_error_rate'].includes(fields[i]));
+  const decision = archived ? `, decision_hash=iff(record_kind == "evaluation" and event_type == "evaluated",
+      hash_sha256(strcat(${stable.join(', ')})), "")` : '';
   return `${scan(dataset, window)}
     | project stamp=toreal(_time), key_hash=hash_sha256(tostring(event_id)),
-      supported=iff(${supported},1,0), payload_hash=hash_sha256(strcat(${digests.join(', ')}))
+      supported=iff(${supported},1,0), payload_hash=hash_sha256(strcat(${digests.join(', ')}))${decision}
     | limit ${maxRows + 1}`;
 }
 
-export function copyQuery(source: string, window: EventWindow) {
+export function copyQuery(source: string, window: EventWindow, archived = false) {
   if (kqlDatasetId(source) === target) throw new MigrationError('Cannot copy history into itself.');
   return `${scan(source, window)}
-    | where ${supported}
+    | where ${supported}${archived ? '\n    | extend original_stamp=toreal(_time)' : ''}
     | join kind=leftanti (
         ${scan(target, window)}
-        | project event_id
-      ) on event_id
+        | project event_id${archived ? ', original_stamp=toreal(_time)' : ''}
+      ) on event_id${archived ? ', original_stamp' : ''}
     | project _time, dataset="${target}", ${fields.join(', ')}
     | limit ${maxRows}
     | export tee=false to search "${target}"`;
 }
 
-export function indexWindow(rows: Row[], window: EventWindow) {
+export function indexWindow(rows: Row[], window: EventWindow, archived = false) {
   if (rows.length > maxRows) throw new MigrationError('Too many events. Review a shorter window.');
   const index = new Map<string, string>();
-  for (const { stamp, key_hash: key, payload_hash: payload, supported: valid } of rows) {
+  const first = new Map<string, { stamp: number; decision: unknown }>();
+  for (const { stamp, key_hash: key, payload_hash: payload, supported: valid, decision_hash: decision } of rows) {
     if (valid !== 1 || typeof stamp !== 'number' || !Number.isFinite(stamp) || stamp < window.start ||
         stamp >= window.end || typeof key !== 'string' || typeof payload !== 'string' ||
         !/^[0-9a-f]{64}$/i.test(key) || !/^[0-9a-f]{64}$/i.test(payload)) {
       throw new MigrationError('Unsupported producer, schema, time or event identity. Review the source before migrating.');
     }
-    if (index.has(key)) throw new MigrationError('Duplicate event ID. Resolve before copying.');
-    index.set(key, stamp + '/' + payload);
+    const prior = first.get(key);
+    if (prior) {
+      if (!archived || stamp >= Date.now() / 1000 - day || prior.stamp === stamp ||
+          Math.floor(prior.stamp / 300) !== Math.floor(stamp / 300) ||
+          typeof decision !== 'string' || !/^[0-9a-f]{64}$/i.test(decision) || prior.decision !== decision) {
+        throw new MigrationError('Duplicate event ID. Resolve before copying.');
+      }
+      prior.decision = null; // never accept a third observation
+    } else first.set(key, { stamp, decision });
+    index.set(key + '/' + stamp, payload);
   }
   return index;
 }
@@ -192,7 +208,7 @@ export async function checkStagedEvents(http: HttpClient, source: string) {
 
 // Validate identity across batch and process boundaries. Group by the
 // actual ID so approximate distinct counts cannot hide a duplicate.
-export async function checkStagedIds(http: HttpClient, minimum: number, days: number) {
+export async function checkStagedIds(http: HttpClient, minimum: number, days: number, repeats = 0) {
   if (!Number.isSafeInteger(minimum) || minimum < 1 || !Number.isSafeInteger(days) || days < 1) {
     throw new MigrationError('Check the reviewed history totals.');
   }
@@ -200,12 +216,12 @@ export async function checkStagedIds(http: HttpClient, minimum: number, days: nu
     | where ${STORED_DATATYPE_EXPR} in ("${ALERT_EVENT_DATATYPE}", "${DEPLOY_EVENT_DATATYPE}")
     | where isnull(is_canary) or tostring(is_canary) != "true"
     | summarize copies=count() by event_id=tostring(event_id)
-    | summarize ids=count(), events=sum(copies), ambiguous=countif(copies != 1 or isempty(event_id))
+    | summarize ids=count(), events=sum(copies), ambiguous=countif(copies > 2 or isempty(event_id))
     | limit 1`;
   const rows = await privateJob(http, query, '-' + days + 'd', 'now');
   const row = rows[0];
-  if (rows.length !== 1 || !Number.isSafeInteger(row.ids) || Number(row.ids) < minimum ||
-      row.events !== row.ids || row.ambiguous !== 0) {
+  if (rows.length !== 1 || !Number.isSafeInteger(row.ids) || Number(row.events) < minimum ||
+      row.events !== Number(row.ids) + repeats || row.ambiguous !== 0) {
     throw new MigrationError('Check for missing or duplicate event IDs in the staged history.');
   }
   return row.ids;
@@ -245,11 +261,13 @@ export function verifyExportReceipt(rows: Row[], expected: number) {
 }
 
 export async function transferWindow(http: HttpClient, source: string, window: EventWindow,
-    approve?: () => Promise<void>, seen?: Set<string>) {
-  const read = async (id: string) => indexWindow(await historyJob(http, fingerprintQuery(id, window), window), window);
+    approve?: () => Promise<void>, seen?: Set<string>, archived = false) {
+  if (archived && window.end > Date.now() / 1000 - day) throw new MigrationError('Retries must be at least a day old.');
+  const read = async (id: string) => indexWindow(
+    await historyJob(http, fingerprintQuery(id, window, archived), window), window, archived);
   const original = await read(source);
   if (seen) {
-    for (const id of original.keys()) {
+    for (const id of new Set([...original.keys()].map(key => key.slice(0, 64)))) {
       if (seen.has(id)) throw new MigrationError('Event ID repeated across history windows.');
       seen.add(id);
     }
@@ -257,7 +275,7 @@ export async function transferWindow(http: HttpClient, source: string, window: E
   const before = compareWindow(original, await read(target));
   if (!approve || !before.missing) return before;
   await approve();
-  const receipt = await historyJob(http, copyQuery(source, window), window);
+  const receipt = await historyJob(http, copyQuery(source, window, archived), window);
   verifyExportReceipt(receipt, before.missing);
   const after = compareWindow(original, await read(target));
   if (after.missing) throw new MigrationError('Incomplete copy. Allow for ingestion and review the same window.');

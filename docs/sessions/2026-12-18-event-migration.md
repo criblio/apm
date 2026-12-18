@@ -92,10 +92,30 @@ workspace, destination, changes and any permanent appends before use.
 | `--verify-state SOURCE apm_events` | Verify the most recent 15 minutes and compare the staged rebuild to the current private fold. |
 | `--preview-switch SOURCE apm_events` | Check the deployed version, owners, definitions and bindings without patching resources. |
 
+### Archived evaluation retries
+
+An older installation can have two measurements for the same alert in the
+same evaluation bucket. The main staging copy stopped on 53 such pairs.
+Both records in each pair were non-transition evaluations. Only the event
+times, request counts and error rates varied.
+
+Keep normal copying strict. Inspect the affected interval before deciding
+whether both observations should move. For reviewed pairs, use
+`--backfill-retries SOURCE apm_events START_SEC END_SEC` and the matching
+read-only `--audit-retries`. The full interval must be at least a day old.
+Both rows must have distinct timestamps within one five-minute bucket.
+A second fingerprint must match on all projected fields except request
+counts and error rates. The transfer joins on ID and time, then verifies
+every field separately on both copies. Changed decisions, third copies,
+duplicate transitions and other event types still block the transfer.
+Keep `repeats` in these receipts. The pre-switch check counts all retained
+physical records and distinct IDs and checks the difference against the
+reviewed total. Live routing keeps the existing event-ID uniqueness rules.
+
 Copy uses an explicit column list and excludes validation records. It
 does not export raw telemetry. Incident text and investigation summaries
 can be sensitive. The tool stops on direct grants, unknown records,
-unsupported legacy rows, duplicate IDs within the interval, truncated
+unsupported legacy rows, unreviewed duplicate IDs, truncated
 results, or a conflicting destination record. On a timeout or ambiguous
 write, inspect the original job and compare the identical window after
 ingestion settles. Never replay a write blindly.

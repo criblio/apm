@@ -31,7 +31,7 @@ export function reviewedHistory(value: unknown, source: string, retentionDays: n
   }
   const cutoff = now - retentionDays * 86400;
   let cursor: number | undefined;
-  let count = 0;
+  let count = 0, repeats = 0;
   for (const row of value) {
     if (!row || row.source !== source || row.target !== 'apm_events' || row.missing !== 0 ||
         !Number.isSafeInteger(row.events) || row.events < 0 || row.events > 5000 ||
@@ -40,13 +40,18 @@ export function reviewedHistory(value: unknown, source: string, retentionDays: n
         row.end <= row.start || row.end - row.start > 18 * 3600 || row.end > now) {
       throw new MigrationError('Invalid receipt or gap in event history.');
     }
+    if (row.repeats !== undefined) {
+      if (!Number.isSafeInteger(row.repeats) || row.repeats < 0 || row.repeats * 2 > row.events ||
+          (row.repeats && row.end > now - 86400)) throw new MigrationError('Review archived evaluation counts.');
+      if (row.end > cutoff) repeats += row.repeats;
+    }
     cursor = row.end;
     // A partially expired window still establishes coverage but cannot
     // set a minimum for the number of records that should remain.
     if (row.start >= cutoff + 300) count += row.events;
   }
   if (!count || !cursor || cursor < now - 3600) throw new MigrationError('Check history coverage up to the final hour.');
-  return count;
+  return { minimum: count, repeats };
 }
 
 type Change = { before: ProvisionedSearch; previous: SearchRow; next: SearchRow };

@@ -79,9 +79,35 @@ describe('existing installation event history', () => {
     const http = client(page([tally]));
     expect(await checkStagedIds(http, 198, 30)).toBe(200);
     expect(http.post.mock.calls[0][1]).toMatchObject({ earliest: '-30d', isPrivate: true });
+    const paired = { ...tally, ids: 198 };
+    await expect(checkStagedIds(client(page([paired])), 200, 30, 2)).resolves.toBe(198);
+    await expect(checkStagedIds(client(page([paired])), 200, 30, 1)).rejects.toThrow('duplicate');
     for (const patch of [{ ids: 199 }, { ambiguous: 1 }, { events: 201 }, { events: 50, ids: 50 }]) {
       await expect(checkStagedIds(client(page([{ ...tally, ...patch }])), 198, 30)).rejects.toThrow('duplicate');
     }
+  });
+
+  it('preserves two reviewed non-transition measurements and rejects any change of state', async () => {
+    const window = { start: 1_600_000_200, end: 1_600_000_800 };
+    const one = { ...row, decision_hash: 'f'.repeat(64), stamp: window.start };
+    const two = { ...one, stamp: one.stamp + 26.964, payload_hash: 'd'.repeat(64) };
+    const entries = [one, two];
+    expect(() => indexWindow(entries, window)).toThrow('Duplicate');
+    expect(indexWindow(entries, window, true).size).toBe(2);
+    for (const bad of [[one, one], [one, two, { ...one, stamp: one.stamp + 30 }],
+      [one, { ...two, stamp: two.stamp + 300 }], [one, { ...two, decision_hash: 'e'.repeat(64) }],
+      [one, { ...two, decision_hash: '' }]]) {
+      expect(() => indexWindow(bad, window, true)).toThrow('Duplicate');
+    }
+    const http = client(page(entries), page([one]), page([stats]), page([two, one]));
+    const logical = new Set<string>();
+    const result = await transferWindow(http, 'source', window, async () => {}, logical, true);
+    expect(result).toEqual({ source: 2, destination: 2, missing: 0 });
+    expect(logical.size).toBe(1);
+    expect(http.post.mock.calls[2][1]).toMatchObject({ query: expect.stringContaining('on event_id, original_stamp') });
+    expect(fingerprintQuery('source', window, true)).toContain('event_type == "evaluated"');
+    const recent = { start: Math.floor(Date.now() / 1000) - 100, end: Math.floor(Date.now() / 1000) };
+    await expect(transferWindow(client(), 'source', recent, undefined, logical, true)).rejects.toThrow('a day old');
   });
 
   it('requires closed windows safely inside retention', () => {
