@@ -38,7 +38,10 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   backend code. Every app member can exercise this broad create grant.
   GET on `/m/default_search/search/srr/exportToSearchEngine` lets the
   scheduled evaluator export events. Treat it as an app-wide write
-  capability across accessible Search datasets. Check the operator's
+  capability across accessible Search datasets. GET on
+  `/m/default_search/search/srr/exportToLookup` permits overwriting
+  accessible lookups app-wide. Use it only for the reviewed incident export.
+  Keep generic lookup APIs out of the grants. Check the operator's
   scheduled results and verify a fresh durable evaluation before
   transferring the comparison. Keep [incident recovery](docs/development.md#recover-private-incident-state)
   operator-led. Verify all membership fields before removing the original

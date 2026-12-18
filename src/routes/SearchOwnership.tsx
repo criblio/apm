@@ -72,7 +72,7 @@ export default function SearchOwnership() {
     <h2 className={s.sectionTitle}>Scheduled search ownership</h2>
     <p className={s.sectionHelp}>
       If you provisioned from Settings or the CLI, move the three inputs before the alert evaluator and its comparison.
-      Keep the incident searches with the operator. The comparison can verify alerts while incident data remains incomplete.
+      Use the operator CLI to verify incident recovery before moving grouping, state and lookup export.
       Review checks the definition and notifications without changing them.
       Work down the list one search at a time. Check each private run in Search History before moving the next input.
     </p>

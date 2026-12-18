@@ -14,3 +14,6 @@ policies:
   # Search checks this capability for export to a Search dataset. It permits writes app-wide.
   - object: /m/default_search/search/srr/exportToSearchEngine
     actions: [GET]
+  # Scheduled incident lookup export. This can overwrite accessible lookups app-wide.
+  - object: /m/default_search/search/srr/exportToLookup
+    actions: [GET]

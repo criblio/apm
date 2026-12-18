@@ -34,8 +34,10 @@ The [ownership migration](docs/development.md#move-a-private-schedule-to-apm)
 uses POST on `/m/default_search/search/saved` to recreate a reviewed
 schedule under APM. The grant also permits creating unrelated searches.
 Search checks `GET /m/default_search/search/srr/exportToSearchEngine`
-when exporting alert events. Despite its HTTP method this capability
-permits writes. Both grants apply even if you never migrate. Only the
+when exporting alert events and `GET /m/default_search/search/srr/exportToLookup`
+when exporting incident membership. These GET grants permit writes to
+accessible Search datasets and overwrites of accessible lookups across
+the app. They apply even if you never migrate. Only the
 operator can remove the original using their own Search permissions.
 
 The [embedded ADE Investigator](docs/server-side-investigations.md) has

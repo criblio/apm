@@ -71,10 +71,18 @@ export function compareDecisions(rows: Row[], now: number) {
   if (rows.length > maxRows) return { state: 'truncated' } as const;
   const runs = new Map<string, Map<number, Row[]>>();
   const ids = new Map<string, string>();
+  // The fold may not have advanced, or both runs may already be visible.
+  // Prefer the direct result for an identical run, independent of row order.
+  const direct = new Set(rows.filter(r => r.source_job === sources.members && r.carried == null)
+    .map(r => r.source_run));
   for (const row of rows) {
     if (row.is_canary === true || row.is_canary === 'true') continue;
     const source = choice(Object.values(sources), row.source_job);
     const id = text(row.source_run);
+    if (row.carried != null) {
+      if (row.carried !== true || source !== sources.members) return { state: 'invalid' } as const;
+      if (direct.has(id)) continue;
+    }
     const at = runStartedMs(id);
     if (!at || at > now || !(id.startsWith(at + '.') || id.startsWith(source + '.' + at + '.'))) {
       return { state: 'invalid' } as const;
@@ -140,7 +148,10 @@ export function compareDecisions(rows: Row[], now: number) {
   }
 
   const before = latest(sources.members, evaluation.at - 1);
-  const after = latest(sources.members);
+  const newest = latest(sources.members);
+  // A carried snapshot can explain an attachment but never certify the
+  // current incident status in the absence of a new fold.
+  const after = newest && newest.rows[0].carried == null ? newest : undefined;
   const prior = fires.length ? before?.rows.map(member) : undefined;
   const current = new Map<string, MemberState[]>();
   if (after && after.at > evaluation.at) {

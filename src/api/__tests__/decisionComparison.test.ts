@@ -173,6 +173,22 @@ describe('replay and scheduled endpoint', () => {
       incidents: { matched: 1 }, correlation: { matched: 2 }, investigationCandidates: 1 });
   });
 
+  it('checks correlation with one previous snapshot, never counting a carried fold as current', () => {
+    const carried = { ...previous, carried: true };
+    const fresh = [edge, fire, attached, current];
+    expect(compareDecisions(fresh, now)).toMatchObject({ correlation: { unknown: 1 } });
+    const report = compareDecisions([carried, ...fresh], now);
+    expect(report).toMatchObject({ state: 'compared', correlation: { matched: 1 }, investigationCandidates: 1 });
+    expect(compareDecisions([...rows, carried], now)).toEqual(report);
+    expect(compareDecisions([carried, ...rows], now)).toEqual(report);
+    expect(compareDecisions([...rows, { ...current, carried: true }], now)).toEqual(report);
+    expect(compareDecisions([carried, fire, attached, { ...current, carried: true }], now))
+      .toMatchObject({ state: 'partial', incidents: { matched: 0 }, investigationCandidates: 0 });
+    expect(compareDecisions([{ ...fire, carried: true }], now)).toEqual({ state: 'invalid' });
+    expect(compareDecisions([{ ...previous, carried: true, ...run(sources.members, -1900) }, ...fresh], now))
+      .toMatchObject({ correlation: { unknown: 1 } });
+  });
+
   it('deduplicates investigation candidates and refuses ambiguous events', () => {
     const id = 'auto:latency:' + service + ':checkout';
     const op = { ...fire, alert_id: id, event_id: 'criblapm:alert:' + evaluation + ':' + id,
@@ -251,9 +267,13 @@ describe('replay and scheduled endpoint', () => {
     const plan = getProvisioningPlan();
     expect(plan.filter(r => r.id === decisionInputs.id)).toEqual([decisionInputs]);
     expect(decisionInputs.query).toContain('dataset="$vt_results"');
-    expect(decisionInputs.query).not.toMatch(/\b(export|send|join|lookup|summarize)\b/i);
+    expect(decisionInputs.query).not.toMatch(/\b(export|send|lookup)\b/i);
+    expect(decisionInputs.query.match(/dataset="[^"]*"/g)).toEqual(Array(3).fill('dataset="$vt_results"'));
+    expect(decisionInputs.query).toContain('source_job == "' + sources.members + '" and isnull(carried)');
+    expect(decisionInputs.query).toContain('sort by jobId desc | limit 1 | where previous_rows <= ' + maxRows);
+    expect(decisionInputs.query).toMatch(/carried=true\s*\)\s*\| limit 1001$/);
     const grants = parse(readFileSync('config/policies.yml', 'utf8')).policies;
-    const paths = ['saved', 'saved/*', 'datasets/*', 'query', 'srr/exportToSearchEngine']
+    const paths = ['saved', 'saved/*', 'datasets/*', 'query', 'srr/exportToSearchEngine', 'srr/exportToLookup']
       .map(s => '/m/default_search/search/' + s);
     expect(grants).toEqual(paths.map((object, i) => ({ object, actions: i === 0 ? ['GET', 'POST'] : ['GET'] })));
     const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));

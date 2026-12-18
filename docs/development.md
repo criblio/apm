@@ -57,9 +57,11 @@ Do not ship sample functions, schedules or grants. The inspector verifies the
 packaged policy and deploy also verifies the server preinstall response.
 Both enforce GET on `/m/default_search/search/saved`,
 `/m/default_search/search/saved/*`, `/m/default_search/search/query`,
-`/m/default_search/search/datasets/*` and `/m/default_search/search/srr/exportToSearchEngine`.
-Search checks the last grant when exporting to a Search dataset. Treat it
-as permission to write across accessible datasets. Review who can use the
+`/m/default_search/search/datasets/*`, `/m/default_search/search/srr/exportToSearchEngine`
+and `/m/default_search/search/srr/exportToLookup`.
+Search checks the last two grants when exporting to a Search dataset or a lookup.
+They allow writing across accessible datasets and overwriting accessible
+lookups. Review who can use the
 app before upgrading. The query route can execute inline
 or saved queries. Only use the verified cached projection in the backend.
 The dataset grant covers all dataset IDs and their children. It can expose data
@@ -220,10 +222,18 @@ that the private output will be accessible to the intended readers.
 4. Check the next normal run for membership, severity, override and count
    continuity. Verify the existing export can read the new private results.
    Review and independently transfer `criblapm__incidents_export` only
-   after confirming the live lookup matches the non-closed members.
+   after confirming the live lookup matches the non-closed members and
+   the installed policy grants lookup export. Without that capability
+   Search can deny recreation even with the saved-search POST grant.
    Verify the next export and compare the latest decision inputs under
    both identities. A missing service health row can still prevent scoring
    an archived incident.
+
+The comparison reads the latest fold and at most one previous generation
+of membership from its own cached output. The earlier rows let it check
+correlation against the state before a fire. It ignores duplicate runs,
+does not copy a carried row again and rejects an oversized prior projection.
+A missing or stale prior snapshot can still leave a fire unscored.
 
 ## App lifecycle
 
