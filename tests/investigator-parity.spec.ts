@@ -39,10 +39,10 @@ for (const period of ['control', 'fault'] as const) {
       let audit: ReturnType<typeof metricAudit>;
       let armed = false;
       const dry = mode === 'dry';
-      const reference = { requests: 0, errors: 0 };
-      if (!dry) {
+      const measure = async (from: number) => {
+        const counts = { requests: 0, errors: 0 };
         const series = await queryInstant(promOpReqErr('900s', target.service), {
-          earliest, latest, transport: createNodeMetricsTransport(criblCredentialsFromEnv()),
+          earliest: String(from), latest: String(from + 900), transport: createNodeMetricsTransport(criblCredentialsFromEnv()),
           signal: AbortSignal.timeout(20_000),
         });
         for (const row of series) {
@@ -50,9 +50,15 @@ for (const period of ['control', 'fault'] as const) {
           if (!['ok', 'error'].includes(String(row.labels.outcome)) || !Number.isSafeInteger(row._value) || row._value < 0) {
             throw Error('Unexpected operation series');
           }
-          reference.requests += Number(row._value);
-          if (row.labels.outcome === 'error') reference.errors += Number(row._value);
+          counts.requests += Number(row._value);
+          if (row.labels.outcome === 'error') counts.errors += Number(row._value);
         }
+        return counts;
+      };
+      const reference = dry ? undefined : await measure(start);
+      const prior = dry ? undefined : await measure(start - 900);
+      if (reference && prior) {
+        if (!prior.requests) throw Error('No comparison traffic');
         if (!(reference.requests > 0) || (period === 'control' ? reference.errors !== 0
           : reference.errors < 3 || reference.errors / reference.requests < target.minErrorRate)) throw Error('Unverified control or fault window');
       }
@@ -170,7 +176,7 @@ for (const period of ['control', 'fault'] as const) {
       for (let i = 0; !valid && i < 60; i++) await page.waitForTimeout(500);
       if (dry) console.log({ period, engine, valid, settings: !!dataset, ...counts });
       if (!valid) throw Error('Unverified seed or settings');
-      if (dry) return;
+      if (!reference || !prior) return;
 
       const summary = root.locator('[class$="__summaryCard"]:visible').last();
       // A failed tool card may be followed by a successful investigation.
@@ -193,10 +199,14 @@ for (const period of ['control', 'fault'] as const) {
       const evidence = await readServiceEvidence(root, target);
       if (!server) audit = auditPaths(browserMetrics, plannedMetrics);
       const score = assessService(evidence, period, start, reference, target);
+      // Check both windows separately. The previous interval may already
+      // contain failures and is independent of the healthy control case.
+      const priorTotals = assessService(evidence, period, start, prior, target).totals;
       const charts = evidence.metrics.map(m => ({ scoped: m.query.includes(target.service), current: m.text.includes(earliest) && m.text.includes(latest),
         request: m.query.includes('requests_total'), p95: m.query.includes('p95'), populated: m.populated, range: m.text.includes('step ') }));
       console.log({ charts, waterfalls: evidence.traces, truncated: evidence.truncated, audit });
-      console.log({ period, engine, elapsedSeconds: Math.round((Date.now() - began) / 1000), ...counts, reference, ...score });
+      console.log({ period, engine, elapsedSeconds: Math.round((Date.now() - began) / 1000), ...counts, reference,
+        prior, priorTotals, ...score });
       if (counts.blocked || !score.pass) throw Error('Incomplete or incorrect investigation');
       if (!audit || audit.unexpected || audit.missing || audit.attempted !== plannedMetrics.length ||
           score.metricCards !== plannedMetrics.length || ![0, 2].includes(score.emptyEdges) ||

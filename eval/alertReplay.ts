@@ -51,6 +51,26 @@ function samePrior(a: Prior, b: Prior) {
     (a.status === 'ok' || a.pinned?.requests === b.pinned?.requests && a.pinned?.errors === b.pinned?.errors);
 }
 
+// A step-by-step replay alone cannot see a missing first or last cycle.
+// Check complete UTC buckets only. An operation-only row cannot certify
+// the service evaluation and a partial bucket at either end may be empty.
+export function historyCoverage(rows: Row[], start: number, end: number, focus: string) {
+  const first = Math.ceil(start / 300) * 300;
+  const stop = Math.floor(end / 300) * 300;
+  const expected = Math.max(0, (stop - first) / 300);
+  const observed = new Set<number>();
+  const focused = new Set<number>();
+  for (const row of rows) {
+    if (row.record_kind !== 'evaluation' || !row.svc || row.alert_id !== 'auto:health:' + row.svc) continue;
+    const at = number(row._time);
+    const bucket = Math.floor(at / 300) * 300;
+    if (!(bucket >= first && bucket < stop) || row.evaluation_id !== 'criblapm-eval:' + bucket) continue;
+    observed.add(bucket);
+    if (row.svc === focus) focused.add(bucket);
+  }
+  return { expected, observed: observed.size, focused: focused.size };
+}
+
 /** Replay five-minute events in order. Complete pre-commit inputs support
  * service and sparse operation latency. Older events only support counts. */
 export function replayHistory(rows: Row[], lowVolume: boolean, focus: string) {

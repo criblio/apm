@@ -88,6 +88,9 @@ describe('manual APM server sessions', () => {
     expect(buildSeedPrompt({ ...seed, serviceReview: undefined })).not.toContain(serviceRequestSample(seed.service));
     const plan = serviceMetricPlan(seed.service, seed.earliest, seed.latest)!;
     expect(buildSeedPrompt(seed)).toContain(JSON.stringify(plan));
+    expect(buildSeedPrompt(seed)).toContain('0/N failures (0%)');
+    expect(buildSeedPrompt(seed)).toContain('absent or incomplete data');
+    expect(buildSeedPrompt({ ...seed, serviceReview: undefined })).not.toContain('0/N failures (0%)');
     for (const key of ['current', 'totals', 'baseline'] as const) {
       const group = plan[key];
       const token = key === 'current' ? '[60s]' : '[900s]';

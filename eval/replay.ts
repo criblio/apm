@@ -12,7 +12,7 @@ import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { maxRows, sources } from '../src/api/decisionInputs.js';
 import { alertEvaluator } from '../src/api/queries.js';
 import { compareDecisions } from '../backend/compare.js';
-import { previewQuery, replayHistory } from './alertReplay.js';
+import { historyCoverage, previewQuery, replayHistory } from './alertReplay.js';
 
 class UsageError extends Error {}
 
@@ -81,9 +81,10 @@ async function main() {
     | limit 2001`, String(start), String(end), 2001);
   if (rows.length >= 2001) throw new UsageError('Result capped. Shorten the window.');
   const report = replayHistory(rows, settings.lowVolumeMode === true, focus);
-  console.log(JSON.stringify({ start, end, lowVolume: settings.lowVolumeMode === true, ...report }, null, 2));
+  const cycles = historyCoverage(rows, start, end, focus);
+  console.log(JSON.stringify({ start, end, lowVolume: settings.lowVolumeMode === true, cycles, ...report }, null, 2));
   const { skipped, different, matched, focusSteps, fires, singleLink } = report;
-  if (!matched || !focusSteps || different || skipped.invalid || skipped.gaps || skipped.insufficient ||
+  if (cycles.focused !== cycles.expected || !matched || !focusSteps || different || skipped.invalid || skipped.gaps || skipped.insufficient ||
       skipped.latency || singleLink !== fires) process.exitCode = 1;
 }
 

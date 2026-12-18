@@ -98,6 +98,7 @@ export function assessService(e: Evidence, period: 'fault' | 'control', start: n
     /No series returned|No dependency samples in this window/.test(m.text)).length;
   return {
     verdict, correct, conclusionFormat, operation, totals, rate, baseline, requests, p95, waterfall, partial: e.partial,
+    reportsDenominator: text.split(/\D+/).includes(String(n)), unknownNumerator: unknownTotal.test(text),
     metricCards: e.metrics.length, populated: e.metrics.filter(m => m.populated).length, emptyEdges,
     traces: e.traces.length, pass: correct && conclusionFormat && totals && operation && baseline && requests && p95 && waterfall && !e.partial,
   };

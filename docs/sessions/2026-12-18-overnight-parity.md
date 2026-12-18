@@ -102,3 +102,29 @@ reads per case, so both Copilot attempts failed the call budget despite
 correct results. The scoped service review now skips those preliminary
 all-service requests and the unrelated deployment lookup. A local test
 also verifies that relative phrasing cannot change explicit timestamps.
+
+On 0.21.18 both engines made exactly eight planned reads for each of
+the four reviews. Server passed 4/4 and Copilot 3/4. Copilot diagnosed
+the healthy payment window correctly but its answer did not establish
+the failure count. Version 0.21.19 asks for the explicit denominator
+even at zero errors. The test also measures the adjacent baseline
+independently of the fixed healthy control and reports its count match
+separately.
+
+### Outage validity and cycle coverage
+
+The payment-unreachable trial had a confirmed flag change. A bounded
+read using the post-activation probe saw 393 checkout Charge client calls
+with zero transport failures from 10:44 to 10:58. The control had 384 calls
+and zero failures. The old harness scored 3/14 despite the lack of
+evidence for downtime. The new probe
+requires the transport failure before evaluating the UI and incident
+expectations. Neither a missing alert nor a falling rate alone establishes
+whether this injection occurred.
+
+Replay now checks that the focus service has health observations for
+every complete five-minute interval, including the first and last.
+An operation observation alone cannot satisfy that check. From 07:10 to
+11:10 all 48 cycles included the focus service. All 816 alert decisions
+matched, with two firings, two single attachments and two recoveries.
+No operation latency alert was emitted in those four hours.

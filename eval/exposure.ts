@@ -27,6 +27,16 @@ const probes = {
         or tolower(tostring(attributes['server.address'])) matches regex "^cart([.:]|$)"
         or tolower(tostring(attributes['net.peer.name'])) matches regex "^cart([.:]|$)"
     | summarize traffic=count(), hits=countif(failed)`,
+  // A flag change alone does not prove that checkout stopped reaching
+  // payment. A normal Charge error (e.g. a decline) is insufficient.
+  unreachable: `| where svc == "checkout" and ${client}
+    | where tolower(tostring(attributes['rpc.method'])) == "charge" or tolower(tostring(name)) endswith "/charge"
+    | extend unreachable=(tolower(tostring(attributes['server.address'])) startswith "badaddress"
+        or tolower(tostring(attributes['net.peer.name'])) startswith "badaddress"
+        or tolower(tostring(status.message)) contains "badaddress"
+        or tostring(attributes['rpc.grpc.status_code']) == "14"
+        or tolower(tostring(attributes['rpc.response.status_code'])) in ("14","unavailable"))
+    | summarize traffic=count(), hits=countif(failed and unreachable)`,
   slowChat: `| where svc == "agent"
     | summarize chats=countif(ai_op=="chat"), slow=countif(${server} and ms >= 4500) by trace_id
     | where chats > 0

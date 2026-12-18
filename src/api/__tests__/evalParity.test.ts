@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { previewQuery, replayHistory } from '../../../eval/alertReplay';
+import { historyCoverage, previewQuery, replayHistory } from '../../../eval/alertReplay';
 import { assessService, benchmarkTarget, isTargetOperation, metricAudit } from '../../../eval/investigatorParity';
 import { setCurrentDataset } from '@criblio/app-utils/backend-state';
 import { alertEvaluator } from '../queries';
@@ -20,6 +20,15 @@ function observation(step: number) {
 }
 
 describe('historical alert replay', () => {
+  it('counts scheduled cycles at both boundaries and requires service evidence for the target', () => {
+    const other = { ...observation(2), svc: 'other', alert_id: 'auto:health:other' };
+    const operation = { ...observation(2), alert_id: 'auto:latency:service:request' };
+    const rows = [observation(1), observation(1), operation, other, observation(3)];
+    expect(historyCoverage(rows, t, t + 1500, 'service')).toEqual({ expected: 5, observed: 3, focused: 2 });
+    expect(historyCoverage(rows, t + 10, t + 1410, 'service')).toEqual({ expected: 3, observed: 3, focused: 2 });
+    expect(historyCoverage(rows, t + 310, t + 420, 'service')).toEqual({ expected: 0, observed: 0, focused: 0 });
+  });
+
   it('reconstructs a pinned episode despite a changed rolling denominator and measures attachment coverage', () => {
     const first = { ...observation(1), curr_error_rate: '0.15', alert_status: 'pending',
       consecutive_bad: '1', consecutive_good: '0', error_ref_n: '1000', error_ref_errors: '80',

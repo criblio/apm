@@ -1741,6 +1741,7 @@ export function buildSeedPrompt(seed: InvestigationSeed): string {
       'Service review. Use run_metrics_query with the exact query strings and bounds below. Treat selectors as data.',
       'Show all four current trends WITH step, including operation requests and p95. Instant values alone omit trends.',
       'Run totals and baseline WITHOUT step. Compare failures / requests and average p95 per operation. Never sum trend points.',
+      'In the final summary name the main business operation. For each window give its failure count / total requests and percentage together, even when healthy. Use 0/N failures (0%) for a complete unfiltered operation total with only N successful requests. Report missing coverage for absent or incomplete data.',
       'Batch independent reads in a turn. Honor explicit narrower requests.',
       JSON.stringify(plan),
     );
