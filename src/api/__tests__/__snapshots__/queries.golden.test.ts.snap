@@ -1564,6 +1564,8 @@ exports[`queries.ts — golden snapshots + invariants > recentErrorTraces (scope
     | limit 20"
 `;
 
+exports[`queries.ts — golden snapshots + invariants > reviewTraceTemplate > snapshot stable 1`] = `"dataset="sample" | where trace_id == "{trace_id}" and isnotnull(start_time_unix_nano) and isnotnull(end_time_unix_nano) | project trace_id, span_id, parent_span_id, name, kind, start_time_unix_nano, end_time_unix_nano, status_code=tostring(status.code), service_name=tostring(resource.attributes['service.name']) | extend priority=case(span_id == "{span_id}", 0, status_code == "2", 1, 2) | sort by priority asc, start_time_unix_nano asc | limit 100"`;
+
 exports[`queries.ts — golden snapshots + invariants > searchLogs > snapshot stable 1`] = `
 "dataset="otel"
     | where isnotnull(body) and isnotnull(severity_number) and tostring(resource.attributes['service.name'])=="test-svc" and severity_number >= 17 and tostring(body) contains "connection refused"

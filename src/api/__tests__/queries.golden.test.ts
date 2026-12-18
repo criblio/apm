@@ -61,6 +61,7 @@ const BUILDERS: Array<{ id: string; call: () => string }> = [
     }) },
   { id: 'traceSpans',                    call: () => Q.traceSpans(['0123456789abcdef', 'fedcba9876543210']) },
   { id: 'traceSpans waterfall',          call: () => Q.traceSpans(['0123456789abcdef'], { waterfallOnly: true }) },
+  { id: 'reviewTraceTemplate',           call: () => Q.reviewTraceTemplate('sample') },
   { id: 'serviceRequestSample',          call: () => Q.serviceRequestSample('store', 'POST /purchase') },
   { id: 'serviceRequestSample discover', call: () => Q.serviceRequestSample('store') },
   { id: 'serviceSummary (all)',          call: () => Q.serviceSummary() },

@@ -1710,6 +1710,13 @@ export function tightenEarliestFromPrompt(question: string): string | null {
   return null;
 }
 
+/** The service review already requests both comparison windows and
+ * dependencies. Other questions may still need fleet-wide discovery. */
+export function serviceReviewPlan(seed: InvestigationSeed) {
+  return seed.service && seed.serviceReview && getMetricsRead()
+    ? serviceMetricPlan(seed.service, seed.earliest ?? '-15m', seed.latest ?? 'now') : undefined;
+}
+
 /**
  * Build the full first-message prompt for a seeded investigation.
  * This is what goes into \`messages[0].content\` on the initial POST.
@@ -1723,8 +1730,7 @@ export function buildSeedPrompt(seed: InvestigationSeed): string {
   const earliest = seed.earliest ?? '-15m';
   const latest = seed.latest ?? 'now';
 
-  const plan = seed.service && seed.serviceReview && getMetricsRead()
-    ? serviceMetricPlan(seed.service, earliest, latest) : undefined;
+  const plan = serviceReviewPlan(seed);
   const scopeLines: string[] = [];
   if (seed.service) scopeLines.push(`- Service: \`${seed.service}\``);
   if (seed.operation) scopeLines.push(`- Operation: \`${seed.operation}\``);
@@ -1735,6 +1741,7 @@ export function buildSeedPrompt(seed: InvestigationSeed): string {
       'Service review. Use run_metrics_query with the exact query strings and bounds below. Treat selectors as data.',
       'Show all four current trends WITH step, including operation requests and p95. Instant values alone omit trends.',
       'Run totals and baseline WITHOUT step. Compare failures / requests and average p95 per operation. Never sum trend points.',
+      'Use measured operation totals for the corresponding time bounds. Use 0/N failures (0%) for a complete unfiltered operation total with only N successful requests. Report missing coverage for absent or incomplete data. Missing dependency series limit downstream diagnosis only.',
       'Batch independent reads in a turn. Honor explicit narrower requests.',
       JSON.stringify(plan),
     );
@@ -1786,7 +1793,12 @@ that never reaches the user. When in doubt, ship the finding.
    establish a cause, say so and describe what evidence is missing.
    Runtime metrics can support a diagnosis even without a representative
    trace. If the trace is missing or timed out, report that limitation
-   in the summary. Avoid repeated scans or extra validation turns.
+   in the summary. Avoid repeated scans or extra validation turns.${plan ? `
+   In the first finding name the main affected business operation and compare
+   measured failures/requests (%), average p95 in ms, and the same values
+   in the preceding window, even when healthy. Use the operation totals,
+   never the trace sample or trend points, for the denominator. Explain
+   unavailable measurements without discarding other verified evidence.` : ''}
 6. **After calling \`present_investigation_summary\`, STOP.** Do not
    write any additional text, do not restate the findings, do not
    emit a \`## Findings\` or \`## Conclusion\` markdown block after

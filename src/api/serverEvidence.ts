@@ -4,6 +4,7 @@ import { createRunMetricsQueryTool, type ToolResultUi } from '@criblio/app-utils
 import type { InvestigatorToolCallEntry } from '@criblio/app-utils/investigator';
 import { assertReadOnlyKql } from './kqlSafety';
 import type { RunSearchUi } from './agentTools';
+import { reviewTraceLimit, reviewTraceTemplate } from './queries';
 
 const root = '/m/default_search/search/';
 const jobs = root + 'jobs';
@@ -71,7 +72,8 @@ export function traceEvidence(ui: ToolResultUi) {
   if (related.some(id => !ids.has(id))) return;
   // Priority is only for selection under the Search cap. Display in time order.
   spans.sort((a, b) => Number(a.start_time_unix_nano) - Number(b.start_time_unix_nano));
-  return { spans, traceId, description, related: related.length, capped: rows.length >= 25 };
+  const limit = Number((ui as RunSearchUi).query?.match(/\|\s*limit\s+(\d+)\s*$/i)?.[1] ?? 25);
+  return { spans, traceId, description, related: related.length, limit, capped: rows.length >= limit };
 }
 
 async function metricCard(id: string, path: string, body: string, status: string) {
@@ -109,6 +111,16 @@ async function metricCard(id: string, path: string, body: string, status: string
   const { ui } = await tool({ id, name, arguments: JSON.stringify(args) });
   if (!ui) return;
   if (ui.error) return toolEntry(id, name, { ...args, kind: 'metrics', error: 'Incomplete metrics response. This chart is unavailable.' });
+  // An exact empty receipt is different from an empty series after
+  // decoding, for example an invalid sample or incomplete response.
+  if (step && /_over_time\(criblapm_edge_/.test(query) && !body.trim().includes('\n')) {
+    const header = object(body);
+    if (header?.isFinished === true && header.totalEventCount === 0 && isRow(header.job) &&
+        header.job.status === 'completed' && header.error == null && header.job.error == null) {
+      return toolEntry(id, name, { ...args, kind: 'metrics', emptyDependency: true, rows: [],
+        note: 'No dependency samples in this window. Downstream health is unknown.' });
+    }
+  }
   return toolEntry(id, name, ui);
 }
 
@@ -120,11 +132,12 @@ interface Job {
   durationMs?: number;
 }
 
-function searchCard(id: string, job: Job, body: string) {
+function searchCard(id: string, job: Job, body: string, trace?: { id: string; span: string }) {
   const [head, ...lines] = body.trim().split('\n');
   const meta = object(head);
   if (!meta || meta.isFinished !== true || (isRow(meta.job) && meta.job.id && meta.job.id !== id) ||
-      !Number.isSafeInteger(meta.totalEventCount) || meta.totalEventCount !== lines.length || lines.length > 25) return;
+      !Number.isSafeInteger(meta.totalEventCount) || meta.totalEventCount !== lines.length ||
+      lines.length > (trace ? reviewTraceLimit : 25) || (meta.offset != null && meta.offset !== 0)) return;
   const rows: Row[] = [];
   for (const line of lines) {
     const row = object(line);
@@ -134,17 +147,33 @@ function searchCard(id: string, job: Job, body: string) {
     rows.push(shown);
   }
   const { query, earliest, latest } = job;
+  if (trace && (rows.some(row => row.trace_id !== trace.id) || !rows.some(row => row.span_id === trace.span))) return;
   const description = rows.length && rows.every(row => row.span_id && row.service_name) ? 'Request path' : 'Search evidence';
   return toolEntry(id, 'run_search', { kind: 'search', description, query, earliest, latest,
     durationMs: job.durationMs ?? 0, rows, rowCount: rows.length });
 }
 
-export async function serverEvidence(entries: unknown[], dataset: string) {
+/** Only bind a trace from a matched, completed result in this exchange.
+ * Require absolute seconds around that sample and exact projected fields. */
+function bindTrace(dataset: string, query: string, earliest: string, latest: string, samples: Row[]) {
+  if (!/^\d{10}$/.test(earliest) || !/^\d{10}$/.test(latest)) return;
+  const start = Number(earliest), end = Number(latest);
+  if (!(end > start && end - start <= 180)) return;
+  const template = reviewTraceTemplate(dataset);
+  for (const row of samples) {
+    const { trace_id: id, span_id: span, _time } = row;
+    if (typeof id !== 'string' || !/^(?:[0-9a-f]{16}|[0-9a-f]{32})$/i.test(id) ||
+        typeof span !== 'string' || !/^[0-9a-f]{16}$/i.test(span) ||
+        !(Number(_time) >= start && Number(_time) < end)) continue;
+    const expected = template.replace('{trace_id}', id).replace('{span_id}', span);
+    if (query.trim().replace(/\s+/g, ' ') === expected) return { id, span };
+  }
+}
+
+function* evidence(entries: unknown[], dataset: string, created: Map<string, Job>, samples: Row[]) {
   const calls = new Map<string, Row>();
-  const created = new Map<string, Job>();
-  const cards: InvestigatorToolCallEntry[] = [];
   for (const entry of entries) {
-    if (!isRow(entry) || cards.length >= 12) continue;
+    if (!isRow(entry)) continue;
     if (entry.role === 'assistant' && Array.isArray(entry.tool_calls)) {
       for (const call of entry.tool_calls) {
         if (!isRow(call) || typeof call.id !== 'string' || !isRow(call.function) || call.function.name !== 'cribl_api') continue;
@@ -160,8 +189,7 @@ export async function serverEvidence(entries: unknown[], dataset: string) {
     const path = args.path;
     const body = entry.content.slice(entry.content.indexOf('\n') + 1);
     if (args.method === 'GET' && path.startsWith(root + 'query?')) {
-      const card = await metricCard(entry.tool_call_id, path, body, status);
-      if (card) cards.push(card);
+      yield { metric: { id: entry.tool_call_id, path, body, status } };
       continue;
     }
     if (status !== '200' || !path.startsWith(jobs)) continue;
@@ -170,8 +198,15 @@ export async function serverEvidence(entries: unknown[], dataset: string) {
       const id = parts[1];
       const job = created.get(id);
       if (job) {
-        const card = searchCard(id, job, body);
-        if (card) { cards.push(card); created.delete(id); }
+        const trace = bindTrace(dataset, job.query, job.earliest, job.latest, samples);
+        const card = searchCard(id, job, body, trace);
+        if (card) {
+          created.delete(id);
+          const ui = card.result?.ui;
+          if (!trace && ui?.kind === 'search' && Array.isArray(ui.rows) && ui.rows.length <= 5 &&
+              /\|\s*limit\s+[1-5]\s*$/i.test(job.query)) samples.push(...ui.rows);
+          yield { card };
+        }
       }
       continue;
     }
@@ -190,6 +225,28 @@ export async function serverEvidence(entries: unknown[], dataset: string) {
     if (!job) continue;
     if (typeof item.timeCreated === 'number') job.start = item.timeCreated;
     if (job.start && typeof item.timeCompleted === 'number') job.durationMs = Math.max(0, item.timeCompleted - job.start);
+  }
+}
+
+export function matchesSampledTrace(entries: unknown[], dataset: string, query: string, earliest: string, latest: string) {
+  const samples: Row[] = [];
+  // Replay the same validated job and result pairs without decoding charts.
+  for (const item of evidence(entries, dataset, new Map(), samples)) {
+    if (item.card && bindTrace(dataset, query, earliest, latest, samples)) return true;
+  }
+  return false;
+}
+
+export async function serverEvidence(entries: unknown[], dataset: string) {
+  const created = new Map<string, Job>();
+  const cards: InvestigatorToolCallEntry[] = [];
+  for (const item of evidence(entries, dataset, created, [])) {
+    if (item.metric) {
+      const { id, path, body, status } = item.metric;
+      const card = await metricCard(id, path, body, status);
+      if (card) cards.push(card);
+    } else cards.push(item.card);
+    if (cards.length >= 14) break;
   }
   const failedMetrics = cards.filter(card => card.result?.ui?.kind === 'metrics' && card.result.ui.error).length;
   return { cards, missingResults: created.size + failedMetrics, incompleteSearch: created.size > 0 };

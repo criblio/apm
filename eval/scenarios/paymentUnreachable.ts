@@ -1,11 +1,13 @@
 import { activeAlertFor, issueFor, percentOrMore, serviceCell, serviceDelta, serviceChart, serviceClass } from '../serviceCells.js';
 import type { ScenarioDeclaration } from '../types.js';
+import { traceProbe } from '../exposure.js';
 
 const scenario: ScenarioDeclaration = {
   name: 'paymentUnreachable',
   flag: 'paymentUnreachable',
   variant: 'on',
   expectedService: 'payment',
+  exposure: traceProbe('unreachable'),
   expectsIncident: { label: 'payment', signals: ['silent', 'traffic_drop'] },
   telemetryWaitMs: 7 * 60_000,
   cooldownMs: 10 * 60_000,

@@ -192,15 +192,33 @@ The [instructions](../config/agents/apm/agent.md) require a single JSON
 report with `headline`, `conclusion`, `evidence`, `confidence`, `gaps` and
 `nextSteps`. Each finding cites its source and window. Missing fields,
 incomplete results or denied access must be reported as gaps. The agent
-uses the same service plan as Copilot. APM builds the full encoded
-metrics paths for Server, including selectors and window lengths.
+uses the same service plan as Copilot. APM supplies complete method and
+path arguments for the eight Server reads, including selectors and window
+lengths. ARE still generates tool calls. The evaluation checks actual
+attempts against the plan and counts omissions and retries. A missing
+range can invalidate a chart even if the final diagnosis is correct.
+For a service review with a valid metrics plan, Copilot uses the supplied
+signals and skips the separate all-service comparison and recent deployment
+lookup. Other questions retain the preliminary checks. Both modes keep
+explicit time bounds when the question also contains relative wording.
+Each group includes a visible range selector to check before a call.
+Instant queries omit the step parameter and still need a range selector
+inside both `sum_over_time` and `avg_over_time`.
 Four operation and dependency trends show timing. Two instant reads
 per window measure requests by operation and outcome and the mean of
 the reported operation p95 gauges. Summing points on a chart can include
-data outside the window. Earlier six-read reports keep their original checks. APM's `metricsRead: false` setting tells it to skip metrics.
+data outside the window. A pair of completed dependency reads with zero
+samples leaves downstream health unknown. The cards show this limitation
+without suggesting a retry. Missing responses, one-sided gaps, failed
+requests and absent service measurements still mark the report partial.
+Earlier six-read reports keep their original checks. APM's `metricsRead: false` setting tells it to skip metrics.
 The agent can sample up to six sequential KQL jobs, one hour per job and
-25 rows per result. A service review prioritizes the sampled span, its
-parent and failures before limiting rows. A full page may omit other spans.
+25 rows per result in general. The second job of a service review can
+return up to 100 projected spans of a single sampled trace. APM verifies
+the exact template, both IDs from a completed sample in that exchange
+and a window of at most three minutes containing the sample time.
+The sample is ranked first, then errors and the remaining spans by time.
+A full page may omit other spans.
 A single trace cannot establish the health of an entire service. The model is
 `default` with 32 turns and 300 seconds per message.
 
@@ -249,7 +267,8 @@ with the held call and verifies the complete body, method, app path,
 read-only KQL pipeline, dataset, bounds and final row limit. Time bounds
 use relative seconds, minutes or hours with `now` allowed as the end,
 or Unix seconds for historical data. Each job covers at most an hour
-and returns at most 25 rows. Other actions can only be rejected. The client
+and returns at most 25 rows except for the fixed sampled trace above.
+Other actions can only be rejected. The client
 checks that the approval is unchanged before sending a single
 `POST /agents/apm/sessions/{sessionId}/approvals/{approvalId}` with
 `{"decision":"approve"}` or `{"decision":"reject"}`. The acknowledgement

@@ -1,7 +1,7 @@
 import { ALERT_STATUSES } from '@criblio/app-utils/alert-state';
 import { runStartedMs } from '@criblio/app-utils/vt-results';
 import { maxRows, sources } from '../src/api/decisionInputs.js';
-import { correlateFire, evaluateAlert, foldIncident, type MemberState } from './decisions.js';
+import { correlateFire, evaluateAlert, foldIncident, type MemberState, type Observation } from './decisions.js';
 
 type Row = Record<string, unknown>;
 const freshnessMs = 15 * 60_000; // two slow inputs can straddle a five-minute reader
@@ -32,14 +32,15 @@ function counts(n: unknown, bad: unknown) {
   return { requests, errors };
 }
 
-function replay(row: Row) {
+export function readObservation(row: Row): Observation {
   const svc = text(row.svc);
   const alert = text(row.alert_id);
   const kind = alert === 'auto:health:' + svc ? 'service' : 'operation';
-  if (kind === 'operation' && !alert.startsWith('auto:latency:' + svc + ':')) throw Error('Unknown arm');
+  if (kind === 'operation' && (!alert.startsWith('auto:latency:' + svc + ':') ||
+      alert === 'auto:latency:' + svc + ':')) throw Error('Unknown arm');
   const pinned = counts(row.prior_ref_n, row.prior_ref_errors);
   if (typeof row.low_volume !== 'boolean') throw Error('Missing policy');
-  return evaluateAlert({
+  return {
     kind, lowVolume: row.low_volume,
     current: { ...counts(row.curr_requests, row.curr_errors), p95Us: numeric(row.curr_p95_us) },
     reference: { ...counts(row.prev_requests, row.prev_errors), p95Us: numeric(row.prev_p95_us) },
@@ -48,7 +49,7 @@ function replay(row: Row) {
       good: count(row.prev_good), fires: count(row.prev_fire_count),
       pinned: pinned.requests ? pinned : undefined,
     },
-  });
+  };
 }
 
 function member(row: Row): MemberState {
@@ -125,7 +126,7 @@ export function compareDecisions(rows: Row[], now: number) {
     if (seen.has(id) || row.evaluation_id !== evaluationId ||
         row.event_id !== 'criblapm:alert:' + evaluationId + ':' + id) return { state: 'conflict' } as const;
     seen.add(id);
-    const decision = replay(row);
+    const decision = evaluateAlert(readObservation(row));
     if (!decision) {
       alerts.unknown++;
       unknown.add(svc);

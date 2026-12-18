@@ -35,8 +35,16 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
 - Use the [parity checks](sessions/2026-12-17-parity.md#running-the-checks)
   to replay historical alerts, preview a decision without exporting it,
   or compare both Investigators on fixed windows. The live Investigator
-  check consumes model quota and retains Server sessions.
-- The package requires empty external proxies and five app-wide GET grants plus the saved-search collection POST.
+  check consumes model quota and retains Server sessions. The harness
+  checks tool attempts against all eight planned metrics reads, including
+  calls that never produced charts. It rejects a capped waterfall.
+- Historical replay reads up to six completed hours at five-minute cadence.
+  Full events contain the original sensitivity, counts, p95 and counters
+  from before the decision. The first row can be scored. Replay uses its
+  own predicted counters thereafter. A quiet, healthy operation can skip
+  cycles. Active operations and services must be continuous. Older events
+  require a seed and cannot independently establish latency parity.
+- The package requires empty external proxies and six app-wide GET grants plus the saved-search collection POST.
   Inspect [agent permissions](server-side-investigations.md) separately.
   Keep the agent definition in `config/agents/apm/` so the SDK packages
   it with the existing installation.

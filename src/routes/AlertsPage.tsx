@@ -6,12 +6,10 @@ import StatusBanner from '../components/StatusBanner';
 import AlertTimeline from '../components/AlertTimeline';
 import InvestigateButton from '../components/InvestigateButton';
 import { buildAlertSeed, eventWindow } from '../api/agentContext';
-import { runQuery } from '../api/cribl';
 import { usePageLoad } from '@criblio/app-utils/page-load';
 import { useAlertHistory } from '../hooks/useAlertHistory';
 import { entityColor } from '@criblio/app-utils/viz';
-import { latestRunRows } from '@criblio/app-utils/vt-results';
-import { listCachedIncidents, type CachedAlertRow } from '../api/panelCache';
+import { listCurrentAlerts, listCachedIncidents, type CachedAlertRow } from '../api/panelCache';
 import IncidentsSection from '../components/IncidentsSection';
 import type { IncidentSummary } from '../api/types';
 import { useServerInvestigations } from '../hooks/useServerInvestigations';
@@ -22,32 +20,6 @@ import {
 } from '../utils/investigationBadges';
 import { buildEpisodes } from '../utils/alertEpisodes';
 import s from './AlertsPage.module.css';
-
-function toNum(v: unknown): number {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
-}
-
-function parseAlertRows(rows: Record<string, unknown>[]): CachedAlertRow[] {
-  return rows.map((r) => ({
-    service: String(r.svc ?? 'unknown'),
-    currRequests: toNum(r.curr_requests),
-    currErrors: toNum(r.curr_errors),
-    currErrorRate: toNum(r.curr_error_rate),
-    prevRequests: toNum(r.prev_requests),
-    prevErrors: toNum(r.prev_errors),
-    prevErrorRate: toNum(r.prev_error_rate),
-    alertId: String(r.alert_id ?? ''),
-    signalType: String(r.signal_type ?? 'none'),
-    isBad: r.is_bad === true || r.is_bad === 'true',
-    isPersistent: r.is_persistent === true || r.is_persistent === 'true',
-    alertStatus: String(r.alert_status ?? 'ok'),
-    consecutiveBad: toNum(r.consecutive_bad),
-    consecutiveGood: toNum(r.consecutive_good),
-    fireCount: toNum(r.fire_count),
-    transitionedTo: String(r.transitioned_to ?? ''),
-  }));
-}
 
 const STATUS_STYLE: Record<string, { label: string; color: TagColor }> = {
   ok: { label: 'OK', color: 'success' },
@@ -108,14 +80,9 @@ export default function AlertsPage() {
   const { phase, failures, retry, refresh } = usePageLoad(async ({ isCurrent }) => {
     // PRIMARY: the Active-alerts table. Paint this first. A failure
     // rejects the load and becomes the page error (ALERTS_ERROR_KEY).
-    const alertRows = await runQuery(
-      'dataset="$vt_results" | where jobName == "criblapm__home_alerts"',
-      '-1h', 'now', 500,
-    );
+    const alertRows = await listCurrentAlerts();
     if (!isCurrent()) return;
-    // Latest run only — $vt_results keeps two runs, and a service
-    // that flapped between them would render twice (stale status).
-    setAlerts(parseAlertRows(latestRunRows(alertRows)));
+    setAlerts(alertRows);
 
     // Incidents — the drill-in layer above alerts (P4.4). One cached
     // $vt_results read; best-effort, never blocks the alert tables.

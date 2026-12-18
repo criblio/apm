@@ -388,10 +388,24 @@ export function findTraces(params: FindTracesParams): string {
     | limit ${lim}`;
 }
 
-/**
- * Get all spans for a set of trace IDs. Used both for search result expansion
- * and the single-trace detail view.
- */
+export const reviewTraceLimit = 100;
+
+// Only these fields are needed for a waterfall. Keep resource payloads,
+// attributes and log records out of the agent's larger result.
+const waterfallFields = (opts?: QueryOpts) => `trace_id, span_id, parent_span_id, name, kind,
+              start_time_unix_nano, end_time_unix_nano,
+              status_code=${statusCodeExpr(opts)}, service_name=${svcExpr(opts)}`;
+
+/** This one fixed template is the only larger job the service review can
+ * request. The reviewer binds both placeholders from completed Search rows. */
+export function reviewTraceTemplate(dataset: string) {
+  return `dataset="${kqlDatasetId(dataset)}" | where trace_id == "{trace_id}" and isnotnull(start_time_unix_nano) and isnotnull(end_time_unix_nano)
+    | project ${waterfallFields()}
+    | extend priority=case(span_id == "{span_id}", 0, status_code == "2", 1, 2)
+    | sort by priority asc, start_time_unix_nano asc | limit ${reviewTraceLimit}`.replace(/\s+/g, ' ');
+}
+
+/** Get all spans for search result expansion and the single-trace detail view. */
 export function traceSpans(traceIds: string[], opts?: QueryOpts & { waterfallOnly?: boolean; focus?: { spanId: string; parentId?: string } }): string {
   if (traceIds.length === 0 || traceIds.length > 1_000) {
     throw new Error('traceSpans requires between 1 and 1000 trace IDs');
@@ -404,9 +418,7 @@ export function traceSpans(traceIds: string[], opts?: QueryOpts & { waterfallOnl
     ` : '';
     return `${spansBase()}
     | where trace_id in (${inList})
-    | project trace_id, span_id, parent_span_id, name, kind,
-              start_time_unix_nano, end_time_unix_nano,
-              status_code=${statusCodeExpr(opts)}, service_name=${svcExpr(opts)}
+    | project ${waterfallFields(opts)}
     ${rank}| sort by ${focus ? 'priority asc, ' : ''}start_time_unix_nano asc | limit 25`;
   }
   return `${spansBase()}

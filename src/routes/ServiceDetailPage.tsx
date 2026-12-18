@@ -29,7 +29,7 @@ import {
   getDependencies,
   getServiceMetricsBatch,
 } from '../api/search';
-import { runQuery } from '../api/cribl';
+import { serviceAlertStatus } from '../api/panelCache';
 import { useAlertHistory } from '../hooks/useAlertHistory';
 import { kqlStringLiteral } from '../api/kqlSafety';
 import { entityColor } from '@criblio/app-utils/viz';
@@ -717,7 +717,6 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
   // cadence and never launches a raw search from this timer.
   useEffect(() => {
     if (!serviceName) return;
-    const svcLiteral = kqlStringLiteral(serviceName);
     // No deps token: this effect does not re-run on a range change, so a
     // token captured here would go stale and drop every later poll's
     // report. Its own `cancelled` flag guards it instead.
@@ -727,16 +726,10 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
     const refreshAlertStatus = () => {
       if (pending || document.hidden) return;
       pending = true;
-      runQuery(
-        `dataset="$vt_results" | where jobName == "criblapm__home_alerts" and svc == ${svcLiteral} | sort by _time desc | limit 1 | project alert_status`,
-        '-1h', 'now', 1,
-      )
-        .then((rows) => {
+      serviceAlertStatus(serviceName)
+        .then((status) => {
           if (cancelled) return;
-          const status = String(rows[0]?.alert_status ?? 'ok');
-          if (['ok', 'pending', 'firing', 'resolving'].includes(status)) {
-            setAlertStatus(status as typeof alertStatus);
-          }
+          setAlertStatus(status);
           report('Alert status', null);
         })
         .catch((err: unknown) => {

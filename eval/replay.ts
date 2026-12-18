@@ -12,7 +12,7 @@ import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { maxRows, sources } from '../src/api/decisionInputs.js';
 import { alertEvaluator } from '../src/api/queries.js';
 import { compareDecisions } from '../backend/compare.js';
-import { previewQuery, replayHistory } from './alertReplay.js';
+import { historyCoverage, previewQuery, replayHistory } from './alertReplay.js';
 
 class UsageError extends Error {}
 
@@ -75,13 +75,16 @@ async function main() {
          or (record_kind == "incident" and producer == "${INCIDENT_GROUPER_PRODUCER}" and event_type == "attached")
     | project _time, record_kind, evaluation_id, alert_id, event_id, alert_event_id, incident_id, svc,
         signal_type, alert_status, is_bad, curr_requests, prev_requests, curr_error_rate, prev_error_rate,
-        error_ref_n, error_ref_errors, fire_count, consecutive_bad, consecutive_good, event_type
+        error_ref_n, error_ref_errors, fire_count, consecutive_bad, consecutive_good, event_type,
+        curr_errors, prev_errors, curr_p95_us, prev_p95_us, prev_status, prev_bad, prev_good,
+        prev_fire_count, prior_ref_n, prior_ref_errors, low_volume
     | limit 2001`, String(start), String(end), 2001);
   if (rows.length >= 2001) throw new UsageError('Result capped. Shorten the window.');
   const report = replayHistory(rows, settings.lowVolumeMode === true, focus);
-  console.log(JSON.stringify({ start, end, lowVolume: settings.lowVolumeMode === true, ...report }, null, 2));
+  const cycles = historyCoverage(rows, start, end, focus);
+  console.log(JSON.stringify({ start, end, lowVolume: settings.lowVolumeMode === true, cycles, ...report }, null, 2));
   const { skipped, different, matched, focusSteps, fires, singleLink } = report;
-  if (!matched || !focusSteps || different || skipped.invalid || skipped.gaps || skipped.insufficient ||
+  if (cycles.focused !== cycles.expected || !matched || !focusSteps || different || skipped.invalid || skipped.gaps || skipped.insufficient ||
       skipped.latency || singleLink !== fires) process.exitCode = 1;
 }
 

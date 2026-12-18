@@ -86,6 +86,45 @@ test('steady noise, spike, sustained change and recovery produce one episode', a
     alert_status: counters.status, error_ref_n: counters.pinned?.requests ?? 0 });
 });
 
+test('latency episodes survive a brief improvement, resolve once, and stop emitting quiet operations', async () => {
+  const { alertStateKql } = await import('@criblio/app-utils/alert-state');
+  const { ALERT_DEBOUNCE, healthSignalKql, operationLatencyKql } = await import('../src/api/queries');
+  const cycles = [300_000, 300_000, 80_000, 300_000, 80_000, 80_000, 80_000, 80_000];
+  // No dataset access or exports. The same measurements drive both rules.
+  let query = `print arm="service" | union (print arm="operation")
+    | extend prev_requests=1000.0, curr_requests=1000.0, prev_p95=10000.0,
+      prev_p95_us=10000.0, prev_op_requests=1000.0, error_bad=false, prev_status="ok",
+      prev_bad=0, prev_good=0, prev_fire_count=0, states="", transitions=""`;
+  for (const latency of cycles) {
+    query += `
+      | extend curr_p95=${latency}.0, curr_p95_us=${latency}.0
+      ${healthSignalKql}
+      | extend is_bad=iff(arm=="operation", ${operationLatencyKql}, is_bad)
+      ${alertStateKql(ALERT_DEBOUNCE)}
+      | extend states=strcat(states, iff(arm=="operation" and not(is_bad) and prev_status=="ok", "sparse", alert_status), "/"),
+               transitions=strcat(transitions, transitioned_to, "/")
+      | extend prev_status=alert_status, prev_bad=consecutive_bad, prev_good=consecutive_good,
+               prev_fire_count=fire_count`;
+  }
+  const rows = await runQuery(query + ' | project arm, states, transitions, fire_count | limit 2', '-1m', 'now', 2);
+  expect(rows).toHaveLength(2);
+  for (const kind of ['service', 'operation'] as const) {
+    let prior: Observation['prior'] = { status: 'ok', bad: 0, good: 0, fires: 0 };
+    let states = '', transitions = '';
+    for (const p95Us of cycles) {
+      const decision = evaluateAlert({ kind, lowVolume: false, prior,
+        current: { requests: 1000, errors: 0, p95Us }, reference: { requests: 1000, errors: 0, p95Us: 10_000 } });
+      states += (decision?.alert_status ?? 'sparse') + '/';
+      transitions += (!decision || decision.event_type === 'evaluated' ? '' : decision.event_type) + '/';
+      if (decision) prior = { status: decision.alert_status, bad: decision.consecutive_bad,
+        good: decision.consecutive_good, fires: decision.fire_count };
+    }
+    expect(transitions).toBe('/firing/////resolved//');
+    expect(prior).toMatchObject({ status: 'ok', fires: 1 });
+    expect(rows.find(r => r.arm === kind)).toMatchObject({ states, transitions, fire_count: 1 });
+  }
+});
+
 test('traffic, missing reference and latency gates agree with the writer on both alert arms', async () => {
   const { healthSignalKql, operationLatencyKql } = await import('../src/api/queries');
   const cases = [

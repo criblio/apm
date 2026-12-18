@@ -1,6 +1,7 @@
 import {
   promEdgeLatencyGauge, promEdgeReqErr, promOpLatencyGauge, promOpReqErr, promServiceLatencyGauge, promServiceReqErr,
 } from './metricNames';
+import type { MetricsQueryUi } from '@criblio/app-utils/agent-tools';
 
 export function seconds(time: string, now: number): number {
   if (/^\d{10}$/.test(time)) return Number(time);
@@ -25,12 +26,12 @@ export function serviceMetricPlan(service: string, earliest: string, latest: str
   // Read both windows at their actual endpoints with identical dimensions.
   const totals = [promOpReqErr(span + 's', service), promOpLatencyGauge(95, span + 's', service)];
   return {
-    current: { earliest, latest, step, queries: [
+    current: { earliest, latest, step, range: bucket, queries: [
       promOpReqErr(bucket, service), promOpLatencyGauge(95, bucket, service),
       promEdgeReqErr(bucket, service), promEdgeLatencyGauge(95, bucket, service),
     ] },
-    totals: { earliest, latest, queries: legacy ? [] : totals },
-    baseline: { earliest: previous, latest: earliest, queries: legacy ? [
+    totals: { earliest, latest, range: span + 's', queries: legacy ? [] : totals },
+    baseline: { earliest: previous, latest: earliest, range: span + 's', queries: legacy ? [
       promServiceReqErr(span + 's', service), promServiceLatencyGauge(95, span + 's', service),
     ] : totals },
   };
@@ -44,20 +45,61 @@ export function metricReads(plan: NonNullable<ReturnType<typeof serviceMetricPla
     })));
 }
 
-// ARE accepts a REST path. Assemble it once so the model doesn't have to
-// transcribe selectors, ranges and URL escapes for eight independent reads.
+// Copilot receives individual outcome rows. A missing failure series in
+// an otherwise complete count is easy to mistake for missing coverage.
+// Summarize only a canonical, unfiltered instant read over the exact
+// window. Never infer a zero from an absent operation or a trend bucket.
+export function operationTotals(ui: MetricsQueryUi) {
+  const { query, earliest, latest, rows } = ui;
+  if (ui.step != null || ui.error || !rows?.length || rows.length > 50 || query.length > 1500) return;
+  const label = /\{svc=("(?:[^"\\]|\\.)*")/.exec(query)?.[1];
+  if (!label) return;
+  let service: string;
+  try { service = JSON.parse(label); } catch { return; }
+  if (serviceMetricPlan(service, earliest, latest)?.totals.queries[0] !== query) return;
+  const groups = new Map<string, { ok?: number; error?: number }>();
+  for (const { operation, outcome, _value } of rows) {
+    if (typeof operation !== 'string' || !operation.trim() || operation.length > 200 ||
+        (outcome !== 'ok' && outcome !== 'error') || typeof _value !== 'number' ||
+        !Number.isSafeInteger(_value) || _value < 0) return;
+    const group = groups.get(operation) ?? {};
+    if (group[outcome] !== undefined) return;
+    group[outcome] = _value;
+    groups.set(operation, group);
+  }
+  const observations = [];
+  for (const [operation, group] of groups) {
+    const failures = group.error ?? 0;
+    const requests = (group.ok ?? 0) + failures;
+    if (!requests || !Number.isSafeInteger(requests)) return;
+    observations.push({ operation, failures, requests, failurePercent: 100 * failures / requests });
+  }
+  const result = JSON.stringify({ earliest, latest, observations });
+  if (result.length <= 2400) return result;
+}
+
+// Keep the whole tool argument object together. Reconstructing GET calls
+// from a list of paths lost the range on dependency latency in live ARE.
 // Use only the agent's documented parameters. The browser metrics transport
 // also includes a datasetId, which isn't part of the agent's contract.
-export function metricPaths(plan: NonNullable<ReturnType<typeof serviceMetricPlan>>) {
-  function group({ earliest, latest, queries, step }: {
-    earliest: string; latest: string; queries: string[]; step?: number;
+export function metricCalls(plan: NonNullable<ReturnType<typeof serviceMetricPlan>>) {
+  function group({ earliest, latest, queries, step, range }: {
+    earliest: string; latest: string; queries: string[]; step?: number; range: string;
   }) {
-    const paths = queries.map(query => {
-      const params = new URLSearchParams({ searchJobSource: 'metrics', query, earliest, latest });
+    const requiredRangeToken = '[' + range + ']';
+    const calls = queries.map(query => {
+      const params = new URLSearchParams({ searchJobSource: 'metrics', earliest, latest });
       if (step) params.set('step', String(step));
-      return '/m/default_search/search/query?' + params;
+      // Keep PromQL punctuation visible to ARE. Fully escaped functions
+      // led to copying avg_over_time without its required range vector.
+      // Only unescape the generated range. Keep URL delimiters encoded.
+      const selector = encodeURIComponent(query)
+        .replace(/%5B(\d+s)%5D(?=\)\)%20by%20\([^()]*\)$)/, '[$1]');
+      return { method: 'GET' as const, path: '/m/default_search/search/query?' + params + '&query=' + selector };
     });
-    return { earliest, latest, step, paths };
+    // An instant PromQL evaluation still needs a range vector inside
+    // *_over_time. Show the exact token next to each group for ARE.
+    return { earliest, latest, step, requiredRangeToken, calls };
   }
   return { current: group(plan.current), totals: group(plan.totals), baseline: group(plan.baseline) };
 }
