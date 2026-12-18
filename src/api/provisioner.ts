@@ -34,6 +34,8 @@ import { detachLegacyAlert } from './legacyAlert';
 import { ProvisionPlanError } from '@criblio/app-utils/provision-guard';
 import { getSearchCadence } from '@criblio/app-utils/cadence';
 import { alertView, desiredPolicy, usesBackendAlerts } from './alertAuthority';
+import { eventSearches } from './eventStorage';
+import { getEventDataset } from './eventDataset';
 import { sources } from './decisionInputs';
 
 export const APM_PROVISIONER_CONFIG: ProvisionerConfig = {
@@ -50,11 +52,20 @@ export const BACKEND_ALERT_CONFIG: ProvisionerConfig = {
 export async function planOnly(http: HttpClient) {
   // Snapshot the settings before the first await. Reading the installed
   // definition determines which writer to preserve, never which to enable.
+  const destination = getEventDataset();
   const definitions = getProvisioningPlan();
   const cadence = getSearchCadence();
   const policy = cadence === '5m' || cadence === '10m' ? desiredPolicy() : undefined;
   const current = await listProvisioned(http, CRIBLAPM_PREFIX, { requireComplete: true });
   const backend = usesBackendAlerts(current);
+  // A settings edit must never silently start an empty alert history.
+  for (const row of current) {
+    if (!eventSearches.includes(row.id)) continue;
+    const target = row.id === sources.alerts && backend
+      ? /^dataset="([^"]+)"/.exec(row.query ?? '')?.[1]
+      : /\| export tee=true to search "([^"]+)"\s*$/.exec(row.query ?? '')?.[1];
+    if (target && target !== destination) throw Error('Event destination changed. Restore the installed binding before provisioning. Migrate event history separately.');
+  }
   if (backend && !policy) throw Error('Backend alerts require a 5m or 10m cadence.');
   const plan = definitions.map(row => backend && policy && row.id === sources.alerts ? alertView(policy) : row);
   const validation = validateProvisionerPlan(APM_PROVISIONER_CONFIG, plan);
@@ -71,7 +82,7 @@ export async function reconcile(http: HttpClient) {
 
 /** A successful PATCH response alone doesn't establish what the scheduler
  * will run. Re-read the inventory once, without retrying any writes. */
-export async function verifySavedSearches(http: HttpClient) {
+export async function verifySavedSearches(http: HttpClient): Promise<{ label: string; ok: boolean; detail?: string }[]> {
   const label = 'Verify scheduled searches';
   try {
     const { actions } = await planOnly(http);

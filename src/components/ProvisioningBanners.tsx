@@ -7,6 +7,7 @@ import {
   type ProvisioningBannerSource,
 } from '@criblio/app-utils/provisioning-banner';
 import { createBrowserHttpClient } from '@criblio/app-utils/provisioner';
+import { getEventDataset } from '../api/eventDataset';
 import { useDataset } from '@criblio/app-utils/dataset';
 import { useStore } from '@criblio/app-utils/store';
 import { settingsReady } from '../api/appSettings';
@@ -51,7 +52,7 @@ export default function ProvisioningBanners() {
         },
         async () => {
           const status = await getDatasetStatus(http);
-          if (status.kind === 'lake' && (location.pathname === '/alerts' || location.pathname.startsWith('/incident/'))) {
+          if (status.kind === 'lake' && getEventDataset() === dataset && (location.pathname === '/alerts' || location.pathname.startsWith('/incident/'))) {
             return { id: 'lake-events', tone: 'warning', title: 'Event history unavailable', body: status.detail };
           }
           if (status.kind !== 'managed') return null;

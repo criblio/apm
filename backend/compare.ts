@@ -1,6 +1,7 @@
 import { ALERT_STATUSES } from '@criblio/app-utils/alert-state';
 import { runStartedMs } from '@criblio/app-utils/vt-results';
 import { maxRows, sources } from '../src/api/decisionInputs.js';
+import { evaluationBucket } from '../src/api/decisionPolicy.js';
 import { correlateFire, evaluateAlert, foldIncident, type MemberState, type Observation } from './decisions.js';
 
 type Row = Record<string, unknown>;
@@ -192,6 +193,9 @@ export function compareDecisions(rows: Row[], now: number) {
       connect(child, parent);
     }
   }
+  // The read-only view runs a minute after the backend and can start late.
+  // Bind the firing, job and event key to the same five-minute evaluation.
+  const bucket = evaluationBucket(evaluation.at);
   for (const fire of fires) {
     const matches = attachments?.rows.filter(r => r.event_type === 'attached' && r.alert_event_id === fire.event_id);
     if (!prior || !attachments || attachments.at <= evaluation.at || matches?.length !== 1) {
@@ -201,7 +205,8 @@ export function compareDecisions(rows: Row[], now: number) {
     const adjacent = edges && (neighbors.get(text(fire.svc)) ?? new Set<string>());
     const at = numeric(fire.source_time);
     const expected = correlateFire(text(fire.svc), at, attachments.at / 1000, prior, adjacent);
-    if (!expected || at > attachments.at / 1000 || at < evaluation.at / 1000 - 60) correlation.unknown++;
+    if (!expected || at > attachments.at / 1000 || evaluationBucket(at * 1000) !== bucket ||
+        evaluationId !== 'criblapm-eval:' + bucket) correlation.unknown++;
     else if (expected !== text(matches[0].incident_id)) correlation.different++;
     else {
       correlation.matched++;

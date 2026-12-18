@@ -5,14 +5,15 @@ import {
   alertTransitionCanaryStep,
 } from '../src/api/alertTransitionCanary';
 
-const DATASET = 'otel';
+import { loadEventStorage } from './helpers/eventStorage';
 
 test('live alert fault traversal emits exactly one firing and one resolved event across retries', async () => {
   test.setTimeout(5 * 60_000);
+  const dataset = await loadEventStorage();
   const canaryId = `stopship_${Date.now()}`;
 
   async function readSummary(): Promise<Record<string, unknown>> {
-    const rows = await runQuery(alertTransitionCanaryRead(canaryId, DATASET), '-15m', 'now', 10);
+    const rows = await runQuery(alertTransitionCanaryRead(canaryId, dataset), '-15m', 'now', 10);
     return rows[0] ?? {};
   }
 
@@ -36,12 +37,12 @@ test('live alert fault traversal emits exactly one firing and one resolved event
 
   for (let index = 0; index < steps.length; index += 1) {
     const step = steps[index];
-    await runQuery(alertTransitionCanaryStep(canaryId, step.id, step.bad, DATASET), '-1m', 'now', 10);
+    await runQuery(alertTransitionCanaryStep(canaryId, step.id, step.bad, dataset), '-1m', 'now', 10);
     await waitForEvaluations(index + 1);
 
     // Replay the exact evaluation. A reader-side dedup would still leave two
     // durable rows; the producer must suppress this send altogether.
-    await runQuery(alertTransitionCanaryStep(canaryId, step.id, step.bad, DATASET), '-1m', 'now', 10);
+    await runQuery(alertTransitionCanaryStep(canaryId, step.id, step.bad, dataset), '-1m', 'now', 10);
     const afterRetry = await waitForEvaluations(index + 1);
     expect(Number(afterRetry.rows ?? 0)).toBe(index + 1);
     expect(Number(afterRetry.event_ids ?? 0)).toBe(index + 1);

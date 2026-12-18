@@ -91,6 +91,11 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   through a preference, a schedule body or a normal upgrade. Only read
   job IDs returned to this evaluation. Keep incident grouping and writes
   in Search. The comparison endpoint must remain read-only in both modes.
+- Keep [APM event storage](docs/development.md#apm-event-storage) separate
+  from OpenTelemetry. Use `getEventDataset()` for generated events, including
+  deduplication, incident actions, canaries and replay. Keep span/log queries
+  on `getCurrentDataset()`. Preserve the original destination on upgrade.
+  Creation is an operator setup step. Keep it out of hooks and schedules.
 - KV is shared within the app. Namespace personal preferences with the
   member ID. Read text, validate parsed data and finish hydration before
   saving defaults. Distinguish missing keys from failed reads. Write each

@@ -33,6 +33,20 @@ async function readState(http: HttpClient, job: Job) {
   return rows;
 }
 
+/** Read the latest app-owned fold without changing ownership or restarting it.
+ * Only return a fingerprint in memory. Never log membership details. */
+export async function installedMembership(http: HttpClient, installation: string, expectedQuery: string) {
+  const job = await latest(http);
+  const interval = parseInt(getSearchCadence(), 10) * 60_000;
+  if (!job || !installation || job.appOwner?.appId !== 'apm' ||
+      job.appOwner.installationId !== installation || job.query !== expectedQuery ||
+      !Number.isFinite(interval) || Date.now() - job.timeCreated > interval * 2) {
+    throw Error('Check the current incident schedule and ownership.');
+  }
+  const rows = await readState(http, job);
+  return { snapshot: membershipSnapshot(rows), hours: recoveryHours(rows), members: rows.length };
+}
+
 // A confirmed CLI operation only. Keep the original snapshot in memory.
 // The app never has authority to remove a search or change its definition.
 export async function prepareRecovery(http: HttpClient, installation: string, creator: string) {

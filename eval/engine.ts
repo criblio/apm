@@ -1,4 +1,4 @@
-import { getCurrentDataset } from '@criblio/app-utils/backend-state';
+import { getEventDataset } from '../src/api/eventDataset.js';
 import type { Page } from 'playwright-core';
 import { checkEvidence, checkMap, navItem, openFaultService, openMetric, selectFaultWindow, servicesTable } from './surfaces.js';
 import { errorEvidence, incidentFor } from './serviceCells.js';
@@ -59,7 +59,7 @@ async function closeOpenIncidents(isolation: Isolation): Promise<void> {
         author: 'agent',
         status: 'closed',
       },
-      getCurrentDataset(),
+      getEventDataset(),
     );
     await runQuery(kql, '-1m', 'now', 5);
     closed++;

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { setCurrentDataset } from '@criblio/app-utils/dataset';
+import { loadEventStorage } from './helpers/eventStorage';
 import { runQuery } from './helpers/apmApp';
 import * as Q from '../src/api/queries';
 
@@ -8,13 +8,13 @@ test('live Cribl accepts the evaluator and consumers and the scheduler commits u
   // Run the two short readers before starting the seven-day history scan.
   const timeout = 5 * 60_000;
   test.setTimeout(timeout * 3 + 180_000);
-  setCurrentDataset('otel');
+  const destination = await loadEventStorage();
 
   // A concurrent CI export and scheduled run can each observe the same
   // prior state. Only the installed scheduler may commit production rows.
   // Exercise all of the candidate KQL through the final projection.
   const evaluator = Q.alertEvaluator();
-  const commit = '| export tee=true to search "otel"';
+  const commit = '| export tee=true to search "' + destination + '"';
   expect(evaluator.endsWith(commit)).toBe(true);
   const preview = evaluator.slice(0, -commit.length);
   expect(preview).not.toMatch(/\|\s*(export|send)\b/i);
@@ -39,7 +39,7 @@ test('live Cribl accepts the evaluator and consumers and the scheduler commits u
   // columns. Retried jobs can leave $vt_results empty, and an older
   // release's events cannot verify the installed scheduled writer.
   const durable = await runQuery(
-    `dataset="otel"
+    `dataset="${destination}"
       | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert"
       | where producer == "criblapm__home_alerts" and record_kind == "evaluation"
       | where tolong(schema_version) == 1

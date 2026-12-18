@@ -1,5 +1,10 @@
 import type { AlertDebounce } from '@criblio/app-utils/alert-state';
 
+/** Epoch seconds matching Search bin(now(), 5m), including on a ten-minute cadence. */
+export function evaluationBucket(ms: number) {
+  return Math.floor(ms / 300_000) * 300;
+}
+
 // Shared by the KQL writer and the independent TypeScript evaluation.
 export const health = {
   trafficFloor: 50, trafficRatio: 0.5, latencyRatio: 3,

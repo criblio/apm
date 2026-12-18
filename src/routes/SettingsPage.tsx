@@ -3,7 +3,12 @@ import { Button, Switch } from '@capra/core';
 import { useStore } from '@criblio/app-utils/store';
 import StatusBanner from '../components/StatusBanner';
 import ProvisioningPanel from '@criblio/app-utils/provisioning-panel';
-import { APM_PROVISIONER_CONFIG, BACKEND_ALERT_CONFIG, verifySavedSearches } from '../api/provisioner';
+import {
+  APM_PROVISIONER_CONFIG, BACKEND_ALERT_CONFIG, createBrowserHttpClient, planOnly, verifySavedSearches,
+} from '../api/provisioner';
+import { inspectEventStorage } from '../api/eventStorage';
+import EventStorage from './EventStorage';
+import { eventDatasetStore } from '../api/eventDataset';
 import DatasetProvisioningPanel from '../components/DatasetProvisioningPanel';
 import MetricsBackfillPanel from '../components/MetricsBackfillPanel';
 import SettingsSetupStatus from './SettingsSetupStatus';
@@ -31,10 +36,8 @@ const DATASET_SUGGESTIONS = [
   'main',
   'default_events',
   'default_logs',
-  'default_metrics',
   'default_spans',
   'cribl_logs',
-  'cribl_metrics',
 ];
 
 const DATASET_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
@@ -103,8 +106,13 @@ export default function SettingsPage() {
   const [draft, setDraft] = useState<string>(currentDataset);
   const [legacyAlert, setLegacyAlert] = useState<boolean | null>(null);
   const [backendAlerts, setBackendAlerts] = useState(false);
+  const configuredEvents = useStore(eventDatasetStore);
+  const [fresh, setFresh] = useState(false);
+  const [verifiedEvents, setVerifiedEvents] = useState<string>();
+  const storageReady = configuredEvents ? verifiedEvents === configuredEvents : !fresh;
   const incompatibleCadence = backendAlerts && currentCadence !== '5m' && currentCadence !== '10m';
-  const onPlan = useCallback((legacy: boolean, backend: boolean) => {
+  const onPlan = useCallback((legacy: boolean, backend: boolean, empty: boolean) => {
+    setFresh(empty);
     setLegacyAlert(legacy);
     setBackendAlerts(backend);
   }, []);
@@ -169,7 +177,18 @@ export default function SettingsPage() {
     setError(null);
     setFlash(null);
     try {
-      await saveAppSettings({ dataset: trimmed });
+      // Keep an existing writer on its original destination when changing
+      // telemetry. A fresh setup chooses its event dataset separately.
+      const pin = !fresh && !configuredEvents ? currentDataset : undefined;
+      const http = createBrowserHttpClient();
+      const latest = await loadAppSettings();
+      if ((latest.dataset ?? 'otel') !== currentDataset || latest.eventDataset !== configuredEvents ||
+          ((await planOnly(http)).current.length === 0) !== fresh) {
+        throw Error('Storage settings or installed searches changed. Reload before saving.');
+      }
+      if (pin || configuredEvents) await inspectEventStorage(http, trimmed, pin ?? configuredEvents);
+      await saveAppSettings({ dataset: trimmed, ...(pin && { eventDataset: pin }) });
+      if (pin) eventDatasetStore.set(pin);
       // Switching datasets remounts this page and invalidates the preview.
       setCurrentDataset(trimmed);
     } catch (err) {
@@ -240,10 +259,57 @@ export default function SettingsPage() {
 
   const cadenceInfo = CADENCE_OPTIONS.find((o) => o.value === currentCadence);
 
+  const firstRun = ready && legacyAlert === false && fresh && !configuredEvents;
+  const datasetField = <>
+    <div className={s.field}>
+      <label className={s.label} htmlFor="dataset-input">
+        Dataset name
+      </label>
+      <input
+        id="dataset-input"
+        disabled={saving} maxLength={128}
+        className={s.input}
+        type="text"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        placeholder="otel"
+        spellCheck={false}
+        autoCapitalize="none"
+        autoComplete="off"
+        list="dataset-suggestions"
+      />
+      <datalist id="dataset-suggestions">
+        {DATASET_SUGGESTIONS.map((d) => (
+          <option key={d} value={d} />
+        ))}
+      </datalist>
+      {!valid && trimmed.length > 0 && (
+        <div className={s.fieldHelp} style={{ color: 'var(--cds-color-danger)' }}>
+          Only letters, numbers, underscore, and hyphen are allowed.
+        </div>
+      )}
+    </div>
+
+    <div className={s.suggestions}>
+      {DATASET_SUGGESTIONS.map((d) => (
+        <button
+          key={d}
+          type="button"
+          className={`${s.suggestion} ${draft === d ? s.suggestionActive : ''}`}
+          disabled={saving} onClick={() => setDraft(d)}
+        >
+          {d}
+        </button>
+      ))}
+    </div>
+  </>;
+
   const navGroups: readonly NavGroup[] = [
     {
       title: 'Setup',
       items: [
+        ...(firstRun ? [{ id: 'dataset', label: 'Telemetry dataset' }] : []),
+        { id: 'event-storage', label: 'APM event storage' },
         { id: 'provisioning', label: 'Provisioning' },
         { id: 'ownership', label: 'Search ownership' },
         { id: 'dataset-acceleration', label: 'Dataset acceleration' },
@@ -253,7 +319,7 @@ export default function SettingsPage() {
     {
       title: 'Workspace',
       items: [
-        { id: 'dataset', label: 'Dataset' },
+        ...(!firstRun ? [{ id: 'dataset', label: 'Dataset' }] : []),
         { id: 'cadence', label: 'Detection cadence' },
         { id: 'low-volume', label: 'Low-volume mode' },
       ],
@@ -290,7 +356,7 @@ export default function SettingsPage() {
         </StatusBanner>
       )}
 
-      {ready && <SettingsSetupStatus onPlan={onPlan} />}
+      {ready && <SettingsSetupStatus key={configuredEvents} onPlan={onPlan} storageReady={storageReady} />}
 
       <div className={s.layout}>
         <aside className={s.navCol}>
@@ -301,8 +367,20 @@ export default function SettingsPage() {
           {/* ── Setup ────────────────────────────────────────── */}
           <h2 className={s.groupHeading}>Setup</h2>
           <p className={s.groupHelp}>
-            Review scheduled searches for <code>{currentDataset}</code>, check dataset compatibility and configure investigations.
+            {firstRun ? 'Choose your telemetry source. APM sets up event storage before you provision scheduled searches.'
+              : <>Review scheduled searches for <code>{currentDataset}</code>, check dataset compatibility and configure investigations.</>}
           </p>
+
+          {firstRun && <div id="dataset" className={s.card}>
+            <h2 className={s.sectionTitle}>Telemetry dataset</h2>
+            <p className={s.sectionHelp}>Choose the existing dataset with your OpenTelemetry spans and logs.
+              APM saves this choice when you confirm event storage.</p>
+            {datasetField}
+          </div>}
+          {ready && legacyAlert !== null && <EventStorage
+            key={JSON.stringify([currentDataset, configuredEvents, fresh, firstRun && trimmed])}
+            telemetry={firstRun ? (valid ? trimmed : '') : currentDataset} current={currentDataset}
+            configured={configuredEvents} fresh={fresh} onVerified={setVerifiedEvents} saving={saving} onSaving={setSaving} />}
 
           <div id="provisioning" className={s.card}>
             {legacyAlert === true && <StatusBanner kind="error">
@@ -314,8 +392,9 @@ export default function SettingsPage() {
             {incompatibleCadence && <StatusBanner kind="error">
               Choose a 5 or 10 minute cadence before provisioning backend alerts.
             </StatusBanner>}
-            {ready && legacyAlert === false && !incompatibleCadence && <ProvisioningPanel
-              key={JSON.stringify([currentDataset, currentCadence, currentStreamFilter, currentLowVolume, backendAlerts])}
+            {!storageReady && <p>Verify APM event storage before provisioning scheduled searches.</p>}
+            {ready && storageReady && legacyAlert === false && !incompatibleCadence && <ProvisioningPanel
+              key={JSON.stringify([currentDataset, configuredEvents, currentCadence, currentStreamFilter, currentLowVolume, backendAlerts])}
               config={backendAlerts ? BACKEND_ALERT_CONFIG : APM_PROVISIONER_CONFIG}
               afterReconcile={verifySavedSearches}
               helpText={
@@ -335,7 +414,7 @@ export default function SettingsPage() {
             />}
           </div>
 
-          {legacyAlert === false && !settingsLoadError && <SearchOwnership />}
+          {storageReady && legacyAlert === false && !settingsLoadError && <SearchOwnership />}
 
           <div id="dataset-acceleration" className={s.card}>
             {ready && <DatasetProvisioningPanel />}
@@ -356,12 +435,14 @@ export default function SettingsPage() {
             alerts get delivered.
           </p>
 
-          <div id="dataset" className={s.card}>
+          {!firstRun && <div id="dataset" className={s.card}>
         <h2 className={s.sectionTitle}>Dataset</h2>
         <p className={s.sectionHelp}>
           Select the Search dataset containing OpenTelemetry spans and logs.
           Cribl Metrics uses the separate <code>metrics</code> dataset.
-          After saving, review the scheduled searches in Setup.
+          {legacyAlert !== null && (!fresh || configuredEvents) && <>
+            {' '}Saving keeps APM event history on <code>{configuredEvents ?? currentDataset}</code>.
+          </>} After saving, review the scheduled searches in Setup.
         </p>
 
         <div className={s.currentRow}>
@@ -369,53 +450,14 @@ export default function SettingsPage() {
           <span className={s.currentValue}>{currentDataset}</span>
         </div>
 
-        <div className={s.field}>
-          <label className={s.label} htmlFor="dataset-input">
-            Dataset name
-          </label>
-          <input
-            id="dataset-input"
-            className={s.input}
-            type="text"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="otel"
-            spellCheck={false}
-            autoCapitalize="none"
-            autoComplete="off"
-            list="dataset-suggestions"
-          />
-          <datalist id="dataset-suggestions">
-            {DATASET_SUGGESTIONS.map((d) => (
-              <option key={d} value={d} />
-            ))}
-          </datalist>
-          {!valid && trimmed.length > 0 && (
-            <div className={s.fieldHelp} style={{ color: 'var(--cds-color-danger)' }}>
-              Only letters, numbers, underscore, and hyphen are allowed.
-            </div>
-          )}
-        </div>
-
-        <div className={s.suggestions}>
-          {DATASET_SUGGESTIONS.map((d) => (
-            <button
-              key={d}
-              type="button"
-              className={`${s.suggestion} ${draft === d ? s.suggestionActive : ''}`}
-              onClick={() => setDraft(d)}
-            >
-              {d}
-            </button>
-          ))}
-        </div>
+        {datasetField}
 
         <div className={s.actions}>
           <button
             type="button"
             className={s.primaryBtn}
             onClick={handleSave}
-            disabled={!ready || !dirty || !valid || saving}
+            disabled={!ready || legacyAlert === null || !dirty || !valid || saving}
           >
             {saving ? 'Saving…' : 'Save'}
           </button>
@@ -429,7 +471,7 @@ export default function SettingsPage() {
           </button>
           {flash && <span className={s.successFlash}>{flash}</span>}
         </div>
-      </div>
+      </div>}
 
       <div id="cadence" className={s.card}>
         <h2 className={s.sectionTitle}>Detection cadence</h2>

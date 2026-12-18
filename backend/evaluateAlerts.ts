@@ -6,7 +6,8 @@ import { maxRows, sources } from '../src/api/decisionInputs.js';
 import { getHandoffPlan, ownership, prerequisites, type SearchRow } from '../src/api/handoffPlan.js';
 import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { alertObservations } from '../src/api/queries.js';
-import { decideBatch, evaluationBucket } from './alertBatch.js';
+import { decideBatch } from './alertBatch.js';
+import { evaluationBucket } from '../src/api/decisionPolicy.js';
 import { batchQuery, checkBatch } from './alertTransport.js';
 
 const root = '/api/v1/m/default_search/search/';
@@ -85,7 +86,7 @@ async function evaluate(installationId: string, preview: boolean, progress: Prog
   // Snapshot all generated KQL synchronously. Another invocation can change
   // module stores across awaits. No app settings or request fields select KQL.
   progress.stage = 'inputs';
-  configureProvisioning({ dataset: policy.dataset, searchCadence: policy.cadence, lowVolumeMode: policy.lowVolume });
+  configureProvisioning({ dataset: policy.dataset, eventDataset: policy.eventDataset, searchCadence: policy.cadence, lowVolumeMode: policy.lowVolume });
   const inputs = alertObservations();
   const plan = getHandoffPlan();
   for (const id of prerequisites(sources.alerts)) {
@@ -98,7 +99,7 @@ async function evaluate(installationId: string, preview: boolean, progress: Prog
   const { events, ...counts } = decideBatch(rows, bucket, policy, preview);
   if (!events.length) return { state: counts.retries ? 'already-evaluated' : 'no-baseline', ...counts };
   progress.stage = 'serialize';
-  const query = batchQuery(policy.dataset, events, !preview);
+  const query = batchQuery(policy.eventDataset ?? policy.dataset, events, !preview);
   if (!preview) {
     progress.stage = 'recheck';
     const latest = await saved(sources.alerts);

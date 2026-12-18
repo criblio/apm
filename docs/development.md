@@ -104,6 +104,83 @@ installs the archive and reconciles searches. Confirm the intended
 workspace before running it. Preview reconciliation with
 `npm run provision -- --dry`. Keep CLI credentials out of the iframe.
 
+## APM event storage
+
+| Data | Destination |
+| --- | --- |
+| OTel spans and logs | The Search dataset in `settings/app.dataset`, default `otel`. It can point at Cribl Lake through federated Search. |
+| Cribl Metrics and span-derived time series | The engine-managed `metrics` dataset. |
+| Alert observations, transitions, incident actions, investigation links, deployments and validation events | A Search log dataset, `settings/app.eventDataset`. First installs use `apm_events`. |
+| Scheduled result snapshots and membership projections | Existing `$vt_results` and Search lookups. |
+| Settings and preferences | App-scoped KV. Agent sessions stay with the agent runtime. |
+
+### First install
+
+On a fresh install open **Configuration → Setup → Telemetry dataset**.
+Enter the existing source even if the suggested `otel` dataset is missing.
+In **APM event storage**, confirm both names. APM creates the event dataset
+through Search and verifies its placement before saving both names together
+in `settings/app`. Review reuse if an interrupted attempt already created
+the dataset. Then preview and apply the scheduled searches.
+[First-run verification](sessions/2026-12-18-event-migration.md#first-run-setup)
+covers an empty workspace and a lost response. Creating a dataset
+can incur charges. Check access for operators and readers, and review retention
+in Search before writing events. Keep at least seven days for incident
+recovery, plus the history you want to query. APM requests 30 days on
+creation and configures the accepted timestamp range from 30 days ago to
+one day ahead. Existing datasets keep their own retention. See [Search datasets](https://docs.cribl.io/search/create-search-datasets/)
+and the [Search API](https://docs.cribl.io/cribl-as-code/api-reference/control-plane/cribl-search/).
+
+The equivalent CLI preview is `npm run provision -- --dry`. A normal
+`npm run provision` (also run by deploy) creates storage for an empty
+installation with no saved settings and an existing `otel` source. For a
+different source the operator can preview with
+`npm run provision -- --dry --first-install --telemetry lake_spans`
+and repeat without `--dry` to provision. Replace `lake_spans` with the
+actual telemetry ID. This option cannot redirect an installed source.
+If a new installation already has
+settings or a previous setup created the dataset, check that there are no
+existing APM searches or history to preserve. Preview with
+`npm run provision -- --dry --first-install` and explicitly apply with
+`npm run provision -- --first-install`. This also provisions searches and
+runs the usual canaries and metrics backfill. Never use that flag to migrate
+an existing installation.
+
+The signed-in operator or CLI identity needs Search metadata access,
+including GET on `/m/default_search/search/local_search/engines/{id}`, and POST
+on `/m/default_search/search/datasets` to create storage. These are not
+new app-wide grants. Use the operator CLI if Strict mode blocks setup.
+No hook, scheduled function or page load creates a dataset.
+
+Setup checks the complete visible inventory and probes the three writer
+IDs before creation or reuse. Setup resolves the engine of `metrics`
+and checks that engine by ID. The Leader requires `engine` and
+`retentionPeriod` in the create request. APM reads back the resulting
+engine, provider, log type, ID, retention and description before saving
+the binding. Never repurpose another team's
+dataset. If creation is ambiguous, check Search before retrying. An existing
+dataset must have the expected APM description and placement for first-install
+reuse. A missing configured dataset stops provisioning. Recover it before
+continuing. Removing APM or its searches does not remove the event dataset.
+
+### Upgrades and migration boundary
+
+A missing `eventDataset` preserves existing query text and the original event
+destination. When moving telemetry from a compatible Search log dataset to
+Lake in Configuration, APM pins history to that original dataset. Reconcile
+the searches after the edit. Review the source and destination in the dry
+run. The active backend takes both from the exact app-owned alert definition,
+so changing shared KV alone cannot redirect its exports.
+
+Upgrading does not move history. A legacy installation already pointing at
+Lake with no writable history needs separate operator review. Do not edit
+KV to switch destinations. The [operator staging workflow](sessions/2026-12-18-event-migration.md)
+prepares storage and verifies bounded windows independently of activation.
+Only the explicit operator switch changes the six definitions and the
+shared binding. It checks historical coverage, recent event fingerprints,
+cold incident recovery and a quiet interval. Keep both datasets through
+post-switch verification. See the [original design](sessions/2026-12-18-event-storage.md).
+
 ## Review saved-search ownership
 
 Run `npm run provision:ownership` using the same credentials as the provisioning
