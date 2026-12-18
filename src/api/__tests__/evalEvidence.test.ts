@@ -4,7 +4,7 @@ import { nativeMetrics, type nodeCatalog } from '../../../eval/nativeMetrics';
 import { risingTrend } from '../../../eval/scenarios/leakFingerprint';
 import { incidentKqlChecks } from '../../../eval/incidentChecks';
 import payment from '../../../eval/scenarios/paymentUnreachable';
-import { lateAlertChecks } from '../../../eval/engine';
+import { groupSurfaceChecks, lateAlertChecks } from '../../../eval/engine';
 import type { ScenarioDeclaration } from '../../../eval/types';
 
 it('rejects an Investigator conclusion that simply repeats the scenario prompt', () => {
@@ -14,6 +14,17 @@ it('rejects an Investigator conclusion that simply repeats the scenario prompt',
     if (!investigator) continue;
     expect(investigator.prompt, name).not.toMatch(new RegExp(investigator.expectedRootCausePattern, 'i'));
   }
+});
+
+it('keeps one catalog drill-down and preserves all requested checks in each view', () => {
+  const check = payment.surfaceChecks[0];
+  const input = (['overview', 'services', 'errors', 'serviceErrors', 'serviceDetail', 'alerts', 'serviceDetail'] as const)
+    .map((page, i) => ({ ...check, page, surface: String(i) }));
+  const groups = groupSurfaceChecks(input);
+  expect([...groups.keys()]).toEqual(['overview', 'services', 'serviceDetail', 'serviceErrors', 'errors', 'alerts']);
+  expect(groups.get('serviceDetail')).toEqual([input[4], input[6]]);
+  expect([...groups.values()].flat()).toHaveLength(input.length);
+  expect([...groupSurfaceChecks([input[3]]).keys()]).toEqual(['serviceErrors']);
 });
 
 it('rechecks only early alert misses once the matching transition exists', () => {

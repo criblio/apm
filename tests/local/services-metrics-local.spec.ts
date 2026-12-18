@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { installPreviewBase } from '../helpers/apmApp';
 import { activeAlertFor, incidentFor, issueFor, serviceCell } from '../../eval/serviceCells';
-import { checkEvidence, checkHealth, checkMetric, checkServiceRow, openMetric, openService, servicesTable } from '../../eval/surfaces';
+import { checkEvidence, checkHealth, checkMetric, checkServiceRow, openFaultService, openMetric, openService, servicesTable } from '../../eval/surfaces';
 
 const trace = 'b'.repeat(32);
 async function fixture(page: Page) {
@@ -152,6 +152,26 @@ function countHistory(jobs: Map<string, string>) {
     badge: queries.filter(q => q.includes('criblapm__home_alerts') && q.includes('project alert_status')).length,
   };
 }
+
+test('fault checks reuse only the 15-minute catalog and can also start from another page', async ({ page }) => {
+  await fixture(page);
+  await page.goto('/configuration');
+  await servicesTable(page, true);
+  let opens = 0;
+  const reopen = async () => {
+    opens++;
+    await page.goto('/configuration');
+  };
+  await openFaultService(page, 'checkout', reopen);
+  expect(opens).toBe(0);
+  await openFaultService(page, 'inventory', reopen);
+  expect(opens).toBe(1);
+  await page.goto('/services?range=-6h');
+  await expect(page.getByRole('table', { name: 'Service health' })).toBeVisible();
+  await openFaultService(page, 'checkout', reopen);
+  expect(opens).toBe(2);
+  await expect(page.getByRole('button', { name: 'Last 15 minutes', exact: true })).toBeVisible();
+});
 
 test('service badge polls independently of saved alert history and preserves rows on failure', async ({ page }) => {
   await page.clock.install();
