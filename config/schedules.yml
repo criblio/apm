@@ -2,5 +2,9 @@
 apmLifecycle:
   endpoint: lifecycleStatus
   cronSchedule: '*/15 * * * *'
-# compareDecisions remains manual. The app cannot read operator-owned
-# private results. Do not schedule repeated 403s or publish results implicitly.
+# The exact app-owned read-only view gates evaluation. Legacy installations
+# keep the scheduled Search writer. compareDecisions stays manual.
+apmAlerts:
+  endpoint: evaluateAlerts
+  cronSchedule: '1-59/5 * * * *'
+  bodyExpression: '{ action: "evaluate" }'

@@ -3,7 +3,7 @@ import { Button, Switch } from '@capra/core';
 import { useStore } from '@criblio/app-utils/store';
 import StatusBanner from '../components/StatusBanner';
 import ProvisioningPanel from '@criblio/app-utils/provisioning-panel';
-import { APM_PROVISIONER_CONFIG, verifySavedSearches } from '../api/provisioner';
+import { APM_PROVISIONER_CONFIG, BACKEND_ALERT_CONFIG, verifySavedSearches } from '../api/provisioner';
 import DatasetProvisioningPanel from '../components/DatasetProvisioningPanel';
 import MetricsBackfillPanel from '../components/MetricsBackfillPanel';
 import SettingsSetupStatus from './SettingsSetupStatus';
@@ -102,6 +102,12 @@ export default function SettingsPage() {
   const currentCadence = useSearchCadence();
   const [draft, setDraft] = useState<string>(currentDataset);
   const [legacyAlert, setLegacyAlert] = useState<boolean | null>(null);
+  const [backendAlerts, setBackendAlerts] = useState(false);
+  const incompatibleCadence = backendAlerts && currentCadence !== '5m' && currentCadence !== '10m';
+  const onPlan = useCallback((legacy: boolean, backend: boolean) => {
+    setLegacyAlert(legacy);
+    setBackendAlerts(backend);
+  }, []);
   const [saving, setSaving] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -284,7 +290,7 @@ export default function SettingsPage() {
         </StatusBanner>
       )}
 
-      {ready && <SettingsSetupStatus onPlan={setLegacyAlert} />}
+      {ready && <SettingsSetupStatus onPlan={onPlan} />}
 
       <div className={s.layout}>
         <aside className={s.navCol}>
@@ -304,9 +310,13 @@ export default function SettingsPage() {
               <code> npm run provision -- --dry </code> and review the upgrade before applying it.
             </StatusBanner>}
             {legacyAlert === null && <p>Waiting for a verified scheduled search inventory.</p>}
-            {ready && legacyAlert === false && <ProvisioningPanel
-              key={JSON.stringify([currentDataset, currentCadence, currentStreamFilter, currentLowVolume])}
-              config={APM_PROVISIONER_CONFIG}
+            {backendAlerts && <p>Backend functions evaluate alerts. Search publishes the results.</p>}
+            {incompatibleCadence && <StatusBanner kind="error">
+              Choose a 5 or 10 minute cadence before provisioning backend alerts.
+            </StatusBanner>}
+            {ready && legacyAlert === false && !incompatibleCadence && <ProvisioningPanel
+              key={JSON.stringify([currentDataset, currentCadence, currentStreamFilter, currentLowVolume, backendAlerts])}
+              config={backendAlerts ? BACKEND_ALERT_CONFIG : APM_PROVISIONER_CONFIG}
               afterReconcile={verifySavedSearches}
               helpText={
                 <>

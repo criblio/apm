@@ -18,7 +18,7 @@ export {
   INCIDENT_ADJACENCY_WINDOW_MIN, INCIDENT_RESOLVE_DEBOUNCE_MIN,
 } from './decisionPolicy';
 import { streamFilterKqlClause, streamFilterSpanKqlClause } from './streamFilter';
-import { errorBaselineKql } from './errorBaseline';
+import { errorBaselineKql, pinnedReferenceKql } from './errorBaseline';
 import { attributeExpr, PROBE_OPERATION_PATTERN, semanticExpr } from './telemetry';
 import { getLowVolumeMode } from './lowVolumeMode';
 import { controllers } from './kubernetes';
@@ -641,15 +641,18 @@ function priorAlertStateJoin(health = false): string {
  * per-operation latency arm once carried a bad-only copy and could never
  * walk firing → resolving → ok.
  */
-function alertStateMachineKql(indent: string): string {
-  const lines = [
+function priorColumns() {
+  return [
     `| extend is_retry=iff(isnotnull(persisted_evaluation_id) and persisted_evaluation_id == evaluation_id, true, false),`,
     `         prev_status=iff(isnotnull(persisted_status), persisted_status, "ok"),`,
     `         prev_bad=iff(isnotnull(persisted_bad), persisted_bad, 0),`,
     `         prev_good=iff(isnotnull(persisted_good), persisted_good, 0),`,
     `         prev_fire_count=iff(isnotnull(persisted_fire_count), persisted_fire_count, 0)`,
-    ...alertStateKql(ALERT_DEBOUNCE).split('\n'),
   ];
+}
+
+function alertStateMachineKql(indent: string): string {
+  const lines = [...priorColumns(), ...alertStateKql(ALERT_DEBOUNCE).split('\n')];
   return lines.map((l, i) => (i === 0 ? l : indent + l)).join('\n');
 }
 
@@ -670,18 +673,7 @@ export const operationLatencyKql = `(prev_p95_us > 0
                          and curr_p95_us >= ${operation.latencyUs}
                          and prev_op_requests >= ${operation.baselineSamples})`;
 
-/**
- * Alert evaluator and immutable commit. It computes health, joins the latest
- * persisted evaluator event, applies the state machine, then writes the exact
- * result rows back to the dataset with `| export tee=true to search`. The
- * export is the durable state/history write and `tee=true` makes those same
- * rows available in $vt_results for the UI. There is no second state-machine
- * execution or mutable state export for another same-cron job to race.
- *
- * Runs 1 minute after the summary searches so their results are
- * available.
- */
-export function alertEvaluator(): string {
+function serviceMeasurements(): string {
   return `${alertWindow()}
     | project svc, curr_requests=toreal(samples), curr_errors=toreal(actionable), curr_p95=window_p95
     // Silent-service driver rows: a fully-down service emits NO spans,
@@ -746,37 +738,11 @@ export function alertEvaluator(): string {
              prev_p95=iff(reference_ok, toreal(prev_p95_us), 0.0),
              alert_id=strcat("auto:health:", svc),
              evaluation_id=strcat("criblapm-eval:", tostring(bin(now(), 5m)))
-    ${priorAlertStateJoin(true)}
-    ${errorBaselineKql(getLowVolumeMode())}
-    // Both windows cover 15 minutes.
-    ${healthSignalKql}
-    ${alertStateMachineKql('    ')}
-    | project svc, curr_requests, curr_errors, curr_error_rate,
-              prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
-              curr_p95_us=curr_p95, prev_p95_us=prev_p95,
-              prior_ref_n=iff(pinned, persisted_ref_n, 0.0),
-              prior_ref_errors=iff(pinned, persisted_ref_errors, 0.0),
-              prev_status, prev_bad, prev_good, prev_fire_count,
-              alert_id, evaluation_id, is_retry,
-              signal_type, is_bad, is_persistent,
-              alert_status, consecutive_bad, consecutive_good,
-              fire_count, transitioned_to
-    // Per-operation latency arm (auto:latency:<svc>:<op>). It must emit a
-    // GOOD row (is_bad=false) for every alert it is debouncing, or a firing
-    // alert never sees the good evaluations that walk it through
-    // resolving → ok — it used to filter (where) on the bad condition, so a
-    // recovered op produced no row, its state aged out of the -15m window
-    // and no "resolved" event was ever written.
-    //
-    // Cardinality: rows are computed for every (svc, op) in the latest
-    // svc_operations run, but only COMMITTED when the op is bad now or its
-    // prior state is not ok (pending/firing/resolving) — see the emission
-    // gate below. A healthy op with no open alert writes nothing, exactly
-    // as before; an alert writes rows from its first bad cycle through the
-    // "resolved" cycle and then stops. (The health arm commits one row per
-    // service per cycle; ops outnumber services several-fold, so it is gated.)
-    | union (
-        dataset="$vt_results"
+    ${priorAlertStateJoin(true)}`;
+}
+
+function operationMeasurements(): string {
+  return `dataset="$vt_results"
         | where jobName == "criblapm__svc_operations"
         // Latest run only — keepLastN retains two runs, and reading both
         // emitted two rows per op with the same alert_id/event_id.
@@ -819,7 +785,82 @@ export function alertEvaluator(): string {
           )
         | lookup criblapm_op_baselines on svc, op
         | extend prev_p95_us=iff(isnotnull(p95_us), toreal(p95_us), 0.0),
-                 prev_op_requests=iff(isnotnull(requests), toreal(requests), 0.0)
+                 prev_op_requests=iff(isnotnull(requests), toreal(requests), 0.0)`;
+}
+
+/** Pre-commit inputs for the backend. Include healthy operations, open operations
+ * with no traffic and prior counters. No decisions or emission gate here. */
+export function alertObservations(): string {
+  const prior = priorColumns().join('\n    ');
+  const fields = 'svc, alert_id, evaluation_id, is_retry, prev_status, prev_bad, prev_good, prev_fire_count';
+  return `${serviceMeasurements()}
+    ${prior}
+    ${pinnedReferenceKql}
+    | project ${fields}, curr_requests, curr_errors, curr_p95_us=curr_p95,
+              prev_requests, prev_errors, prev_p95_us=prev_p95,
+              prior_ref_n=iff(pinned, persisted_ref_n, 0.0),
+              prior_ref_errors=iff(pinned, persisted_ref_errors, 0.0)
+    | union (
+        ${operationMeasurements()}
+        | extend evaluation_id=strcat("criblapm-eval:", tostring(bin(now(), 5m)))
+        ${priorAlertStateJoin()}
+        ${prior}
+        | project ${fields}, curr_requests, curr_errors=0.0, curr_p95_us,
+                  prev_requests=prev_op_requests, prev_errors=0.0, prev_p95_us,
+                  prior_ref_n=0.0, prior_ref_errors=0.0
+      )
+    | extend low_volume=${getLowVolumeMode()}
+    | union (
+        dataset="$vt_results"
+        | where jobName in ("criblapm__home_service_summary", "criblapm__svc_operations")
+        | summarize source_run=max(tostring(jobId)) by source_job=tostring(jobName)
+      )
+    | limit 1001`;
+}
+
+/**
+ * Alert evaluator and immutable commit. It computes health, joins the latest
+ * persisted evaluator event, applies the state machine, then writes the exact
+ * result rows back to the dataset with `| export tee=true to search`. The
+ * export is the durable state/history write and `tee=true` makes those same
+ * rows available in $vt_results for the UI. There is no second state-machine
+ * execution or mutable state export for another same-cron job to race.
+ *
+ * Runs 1 minute after the summary searches so their results are
+ * available.
+ */
+export function alertEvaluator(): string {
+  return `${serviceMeasurements()}
+    ${errorBaselineKql(getLowVolumeMode())}
+    // Both windows cover 15 minutes.
+    ${healthSignalKql}
+    ${alertStateMachineKql('    ')}
+    | project svc, curr_requests, curr_errors, curr_error_rate,
+              prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
+              curr_p95_us=curr_p95, prev_p95_us=prev_p95,
+              prior_ref_n=iff(pinned, persisted_ref_n, 0.0),
+              prior_ref_errors=iff(pinned, persisted_ref_errors, 0.0),
+              prev_status, prev_bad, prev_good, prev_fire_count,
+              alert_id, evaluation_id, is_retry,
+              signal_type, is_bad, is_persistent,
+              alert_status, consecutive_bad, consecutive_good,
+              fire_count, transitioned_to
+    // Per-operation latency arm (auto:latency:<svc>:<op>). It must emit a
+    // GOOD row (is_bad=false) for every alert it is debouncing, or a firing
+    // alert never sees the good evaluations that walk it through
+    // resolving → ok — it used to filter (where) on the bad condition, so a
+    // recovered op produced no row, its state aged out of the -15m window
+    // and no "resolved" event was ever written.
+    //
+    // Cardinality: rows are computed for every (svc, op) in the latest
+    // svc_operations run, but only COMMITTED when the op is bad now or its
+    // prior state is not ok (pending/firing/resolving) — see the emission
+    // gate below. A healthy op with no open alert writes nothing, exactly
+    // as before; an alert writes rows from its first bad cycle through the
+    // "resolved" cycle and then stops. (The health arm commits one row per
+    // service per cycle; ops outnumber services several-fold, so it is gated.)
+    | union (
+        ${operationMeasurements()}
         // Thresholds tuned for gradual-drift scenarios. The
         // 2026-05-31 third eval scored emailMemoryLeak at 0.30
         // with 5x ratio + 500ms floor — drift over 7 min didn't

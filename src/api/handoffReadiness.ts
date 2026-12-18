@@ -2,6 +2,7 @@ import { getSearchCadence } from '@criblio/app-utils/cadence';
 import type { HttpClient, ProvisionedSearch } from '@criblio/app-utils/provisioner';
 import { decisionInputs, sources } from './decisionInputs';
 import { ownership, prerequisites, type SearchRow } from './handoffPlan';
+import { alertView, installedPolicy } from './alertAuthority';
 
 const jobsPath = '/m/default_search/search/jobs';
 type ScheduledJob = {
@@ -47,7 +48,8 @@ export async function checkReadiness(http: HttpClient, target: ProvisionedSearch
     if (!want || !row || ownership(want, row, installationId) !== 'owned') {
       throw Error('Move and verify the required input first. ' + id);
     }
-    return want;
+    const policy = installedPolicy(row, installationId);
+    return policy ? alertView(policy) : want;
   });
   const jobs = await recentScheduledJobs(http);
   const cadence = parseInt(getSearchCadence(), 10) * 60_000;

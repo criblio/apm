@@ -71,7 +71,8 @@ Search checks the last two grants when exporting to a Search dataset or a lookup
 They allow writing across accessible datasets and overwriting accessible
 lookups. Review who can use the
 app before upgrading. The query route can execute inline
-or saved queries. Only use the verified cached projection in the backend.
+or saved queries. The comparison only reads its verified cached projection.
+The proposed alert evaluator reads its own job receipts through the same route.
 The dataset grant covers all dataset IDs and their children. It can expose data
 outside the configured dataset through APM. Limit app sharing accordingly.
 Track administrator-approved bindings in
@@ -243,10 +244,29 @@ correlation against the state before a fire. It ignores duplicate runs,
 does not copy a carried row again and rejects an oversized prior projection.
 A missing or stale prior snapshot can still leave a fire unscored.
 
+## Transfer alert evaluation
+
+The standard package has **no app-wide job submission grant**. Keep the
+Search writer until the installation owner separately approves
+`POST /m/default_search/search/jobs` and reviews the package, preinstall
+guard and app membership. This permission lets any member submit arbitrary
+jobs through APM. The backend reads only its own receipts with the existing
+query GET. The job creation body keeps measurements out of URLs. The
+agent's separate policy cannot authorize backend functions.
+
+After the grant review, use the [handoff checklist](sessions/2026-12-18-alert-authority.md).
+The switch replaces the definition of `criblapm__home_alerts` in place.
+It can interrupt alerting. Published events are permanent. The command
+requires the exact app-owned source, an unmodified inventory, no bindings
+on the writer and a settled schedule. Never run it alongside another
+deployment, configuration change or handoff. Verify the current owner and
+complete definition after an ambiguous response before doing anything else.
+
 ## App lifecycle
 
-The CLI builds the UI and five backend bundles as part of `npm run package`.
-Two are lifecycle hooks. The HTTP handlers cover ownership, lifecycle and
+The CLI builds the UI and six backend bundles as part of `npm run package`.
+Two are lifecycle hooks. The HTTP handlers cover ownership, lifecycle,
+alert evaluation and
 [decision comparison](sessions/2026-12-17-backend-comparison.md). The
 comparison reports counts only. Its input projection runs every five minutes, separately from the selectable Search cadence and the lifecycle schedule.
 

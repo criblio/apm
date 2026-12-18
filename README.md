@@ -30,6 +30,13 @@ and saved queries, including queries that create jobs. Review this access
 even with Server investigations off. Both the comparison and lifecycle
 preview report aggregate counts.
 
+The [backend evaluator](docs/development.md#transfer-alert-evaluation)
+is staged for an operator-led transfer. The standard policy keeps Search
+in charge of alerts and incidents. Enabling backend alerts requires a
+separate review of app-wide Search job creation. The planned transfer
+keeps existing alert IDs, history, incident processing and the selected
+dataset. It does not start investigations.
+
 The [ownership migration](docs/development.md#move-a-private-schedule-to-apm)
 uses POST on `/m/default_search/search/saved` to recreate a reviewed
 schedule under APM. The grant also permits creating unrelated searches.

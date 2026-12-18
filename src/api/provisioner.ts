@@ -18,7 +18,7 @@ import {
   applyProvisioningActions,
   diffProvisioned,
   listProvisioned,
-  planOnly as fwPlanOnly,
+  validateProvisionerPlan,
   unprovisionAll as fwUnprovisionAll,
   type HttpClient,
   type PlanAction,
@@ -31,6 +31,10 @@ import {
 } from './provisionedSearches';
 
 import { detachLegacyAlert } from './legacyAlert';
+import { ProvisionPlanError } from '@criblio/app-utils/provision-guard';
+import { getSearchCadence } from '@criblio/app-utils/cadence';
+import { alertView, desiredPolicy, usesBackendAlerts } from './alertAuthority';
+import { sources } from './decisionInputs';
 
 export const APM_PROVISIONER_CONFIG: ProvisionerConfig = {
   prefix: CRIBLAPM_PREFIX,
@@ -38,22 +42,40 @@ export const APM_PROVISIONER_CONFIG: ProvisionerConfig = {
   seedLookups: SEED_LOOKUPS,
 };
 
+export const BACKEND_ALERT_CONFIG: ProvisionerConfig = {
+  ...APM_PROVISIONER_CONFIG,
+  plan: () => getProvisioningPlan().map(row => row.id === sources.alerts ? alertView(desiredPolicy()) : row),
+};
+
+export async function planOnly(http: HttpClient) {
+  // Snapshot the settings before the first await. Reading the installed
+  // definition determines which writer to preserve, never which to enable.
+  const definitions = getProvisioningPlan();
+  const cadence = getSearchCadence();
+  const policy = cadence === '5m' || cadence === '10m' ? desiredPolicy() : undefined;
+  const current = await listProvisioned(http, CRIBLAPM_PREFIX, { requireComplete: true });
+  const backend = usesBackendAlerts(current);
+  if (backend && !policy) throw Error('Backend alerts require a 5m or 10m cadence.');
+  const plan = definitions.map(row => backend && policy && row.id === sources.alerts ? alertView(policy) : row);
+  const validation = validateProvisionerPlan(APM_PROVISIONER_CONFIG, plan);
+  if (!validation.ok) throw new ProvisionPlanError(validation.problems);
+  return { plan, current, actions: diffProvisioned(plan, current), backend };
+}
+
 export async function reconcile(http: HttpClient) {
   const preview = await planOnly(http);
   await detachLegacyAlert(http, preview.actions);
-  const applied = await applyProvisioningActions(http, APM_PROVISIONER_CONFIG, preview.actions);
+  const applied = await applyProvisioningActions(http, { ...APM_PROVISIONER_CONFIG, plan: preview.plan }, preview.actions);
   return { ...preview, ...applied };
 }
-export const planOnly = (http: HttpClient) => fwPlanOnly(http, APM_PROVISIONER_CONFIG);
 
 /** A successful PATCH response alone doesn't establish what the scheduler
  * will run. Re-read the inventory once, without retrying any writes. */
 export async function verifySavedSearches(http: HttpClient) {
-  const plan = getProvisioningPlan();
   const label = 'Verify scheduled searches';
   try {
-    const saved = await listProvisioned(http, CRIBLAPM_PREFIX, { requireComplete: true });
-    const pending = diffProvisioned(plan, saved).flatMap(action =>
+    const { actions } = await planOnly(http);
+    const pending = actions.flatMap(action =>
       action.kind === 'create' || action.kind === 'update' ? [action.want.id] : []);
     if (!pending.length) return [{ label, ok: true }];
     return [{ label, ok: false, detail: `Missing or different searches: ${pending.join(', ')}. Review the preview and access in Search before applying again.` }];

@@ -22,7 +22,7 @@ interface CheckState {
   detail: string;
 }
 
-export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boolean) => void }) {
+export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boolean, backend: boolean) => void }) {
   const [searches, setSearches] = useState<CheckState>({
     loading: true,
     ok: false,
@@ -39,10 +39,10 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
     const http = createBrowserHttpClient();
 
     void planOnly(http)
-      .then(({ actions }) => {
+      .then(({ actions, backend }) => {
         if (cancelled) return;
         const legacy = retiringAlert(actions);
-        onPlan(legacy);
+        onPlan(legacy, backend);
         const missing = actions.filter(
           (a: PlanAction) => a.kind === 'create' || a.kind === 'update',
         );

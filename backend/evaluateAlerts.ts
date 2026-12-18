@@ -1,0 +1,136 @@
+import { BackendRequestError, createBackendHttpClient } from '@criblio/app-utils/backend-provisioner';
+import { savedSearchesPath } from '@criblio/app-utils/provisioner';
+import { desiredPolicy, installedPolicy, type AlertPolicy } from '../src/api/alertAuthority.js';
+import { loadAppSettings } from '../src/api/storedSettings.js';
+import { maxRows, sources } from '../src/api/decisionInputs.js';
+import { getHandoffPlan, ownership, prerequisites, type SearchRow } from '../src/api/handoffPlan.js';
+import { configureProvisioning } from '../src/api/provisioningSettings.js';
+import { alertObservations } from '../src/api/queries.js';
+import { decideBatch, evaluationBucket } from './alertBatch.js';
+import { batchQuery, checkBatch } from './alertTransport.js';
+
+const root = '/api/v1/m/default_search/search/';
+type Context = { appId: string; installationId: string };
+
+async function checked(path: string, init: RequestInit) {
+  const response = await fetch(root + path, init);
+  if (!response.ok) throw new BackendRequestError(response.status, null);
+  return response;
+}
+
+// The only job IDs read here are the receipts from this invocation. A
+// submission or ambiguous write is never retried. Poll only its result page.
+async function run(query: string, signal?: AbortSignal) {
+  const created = await checked('jobs', {
+    method: 'POST', signal, headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ query, earliest: '-15m', latest: 'now', isPrivate: true }),
+  });
+  const receipt = await created.json();
+  const id = receipt?.items?.[0]?.id;
+  if (receipt?.items?.length !== 1 || typeof id !== 'string' ||
+      !/^\d+\.[a-zA-Z0-9_-]+$/.test(id)) throw Error('Invalid job receipt');
+  for (let i = 0; i < 14; i++) {
+    if (typeof setTimeout === 'function') {
+      await new Promise(resolve => setTimeout(resolve, Math.min(2000, 500 * (i + 1))));
+    }
+    const page = await checked('query?jobId=' + id + '&offset=0&limit=' + (maxRows + 1),
+      { method: 'GET', signal });
+    const text = await page.text();
+    if (text.length > 4_194_304) throw Error('Oversized result');
+    const [first, ...rows] = text.trim().split('\n');
+    const header = JSON.parse(first);
+    if (header?.job?.id !== id || header.job.query !== query) throw Error('Unexpected job');
+    if (!header.isFinished && ['new', 'queued', 'running'].includes(header.job.status)) continue;
+    if (header.isFinished !== true || header.job.status !== 'completed' || header.offset !== 0 ||
+        header.totalEventCount !== rows.length || header.persistedEventCount !== rows.length ||
+        rows.length > maxRows) throw Error('Failed or incomplete job');
+    return rows.map(line => JSON.parse(line) as Record<string, unknown>);
+  }
+  throw Error('Search timeout');
+}
+
+function inSlot(now: number, bucket: number, policy: AlertPolicy) {
+  const age = now - bucket * 1000;
+  return bucket % (parseInt(policy.cadence, 10) * 60) === 0 && age >= 60_000 && age < 110_000;
+}
+
+async function evaluate(installationId: string, preview: boolean, signal?: AbortSignal) {
+  const client = createBackendHttpClient({ signal });
+  const saved = async (id: string) => {
+    const page = await client.get(savedSearchesPath(id)) as { count: number; items: SearchRow[] };
+    if (page?.count !== 1 || page.items?.length !== 1 || page.items[0]?.id !== id) {
+      throw Error('Unverified definition');
+    }
+    return page.items[0];
+  };
+  const current = await saved(sources.alerts).catch(error => {
+    if (error instanceof BackendRequestError && error.status === 404) return undefined;
+    throw error;
+  });
+  if (!current) return { state: 'inactive' };
+  let policy = installedPolicy(current, installationId);
+  if (!policy && preview) {
+    configureProvisioning(await loadAppSettings({
+      signal, reader: (key, init) => fetch('/api/v1/kvstore/' + key, init),
+    }));
+    const legacy = getHandoffPlan().find(row => row.id === sources.alerts)!;
+    if (ownership(legacy, current, installationId) === 'owned') policy = desiredPolicy();
+  }
+  if (!policy) return { state: 'inactive' };
+  const start = Date.now();
+  const bucket = evaluationBucket(start);
+  if (!preview && !inSlot(start, bucket, policy)) return { state: 'outside-slot' };
+
+  // Snapshot all generated KQL synchronously. Another invocation can change
+  // module stores across awaits. No app settings or request fields select KQL.
+  configureProvisioning({ dataset: policy.dataset, searchCadence: policy.cadence, lowVolumeMode: policy.lowVolume });
+  const inputs = alertObservations();
+  const plan = getHandoffPlan();
+  for (const id of prerequisites(sources.alerts)) {
+    const expected = plan.find(s => s.id === id)!;
+    if (ownership(expected, await saved(id), installationId) !== 'owned') throw Error('Input drift');
+  }
+  const { events, ...counts } = decideBatch(await run(inputs, signal), bucket, policy, preview);
+  if (!events.length) return { state: counts.retries ? 'already-evaluated' : 'no-baseline', ...counts };
+  const query = batchQuery(policy.dataset, events, !preview);
+  if (!preview) {
+    const latest = await saved(sources.alerts);
+    if (!installedPolicy(latest, installationId) || latest.query !== current.query ||
+        latest.description !== current.description || !inSlot(Date.now(), bucket, policy)) {
+      throw Error('Authority or window changed');
+    }
+  }
+  checkBatch(events, await run(query, signal));
+  return { state: preview ? 'preview' : 'exported', bucket, ...counts, snapshots: events.length,
+    firing: events.filter(e => e.event_type === 'firing').length,
+    resolved: events.filter(e => e.event_type === 'resolved').length };
+}
+
+const busy = new Set<string>();
+
+// A scheduled POST is also callable interactively. Treat the body as untrusted.
+// Only the exact native view authorizes a fixed evaluation in its UTC slot.
+export async function onRequest(request: Request, { appId, installationId }: Context) {
+  if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+  if (appId !== 'apm' || !installationId?.trim()) return Response.json({ state: 'inactive' }, { status: 409 });
+  const body = await request.json().catch(() => null);
+  if (!body || Object.keys(body).length !== 1 || !['preview', 'evaluate'].includes(body.action)) {
+    return Response.json({ state: 'invalid' }, { status: 400 });
+  }
+  if (busy.has(installationId)) return Response.json({ state: 'busy' }, { status: 409 });
+  busy.add(installationId);
+  try {
+    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(49_000) : undefined;
+    const report = await evaluate(installationId, body.action === 'preview', signal);
+    console.info('APM alert evaluation', JSON.stringify(report));
+    return Response.json(report);
+  } catch (e) {
+    const denied = e instanceof BackendRequestError && e.status === 403;
+    const state = denied ? 'denied' : 'unverified';
+    console.warn('APM alert evaluation', state);
+    return Response.json({ state }, { status: denied ? 403 : 503 });
+  } finally {
+    busy.delete(installationId);
+  }
+}

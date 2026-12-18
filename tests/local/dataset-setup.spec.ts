@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { configureProvisioning } from '../../src/api/provisioningSettings';
 import { getProvisioningPlan } from '../../src/api/provisionedSearches';
+import { alertView, desiredPolicy } from '../../src/api/alertAuthority';
 
 for (const theme of ['light', 'dark'] as const) {
   test('Lake spans and separate metrics show affected panels and skip default acceleration in ' + theme, async ({ page }) => {
@@ -11,7 +12,10 @@ for (const theme of ['light', 'dark'] as const) {
     });
     const settings = { dataset: 'otel_lake' };
     configureProvisioning(settings);
-    const items = getProvisioningPlan().map(s => /metric_(req_lat_|edge_calls|status_class)/.test(s.id)
+    const view = alertView(desiredPolicy());
+    const items = getProvisioningPlan().map(s => s.id === view.id
+      ? { ...view, appOwner: { appId: 'apm', installationId: 'test' } }
+      : /metric_(req_lat_|edge_calls|status_class)/.test(s.id)
       ? { ...s, query: s.query.replaceAll('otel_lake', 'otel') } : s);
     const paths: string[] = [];
     let denied = false;
@@ -38,6 +42,7 @@ for (const theme of ['light', 'dark'] as const) {
     }
     await expect(page.getByText(/Dataset acceleration not configured/)).toHaveCount(0);
     await page.getByRole('link', { name: 'Open settings' }).press('Enter');
+    await expect(page.locator('#provisioning')).toContainText('Backend functions evaluate alerts.');
     const setup = page.locator('#dataset-acceleration');
     await expect(setup).toContainText('Search Engine dataset');
     await expect(setup.getByRole('button')).toHaveCount(0);

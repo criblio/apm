@@ -54,7 +54,7 @@ export function evaluateAlert({ kind, current, reference, prior, lowVolume }: Ob
   const carry = signal === 'error_rate' || pinned;
   return {
     is_bad: isBad, signal_type: kind === 'operation' ? 'latency' : signal,
-    alert_status: step.status, event_type: step.transitionedTo || 'evaluated',
+    alert_status: step.status, event_type: step.transitionedTo || ('evaluated' as const),
     consecutive_bad: counters.newBad, consecutive_good: counters.newGood,
     fire_count: prior.fires + step.fireCountDelta,
     error_ref_n: carry ? base.requests : 0, error_ref_errors: carry ? base.errors : 0,
