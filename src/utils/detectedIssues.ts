@@ -185,6 +185,8 @@ export function buildDetectedIssuesFromCache(
       silent: 'critical',
     };
 
+    const prefix = 'auto:latency:' + r.service + ':';
+    const operation = r.alertId.startsWith(prefix) ? r.alertId.slice(prefix.length) : undefined;
     let detail: string;
     switch (r.signalType) {
       case 'error_rate':
@@ -199,7 +201,7 @@ export function buildDetectedIssuesFromCache(
         detail = `No traffic (was ${fmtRate(r.prevRequests, priorMinutes)})`;
         break;
       case 'latency':
-        detail = `Service p95 latency regressed vs the previous hour`;
+        detail = (operation || 'Service') + ' p95 latency regressed against baseline';
         break;
       default:
         continue;
@@ -214,6 +216,7 @@ export function buildDetectedIssuesFromCache(
       signalType,
       severity: severityMap[signalType],
       detail,
+      operation,
       alertStatus,
       isPersistent: r.isPersistent,
     });
@@ -227,4 +230,13 @@ export function buildDetectedIssuesFromCache(
   });
 
   return issues;
+}
+
+/** Keep scheduled signals visible when the live comparison window has
+ * already moved into an outage. Don't show the same signal twice. */
+export function mergeDetectedIssues(scheduled: DetectedIssue[], windowIssues: DetectedIssue[]) {
+  const key = (i: DetectedIssue) => JSON.stringify([i.service, i.operation,
+    i.signalType.startsWith('error_rate_') ? 'error_rate' : i.signalType]);
+  const seen = new Set(scheduled.map(key));
+  return [...scheduled, ...windowIssues.filter(i => !seen.has(key(i)))];
 }

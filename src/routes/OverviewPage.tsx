@@ -13,11 +13,11 @@ import {
   listOperationAnomalies,
   getDependencies,
 } from '../api/search';
-import { listCachedHomePanels } from '../api/panelCache';
+import { listCurrentAlerts } from '../api/panelCache';
 import { useAlertHistory } from '../hooks/useAlertHistory';
 import { entityColor } from '@criblio/app-utils/viz';
 import { serviceHealth, healthRowBg, needsAttention } from '../utils/health';
-import { buildDetectedIssues, buildDetectedIssuesFromCache } from '../utils/detectedIssues';
+import { buildDetectedIssues, buildDetectedIssuesFromCache, mergeDetectedIssues } from '../utils/detectedIssues';
 import InvestigateButton from '../components/InvestigateButton';
 import { previousWindow, relativeTimeMs } from '@criblio/app-utils/time';
 import { useRangeParam } from '@criblio/app-utils/url-state';
@@ -70,7 +70,7 @@ export default function OverviewPage() {
   const [anomalies, setAnomalies] = useState<OperationAnomaly[]>([]);
   const history = useAlertHistory('-24h', 5);
   const recentAlerts = history.events ?? [];
-  const [cachedIssues, setCachedIssues] = useState<import('../api/types').DetectedIssue[] | null>(null);
+  const [cachedIssues, setCachedIssues] = useState<import('../api/types').DetectedIssue[] | null>();
   const [error, setError] = useState<string | null>(null);
   const streamFilterEnabled = useStreamFilterEnabled();
 
@@ -81,7 +81,6 @@ export default function OverviewPage() {
   // keep filling (and reporting failures) around it.
   const { phase, failures, retry } = usePageLoad(async ({ isCurrent, fail }) => {
     setError(null);
-    if (range !== DEFAULT_RANGE) setCachedIssues(null);
 
     // An unparseable ?range= has no defined prior window: compare
     // against nothing rather than a guessed 1h (the old helper's fallback).
@@ -99,17 +98,17 @@ export default function OverviewPage() {
       .then((r) => { if (isCurrent()) setAnomalies(r); })
       .catch((e: unknown) => fail('Latency anomalies', e));
 
-    // Detected issues come from the $vt_results alert cache — load them
-    // NON-BLOCKING so they never gate the fast metrics-backed panels.
-    if (range === '-1h' && streamFilterEnabled) {
-      listCachedHomePanels()
-        .then((cached) => {
-          if (isCurrent() && cached.alertRows && cached.alertRows.length > 0) {
-            setCachedIssues(buildDetectedIssuesFromCache(cached.alertRows));
-          }
-        })
-        .catch(() => { /* issues are best-effort; don't surface */ });
-    }
+    // Alert state is independent of the dashboard window. Keep the
+    // previous snapshot visible on a failed refresh and surface the error.
+    listCurrentAlerts()
+      .then(rows => {
+        if (isCurrent()) setCachedIssues(rows.length ? buildDetectedIssuesFromCache(rows) : null);
+      })
+      .catch((err: unknown) => {
+        if (!isCurrent()) return;
+        setCachedIssues(previous => previous ?? null);
+        fail('Scheduled alerts', err);
+      });
 
     // PRIMARY fast panel: per-service RED via metrics (off the worker
     // pool). Counts-first — render from the ~114ms counter read, then fill
@@ -172,9 +171,12 @@ export default function OverviewPage() {
       detail: `${a.operation} p95 ${a.currP95Us < 1_000_000 ? (a.currP95Us / 1000).toFixed(1) + 'ms' : (a.currP95Us / 1_000_000).toFixed(2) + 's'} (${a.ratio.toFixed(0)}x baseline)`,
       operation: a.operation,
     }));
-    if (cachedIssues) return [...cachedIssues, ...anomalyIssues];
-    return buildDetectedIssues(summaries, prevByService, edges, anomalies, anomalousServices, rangeMinutes);
-  }, [cachedIssues, summaries, prevByService, edges, anomalies, anomalousServices, rangeMinutes]);
+    if (cachedIssues && range === DEFAULT_RANGE && streamFilterEnabled) {
+      return mergeDetectedIssues(cachedIssues, anomalyIssues);
+    }
+    const live = buildDetectedIssues(summaries, prevByService, edges, anomalies, anomalousServices, rangeMinutes);
+    return mergeDetectedIssues(cachedIssues ?? [], live);
+  }, [cachedIssues, range, streamFilterEnabled, summaries, prevByService, edges, anomalies, anomalousServices, rangeMinutes]);
 
   // Key metrics
   const totalServices = summaries.length;
@@ -220,7 +222,7 @@ export default function OverviewPage() {
       <ResilienceBoundary title="Detected Issues panel is unavailable">
         <DetectedIssuesPanel
           issues={detectedIssues}
-          loading={loading}
+          loading={loading || cachedIssues === undefined}
           lookback={range}
         />
       </ResilienceBoundary>

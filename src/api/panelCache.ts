@@ -24,7 +24,9 @@
  * `docs/research/cribl-saved-searches.md` for empirical timing
  * numbers that motivate this design.
  */
-import { latestRunRows, readVtResults } from '@criblio/app-utils/vt-results';
+import { latestRunRows, readVtResults, runStartedMs } from '@criblio/app-utils/vt-results';
+import { getSearchCadence } from '@criblio/app-utils/cadence';
+import { kqlStringLiteral } from './kqlSafety';
 import { runQuery } from './cribl';
 import {
   getHomePanelJobNames,
@@ -193,6 +195,35 @@ export async function listCachedSysarchPanels(): Promise<CachedPanels> {
   const names = getSystemArchPanelJobNames();
   const partitions = await readCachedPanelsRaw(names);
   return buildCachedPanels(partitions);
+}
+
+// A dashboard's selected lookback must not replace the scheduled alert's
+// pinned baseline. Read just the latest evaluator run on every time range.
+async function latestAlerts(filter = '') {
+  const cap = 10_000;
+  const rows = await runQuery('dataset="$vt_results" | where jobName == "criblapm__home_alerts"' + filter,
+    '-1h', 'now', cap);
+  if (rows.length >= cap) throw Error('The alert snapshot reached the row limit. Check the saved search.');
+  const latest = latestRunRows(rows);
+  const at = runStartedMs(latest[0]?.jobId);
+  // Faster schedules still commit at most one event per five-minute bucket.
+  const cadenceMinutes = Math.max(5, parseInt(getSearchCadence(), 10));
+  if (at && Date.now() - at > 2 * cadenceMinutes * 60_000) {
+    throw Error('Scheduled alert data is stale. Check the last successful evaluation.');
+  }
+  return latest;
+}
+
+export async function listCurrentAlerts() {
+  return parseAlertRows(await latestAlerts());
+}
+
+export async function serviceAlertStatus(service: string) {
+  const rows = await latestAlerts(' and svc == ' + kqlStringLiteral(service) + ' | project alert_status, jobId');
+  // All operations and the service share an evaluation timestamp. A limit
+  // of one arbitrarily hid a firing operation behind a healthy service.
+  const priority = ['firing', 'pending', 'resolving', 'ok'] as const;
+  return priority.find(status => rows.some(r => r.alert_status === status)) ?? 'ok';
 }
 
 function parseAlertRows(rows: Record<string, unknown>[]): CachedAlertRow[] {

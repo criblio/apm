@@ -13,6 +13,7 @@ async function fixture(page: Page) {
   const jobs = new Map<string,string>();
   const mode = { denied: false, empty: false, review: false, missing: 'none' as 'none' | 'inventory' | 'all' | 'latency-and-status' };
   const history = { denied: false, rows: [] as object[] };
+  const alerts = { denied: false, rows: [] as object[] };
   const now = Math.floor(Date.now() / 1000);
   const result = (rows: object[]) => ({
     contentType: 'application/x-ndjson',
@@ -103,7 +104,8 @@ async function fixture(page: Page) {
       const q = String(req.postDataJSON().query);
       const id = String(jobs.size + 1);
       jobs.set(id, q);
-      if (mode.denied || (history.denied && q.includes('criblapm__alert_history'))) {
+      if (mode.denied || (history.denied && q.includes('criblapm__alert_history')) ||
+          (alerts.denied && q.includes('criblapm__home_alerts'))) {
         return route.fulfill({ status: 403, json: { message: 'Forbidden' } });
       }
       return route.fulfill({ json: { items: [{ id, status: 'completed' }] } });
@@ -114,8 +116,9 @@ async function fixture(page: Page) {
       if (mode.empty) return route.fulfill(result([]));
       if (q.includes('criblapm__alert_history')) return route.fulfill(result(history.rows));
       if (mode.missing === 'inventory' && q.includes('criblapm__home_alerts') && q.includes('inventory')) {
-        return route.fulfill(result([{ alert_status: 'firing' }]));
+        return route.fulfill(result([{ alert_status: 'ok' }, { alert_status: 'firing' }]));
       }
+      if (q.includes('criblapm__home_alerts')) return route.fulfill(result(alerts.rows));
       let rows: object[] = [];
       if (q.includes('code_line=attributes')) {
         rows = [{ ...row, body: 'Example declined request', severity_text: 'ERROR', severity_number: 17 }];
@@ -144,7 +147,7 @@ async function fixture(page: Page) {
     }
     return route.fulfill({ json: {} });
   });
-  return { mode, queries, jobs, history };
+  return { mode, queries, jobs, history, alerts };
 }
 
 function countHistory(jobs: Map<string, string>) {
@@ -263,6 +266,39 @@ test('overview shows the newest five saved events and flags an old rollup', asyn
   await expect(page.getByText(/^signal-/)).toHaveCount(5);
   expect(countHistory(jobs)).toMatchObject({ raw: 0, cached: 1 });
 });
+
+for (const theme of ['light', 'dark'] as const) {
+  test('Overview keeps the scheduled fire when the prior quarter hour already contains errors in ' + theme, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    const { alerts } = await fixture(page);
+    const now = Date.now();
+    const firing = { jobId: now + '.now', svc: 'storefront', alert_id: 'auto:health:storefront', is_bad: true,
+      alert_status: 'firing', signal_type: 'error_rate', curr_error_rate: 0.1, prev_error_rate: 0 };
+    alerts.rows = [firing, { ...firing, jobId: (now - 300_000) + '.older', svc: 'old' },
+      { ...firing, svc: 'checkout', alert_id: 'auto:health:checkout' }];
+    await page.goto('/?range=-15m');
+    await expect(page.locator(issueFor('storefront'))).toBeVisible();
+    await expect(page.locator(issueFor('checkout'))).toHaveCount(1);
+    await expect(page.locator(issueFor('old'))).toHaveCount(0);
+    const link = page.getByRole('link').filter({ hasText: /storefront/ }).filter({ hasText: /firing/i }).first();
+    await expect(link).toHaveAttribute('href', /storefront\?range=-15m/);
+    await link.focus();
+    await expect(link).toBeFocused();
+    alerts.denied = true;
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.getByText(/Scheduled alerts/).filter({ hasNotText: /selected window/ }).first()).toBeVisible();
+    await expect(page.locator(issueFor('storefront'))).toBeVisible();
+    alerts.denied = false;
+    alerts.rows = [{ ...firing, jobId: (now - 1_800_000) + '.stale' }];
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.getByText(/Scheduled alert data is stale/).first()).toBeVisible();
+    await expect(page.locator(issueFor('storefront'))).toBeVisible();
+    alerts.rows = [];
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.locator(issueFor('storefront'))).toHaveCount(0);
+    await expect(page.locator(issueFor('checkout'))).toBeVisible();
+  });
+}
 
 test('fault eval requires exact affected services, even when another service mentions them', async ({ page }) => {
   await page.setContent(`
