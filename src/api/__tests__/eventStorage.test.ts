@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configureProvisioning } from '../provisioningSettings';
 import { getProvisioningPlan } from '../provisionedSearches';
 import { alertView, desiredPolicy, installedPolicy } from '../alertAuthority';
-import { inspectEventStorage, provisionEventStorage } from '../eventStorage';
+import { inspectEventStorage, prepareEventDataset, provisionEventStorage } from '../eventStorage';
 import { getEventDataset } from '../eventDataset';
 import { planOnly } from '../provisioner';
 import { applyAppSettings } from '../appSettings';
@@ -11,7 +11,7 @@ import { alertEvaluator, alertHistory, alertObservations, incidentEvents, incide
 import { previewQuery } from '../../../eval/alertReplay';
 
 const split = { dataset: 'federated', eventDataset: 'apm_events' };
-const target = { id: 'apm_events', provider: 'local', engine: 'test', type: 'cribl_search',
+const target = { id: 'apm_events', provider: 'local', engine: 'test', retentionPeriod: 30, type: 'cribl_search',
   description: 'Cribl APM - alert, incident and deployment history' };
 const path = '/m/default_search/search/datasets';
 const missing = new Error(`GET ${path}/apm_events failed (404): {"status":"error","message":"Item 'apm_events' not found"}`);
@@ -25,7 +25,7 @@ function fixture() {
       if (route.includes('/search/saved/')) {
         throw Error('GET ' + route + ' failed (404): {"status":"error","message":"Item not found"}');
       }
-      if (route.endsWith('engines?offset=0&limit=2')) return {
+      if (route.endsWith('engines/test')) return {
         items: [{ id: target.engine, effectiveStatus: 'ready', metricsDatasetId: 'metrics' }],
       };
       const entry = datasets.get(route.slice(path.length + 1));
@@ -52,6 +52,7 @@ describe('APM event storage provisioning', () => {
     await provisionEventStorage(http, split.dataset, next);
     expect(http.post).toHaveBeenCalledExactlyOnceWith(path, {
       type: target.type, provider: target.provider, id: target.id, description: target.description,
+      engine: 'test', retentionPeriod: 30, expectedRelativeTimeRange: { earliest: '-30d', latest: '1d' },
     });
     expect(http.patch).not.toHaveBeenCalled();
     expect(http.del).not.toHaveBeenCalled();
@@ -70,8 +71,8 @@ describe('APM event storage provisioning', () => {
     'does not guess the target engine on ambiguous or unavailable results %j', async ({ items }) => {
       const { http } = fixture();
       const read = http.get.getMockImplementation()!;
-      http.get.mockImplementation(async url => url.includes('/engines?') ? { items } : read(url));
-      await expect(inspectEventStorage(http, split.dataset)).rejects.toThrow('one ready');
+      http.get.mockImplementation(async url => url.includes('/engines/') ? { items } : read(url));
+      await expect(inspectEventStorage(http, split.dataset)).rejects.toThrow('ready lakehouse');
       expect(http.post).not.toHaveBeenCalled();
     });
 
@@ -82,6 +83,26 @@ describe('APM event storage provisioning', () => {
     await expect(provisionEventStorage(http, split.dataset, plan)).rejects.toThrow('criblapm__home_alerts');
     http.get.mockRejectedValueOnce(Error('403'));
     await expect(provisionEventStorage(http, split.dataset, plan)).rejects.toThrow('Search permissions');
+    expect(http.post).not.toHaveBeenCalled();
+  });
+
+  it('stages storage separately from the running installation and never rewrites its settings', async () => {
+    const { http } = fixture();
+    const plan = await inspectEventStorage(http, split.dataset);
+    await prepareEventDataset(http, split.dataset, plan);
+    const after = await inspectEventStorage(http, split.dataset);
+    expect(after).toMatchObject({ action: 'reuse', retentionDays: 30, engine: 'test' });
+    await prepareEventDataset(http, split.dataset, after);
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(http.post).toHaveBeenCalledWith(path, expect.objectContaining({ engine: 'test', retentionPeriod: 30 }));
+    expect(http.patch).not.toHaveBeenCalled();
+    expect(http.del).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 0, 6, 7.1])('stops on missing or short retention %s', async retentionPeriod => {
+    const { http, datasets } = fixture();
+    datasets.set(target.id, { ...target, retentionPeriod });
+    await expect(inspectEventStorage(http, split.dataset)).rejects.toThrow('retention');
     expect(http.post).not.toHaveBeenCalled();
   });
 

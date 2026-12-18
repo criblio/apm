@@ -69,12 +69,12 @@ export default function EventStorage({ telemetry, configured, fresh, onVerified 
         <p role="alert">{error}</p>
         <Button variant="secondary" onClick={() => { setPlan(undefined); setError(''); setRetry(n => n + 1); }}>Retry storage check</Button>
       </> : !plan ? <p role="status">Checking event storage…</p>
-      : configured ? <p role="status">Verified <code>{plan.id}</code> on the engine used by <code>metrics</code>.</p>
+      : configured ? <p role="status">Verified <code>{plan.id}</code> on the engine used by <code>metrics</code>. Retention is {plan.retentionDays} days.</p>
       : <>
         <p>Set up <code>{plan.id}</code> on the engine used by <code>metrics</code> before provisioning searches.</p>
         {confirm && <p role="status">
           {plan.action === 'create' ? 'Create' : 'Reuse'} <code>{plan.id}</code> and update <code>settings/app</code> for everyone?
-          Existing data stays in place. Storage charges may apply.
+          Retention is {plan.retentionDays} days. Existing data stays in place. Storage charges may apply.
         </p>}
         <div className={s.actions}>
           {confirm && <Button variant="secondary" disabled={saving} onClick={() => setConfirm(false)}>Cancel</Button>}

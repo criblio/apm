@@ -4,7 +4,7 @@ import type { AlertSnapshot } from './alertBatch.js';
 
 // A single bounded job transports the whole batch. No KQL identifiers or
 // expressions come from telemetry, and measurements never travel in a URL.
-const fields = [
+export const alertSnapshotFields = [
   'schema_version', 'producer', 'datatype', 'record_kind', 'evaluation_id', 'evaluated_at',
   'alert_id', 'event_id', 'svc', 'low_volume', 'curr_requests', 'curr_errors', 'curr_p95_us',
   'prev_requests', 'prev_errors', 'prev_p95_us', 'curr_error_rate', 'prev_error_rate',
@@ -16,11 +16,11 @@ const fields = [
 export function batchQuery(dataset: string, events: AlertSnapshot[], write: boolean) {
   if (!events.length) throw Error('Empty batch');
   const target = kqlDatasetId(dataset);
-  const json = JSON.stringify(events.map(row => fields.map(key => row[key])));
+  const json = JSON.stringify(events.map(row => alertSnapshotFields.map(key => row[key])));
   if (json.length > 256_000) throw Error('Oversized batch');
   const parts = json.match(/.{1,8000}/gsu)!.map(kqlStringLiteral);
   const literal = parts.length === 1 ? parts[0] : 'strcat(' + parts.join(',') + ')';
-  const projection = fields.map((key, i) => key + '=entry[' + i + ']').join(', ');
+  const projection = alertSnapshotFields.map((key, i) => key + '=entry[' + i + ']').join(', ');
   const data = `print batch=parse_json(${literal})
     | mv-expand entry=batch
     | project _time=now(), dataset="${target}", ${projection}`;
@@ -39,7 +39,7 @@ export function checkBatch(events: AlertSnapshot[], rows: Record<string, unknown
   if (rows.length !== events.length) throw Error('Incomplete batch');
   for (const row of rows) {
     const event = expected.get(String(row.event_id));
-    if (!event || fields.some(key => row[key] !== event[key])) throw Error('Unexpected batch result');
+    if (!event || alertSnapshotFields.some(key => row[key] !== event[key])) throw Error('Unexpected batch result');
     expected.delete(event.event_id);
   }
 }

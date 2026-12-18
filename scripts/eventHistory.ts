@@ -1,0 +1,192 @@
+import { datasetPath } from '@criblio/app-utils/dataset-provisioner';
+import { runGeneratedEventCanary } from '@criblio/app-utils/generated-events';
+import { readExportStats } from '@criblio/app-utils/metrics-backfill';
+import type { HttpClient } from '@criblio/app-utils/provisioner';
+import { runSearchJob, SearchJobError } from '@criblio/app-utils/search-job';
+import { alertSnapshotFields } from '../backend/alertTransport.js';
+import { DEFAULT_EVENT_DATASET as target } from '../src/api/eventDataset.js';
+import {
+  ALERT_EVENT_DATATYPE, DEPLOY_EVENT_DATATYPE, GENERATED_EVENTS, GENERATED_EVENT_SCHEMA_VERSION,
+  INCIDENT_APP_PRODUCER, INCIDENT_GROUPER_PRODUCER, INVESTIGATION_PRODUCER, STORED_DATATYPE_EXPR,
+} from '../src/api/generatedEventContract.js';
+import { kqlDatasetId } from '../src/api/kqlSafety.js';
+import { sources } from '../src/api/decisionInputs.js';
+
+// Only local, static messages may be shown by the CLI. Search and API
+// exceptions can embed raw job data and must never pass through to stdout.
+export class MigrationError extends Error {}
+
+// The operator supplies a completed, half-open interval in epoch seconds. Reuse exactly
+// those bounds on retries, including the half-open predicate across datasets.
+export type EventWindow = { start: number; end: number };
+type Row = Record<string, unknown>;
+const maxRows = 5000;
+const day = 86400;
+
+export function checkWindow({ start, end }: EventWindow, retention: number, now = Date.now() / 1000) {
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || !Number.isSafeInteger(retention) ||
+      start < now - retention * day + 300 || end > now || end <= start || end - start > 3600) {
+    throw new MigrationError('Use a completed window of at most one hour inside retention with five minutes of margin.');
+  }
+}
+
+// Only these product fields may leave the source. Never export _raw, original
+// data_datatype, transport fields or attributes attached by an input pipeline.
+const fields = [...alertSnapshotFields, 'incident_id', 'author', 'status', 'severity', 'root_service',
+  'services', 'note', 'investigation_id', 'alert_event_id', 'title', 'trigger_event_id', 'conclusion',
+  'version', 'first_seen', 'n_spans'];
+const alert = 'tostring(datatype) == "' + ALERT_EVENT_DATATYPE + '"';
+const supported = `isnotempty(event_id) and tolong(schema_version) == ${GENERATED_EVENT_SCHEMA_VERSION} and (
+    (${alert} and record_kind == "evaluation" and producer == "${sources.alerts}" and isnotempty(alert_id))
+    or (${alert} and record_kind == "incident" and producer in ("${INCIDENT_APP_PRODUCER}", "${INCIDENT_GROUPER_PRODUCER}") and isnotempty(incident_id))
+    or (${alert} and record_kind == "investigation" and producer == "${INVESTIGATION_PRODUCER}" and isnotempty(investigation_id))
+    or (datatype == "${DEPLOY_EVENT_DATATYPE}" and record_kind == "deploy" and producer == "criblapm__deploy_events"))`;
+
+function scan(dataset: string, window: EventWindow) {
+  const { start, end } = window;
+  if (![start, end].every(Number.isSafeInteger) || end <= start || end - start > 3600) throw new MigrationError('Invalid bounds.');
+  return `dataset="${kqlDatasetId(dataset)}"
+    | where _time >= ${start} and _time < ${end}
+    | where ${STORED_DATATYPE_EXPR} in ("${ALERT_EVENT_DATATYPE}", "${DEPLOY_EVENT_DATATYPE}")
+    | where isnull(is_canary) or tostring(is_canary) != "true"
+    | project _time, ${fields.map(field => field === 'datatype' ? 'datatype=' + STORED_DATATYPE_EXPR : field).join(', ')}`;
+}
+
+// Hash each field separately with an explicit null marker so embedded
+// separators in service names and notes cannot shift column boundaries.
+export function fingerprintQuery(dataset: string, window: EventWindow) {
+  const digests = fields.map(f => `iff(isnull(${f}), "-", hash_sha256(tostring(${f})))`);
+  return `${scan(dataset, window)}
+    | project stamp=toreal(_time), key_hash=hash_sha256(tostring(event_id)),
+      supported=iff(${supported},1,0), payload_hash=hash_sha256(strcat(${digests.join(', ')}))
+    | limit ${maxRows + 1}`;
+}
+
+export function copyQuery(source: string, window: EventWindow) {
+  if (kqlDatasetId(source) === target) throw new MigrationError('Cannot copy history into itself.');
+  return `${scan(source, window)}
+    | where ${supported}
+    | join kind=leftanti (
+        ${scan(target, window)}
+        | project event_id
+      ) on event_id
+    | project _time, dataset="${target}", ${fields.join(', ')}
+    | limit ${maxRows}
+    | export tee=false to search "${target}"`;
+}
+
+export function indexWindow(rows: Row[], window: EventWindow) {
+  if (rows.length > maxRows) throw new MigrationError('Too many events. Review a shorter window.');
+  const index = new Map<string, string>();
+  for (const { stamp, key_hash: key, payload_hash: payload, supported: valid } of rows) {
+    if (valid !== 1 || typeof stamp !== 'number' || !Number.isFinite(stamp) || stamp < window.start ||
+        stamp >= window.end || typeof key !== 'string' || typeof payload !== 'string' ||
+        !/^[0-9a-f]{64}$/i.test(key) || !/^[0-9a-f]{64}$/i.test(payload)) {
+      throw new MigrationError('Unsupported producer, schema, time or event identity. Review the source before migrating.');
+    }
+    if (index.has(key)) throw new MigrationError('Duplicate event ID. Resolve before copying.');
+    index.set(key, stamp + '/' + payload);
+  }
+  return index;
+}
+
+export function compareWindow(original: Map<string, string>, staged: Map<string, string>) {
+  for (const [id, fingerprint] of staged) {
+    if (original.get(id) !== fingerprint) throw new MigrationError('Unexpected event, timestamp or payload in destination.');
+  }
+  return { source: original.size, destination: staged.size, missing: original.size - staged.size };
+}
+
+// The app wildcard applies to both IDs. For a transfer we also require an
+// exact match of direct user and team permissions. Fail closed on unknown ACLs.
+export async function checkEventAccess(http: HttpClient, source: string) {
+  for (const suffix of ['/acl', '/acl/teams']) {
+    for (const id of [kqlDatasetId(source), target]) {
+      const page = await http.get(datasetPath(id) + suffix) as { count: number; items: unknown[] };
+      if (page?.count !== 0 || !Array.isArray(page.items) || page.items.length) {
+        throw new MigrationError('Direct dataset grants require separate access review before copying.');
+      }
+    }
+  }
+}
+
+// Check the persisted result header on every page. A short or missing response
+// must not certify an empty dataset or authorize re-export.
+export function historyJob(http: HttpClient, query: string, window: EventWindow) {
+  return privateJob(http, query, String(window.start), String(window.end));
+}
+
+async function privateJob(http: HttpClient, query: string, earliest: string, latest: string) {
+  let total: number | undefined;
+  let offset = 0;
+  const rows = await runSearchJob({
+    post: (path, body) => http.post(path, { ...(body as Row), isPrivate: true }),
+    async get(path) {
+      const data = await http.get(path);
+      if (!path.includes('/results?')) return data;
+      // The framework's Node client parses a header-only page as a JSON
+      // object. Accept that shape only when it proves zero persisted rows.
+      const [first, ...lines] = typeof data === 'string' ? data.trim().split('\n') : [];
+      const head = first ? JSON.parse(first) : data;
+      if (head?.isFinished !== true || head.offset !== offset || !Number.isSafeInteger(head.totalEventCount) ||
+          (!first && head.totalEventCount !== 0) ||
+          head.persistedEventCount !== head.totalEventCount || (total !== undefined && head.totalEventCount !== total)) {
+        throw new MigrationError('Incomplete history results.');
+      }
+      total = head.totalEventCount;
+      offset += lines.length;
+      return data;
+    },
+  }, query, { earliest, latest,
+    limit: maxRows + 1, pageSize: 1000, timeoutMs: 60_000, pollIntervalMs: 1200 }).catch(async err => {
+    // A client timeout does not cancel the Leader job. Stop only this
+    // invocation's verified read. Preserve the receipt for ambiguous exports.
+    if (err instanceof SearchJobError && err.kind === 'timeout' && err.jobId) {
+      await cancelTimedOutRead(http, err.jobId, query).catch(() => {});
+    }
+    throw err;
+  });
+  if (total !== rows.length || offset !== total) throw new MigrationError('Truncated history window.');
+  return rows;
+}
+
+export async function cancelTimedOutRead(http: HttpClient, id: string, query: string) {
+  if (!/^\d+\.[a-zA-Z0-9_-]+$/.test(id) || !query.startsWith('dataset="') ||
+      /\|\s*(?:export|send)\b/i.test(query)) return;
+  const path = '/m/default_search/search/jobs/' + id;
+  const page = await http.get(path) as { items?: Row[] };
+  const job = page?.items?.[0];
+  if (page?.items?.length === 1 && job?.id === id && job.query === query && job.isPrivate === true &&
+      (job.status === 'running' || job.status === 'queued')) await http.post(path + '/cancel', undefined);
+}
+
+// This is a separate, explicit write. The pre-cutover canary must be
+// visible exactly once per datatype and absent from the original dataset.
+export async function checkStagedEvents(http: HttpClient, source: string) {
+  const verdict = await runGeneratedEventCanary(GENERATED_EVENTS,
+    (query, earliest, latest) => privateJob(http, query, earliest, latest),
+    { dataset: target, attempts: 4, pollMs: 2000 });
+  if (!verdict.ok || verdict.rows !== GENERATED_EVENTS.datatypes.length) {
+    throw new MigrationError('Could not verify marked events in the new log dataset.');
+  }
+  const originals = await privateJob(http, GENERATED_EVENTS.canaryRead(verdict.canaryId, source), '-15m', 'now');
+  if (originals.length !== 1 || originals[0].rows !== 0) throw new MigrationError('Could not exclude unexpected routing.');
+  return { rows: verdict.rows, types: verdict.types };
+}
+
+export async function transferWindow(http: HttpClient, source: string, window: EventWindow,
+    approve?: () => Promise<void>) {
+  const read = async (id: string) => indexWindow(await historyJob(http, fingerprintQuery(id, window), window), window);
+  const original = await read(source);
+  const before = compareWindow(original, await read(target));
+  if (!approve || !before.missing) return before;
+  await approve();
+  const receipt = await historyJob(http, copyQuery(source, window), window);
+  const stats = readExportStats(receipt);
+  if (!stats || stats.eventsOut !== before.missing || stats.eventsDropped !== 0) {
+    throw new MigrationError('Ambiguous export. Review the same window without writing before any further action.');
+  }
+  const after = compareWindow(original, await read(target));
+  if (after.missing) throw new MigrationError('Incomplete copy. Allow for ingestion and review the same window.');
+  return after;
+}

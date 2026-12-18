@@ -88,7 +88,7 @@ for (const theme of ['light', 'dark'] as const) {
       });
       if (pathname.endsWith('/datasets/lake_spans')) return route.fulfill({ json: { items: [{ id: 'lake_spans', type: 'cribl_lake' }] } });
       if (pathname.endsWith('/datasets/metrics')) return route.fulfill({ json: { items: [{ ...engine, id: 'metrics', managedBy: 'lhe_metrics' }] } });
-      if (pathname.endsWith('/local_search/engines')) return route.fulfill({ json: {
+      if (pathname.endsWith('/local_search/engines/test')) return route.fulfill({ json: {
         items: [{ id: 'test', effectiveStatus: 'ready', metricsDatasetId: 'metrics' }],
       } });
       if (pathname.endsWith('/datasets/apm_events')) {
@@ -122,7 +122,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(storage).toContainText('Verified apm_events');
     await expect(preview).toBeVisible();
     expect(settings).toEqual({ dataset: 'lake_spans', eventDataset: 'apm_events', lowVolumeMode: true });
-    expect(saved).toMatchObject({ id: 'apm_events', type: 'cribl_search', provider: 'local' });
+    expect(saved).toMatchObject({ id: 'apm_events', engine: 'test', retentionPeriod: 30, type: 'cribl_search', provider: 'local' });
     await page.reload();
     await expect(storage).toContainText('Verified apm_events');
     await expect(page.locator('#dataset-acceleration')).toContainText('Events use apm_events');
@@ -144,7 +144,7 @@ test('switching an existing installation to Lake keeps history on the previous e
   let settings: Record<string, unknown> = { dataset: 'old_source' };
   configureProvisioning(settings);
   const items = getProvisioningPlan();
-  const engine = { type: 'cribl_search', engine: 'original', provider: 'local' };
+  const engine = { type: 'cribl_search', engine: 'original', provider: 'local', retentionPeriod: 30 };
   const writes: string[] = [];
   await page.route('**/api/v1/**', async route => {
     const req = route.request();

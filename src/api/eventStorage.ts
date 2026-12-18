@@ -4,13 +4,14 @@ import { DEFAULT_EVENT_DATASET, eventDatasetSetting } from './eventDataset.js';
 import { sources } from './decisionInputs.js';
 import { kqlDatasetId } from './kqlSafety.js';
 
+export const EVENT_RETENTION_DAYS = 30;
 const description = 'Cribl APM - alert, incident and deployment history';
 const collection = '/m/default_search/search/datasets';
 type Dataset = {
   id: string; type: string; provider?: string; engine?: string; description?: string;
-  managedBy?: string; engineDeleted?: boolean;
+  managedBy?: string; engineDeleted?: boolean; retentionPeriod?: number;
 };
-export type StoragePlan = { id: string; engine: string; provider: string; action: 'create' | 'reuse' };
+export type StoragePlan = { id: string; engine: string; provider: string; retentionDays: number; action: 'create' | 'reuse' };
 
 export const eventSearches: readonly string[] = [sources.alerts, sources.attachments, 'criblapm__deploy_events'];
 
@@ -56,16 +57,17 @@ export async function inspectEventStorage(http: HttpClient, telemetry: string, c
   }
   const target = await read(http, id, configured === undefined);
   if (!target) {
-    // The creation schema selects a provider, with no explicit engine ID.
-    // Don't guess the routing in a workspace with multiple engines.
-    const engines = await http.get('/m/default_search/search/local_search/engines?offset=0&limit=2')
-      .catch(() => { throw Error('Could not check lakehouse engines. Check Search permissions.'); }) as {
-        items?: { id: string; effectiveStatus?: string; metricsDatasetId?: string }[]; totalCount?: number;
+    // The runtime validator requires engine and retentionPeriod even where
+    // the generic DatasetCriblSearch schema omits them. Resolve the exact ID.
+    const path = '/m/default_search/search/local_search/engines/' + encodeURIComponent(metrics.engine);
+    const engines = await http.get(path)
+      .catch(() => { throw Error('Could not check the metrics engine. Check Search permissions.'); }) as {
+        items?: { id: string; effectiveStatus?: string; metricsDatasetId?: string }[];
       };
     const engine = engines?.items?.[0];
-    if (!engine || engines.items?.length !== 1 || (engines.totalCount ?? 1) !== 1 ||
-        engine.id !== metrics.engine || engine.metricsDatasetId !== metrics.id || engine.effectiveStatus !== 'ready') {
-      throw Error('Automatic creation requires one ready lakehouse engine serving metrics. Review engines in Search.');
+    if (!engine || engines.items?.length !== 1 || engine.id !== metrics.engine ||
+        engine.metricsDatasetId !== metrics.id || engine.effectiveStatus !== 'ready') {
+      throw Error('Automatic creation requires a ready lakehouse engine serving metrics. Review engines in Search.');
     }
   }
   if (target && (target.type !== 'cribl_search' || target.managedBy || target.engineDeleted ||
@@ -73,7 +75,11 @@ export async function inspectEventStorage(http: HttpClient, telemetry: string, c
       (configured === undefined && target.description !== description))) {
     throw Error('Cannot use ' + id + '. Verify the APM log dataset and its metrics engine before provisioning.');
   }
-  return { id, engine: metrics.engine, provider: metrics.provider, action: target ? 'reuse' : 'create' };
+  const retentionDays = target ? target.retentionPeriod : EVENT_RETENTION_DAYS;
+  if (!retentionDays || !Number.isSafeInteger(retentionDays) || retentionDays < 7) {
+    throw Error('Check log retention in Search. APM needs at least seven days of incident history.');
+  }
+  return { id, engine: metrics.engine, provider: metrics.provider, retentionDays, action: target ? 'reuse' : 'create' };
 }
 
 /** Operator path only. Never patch, delete, or automatically retry a POST.
@@ -90,17 +96,27 @@ export async function provisionEventStorage(http: HttpClient, telemetry: string,
     }
     throw Error('Could not confirm a new installation. Review ' + id + ' and Search permissions.');
   }
+  return prepareEventDataset(http, telemetry, approved);
+}
+
+// Staging a destination for an existing installation does not rebind KV or
+// touch any existing definition. Only an explicit operator request may call it.
+export async function prepareEventDataset(http: HttpClient, telemetry: string, approved: StoragePlan) {
   const plan = await inspectEventStorage(http, telemetry);
   if (plan.id !== approved.id || plan.action !== approved.action || plan.engine !== approved.engine ||
-      plan.provider !== approved.provider) throw Error('Event storage changed. Review a fresh preview.');
+      plan.provider !== approved.provider || plan.retentionDays !== approved.retentionDays) throw Error('Event storage changed. Review a fresh preview.');
   if (plan.action === 'create') {
     try {
-      await http.post(collection, { id: plan.id, type: 'cribl_search', provider: plan.provider, description });
+      await http.post(collection, { id: plan.id, type: 'cribl_search', provider: plan.provider, description,
+        engine: plan.engine, retentionPeriod: plan.retentionDays,
+        expectedRelativeTimeRange: { earliest: '-' + plan.retentionDays + 'd', latest: '1d' },
+      });
     } catch {
       throw Error('Could not confirm creation of ' + plan.id + '. Check Search permissions and the dataset before retrying.');
     }
     const verified = await inspectEventStorage(http, telemetry);
-    if (verified.action !== 'reuse' || verified.engine !== plan.engine || verified.provider !== plan.provider) {
+    if (verified.action !== 'reuse' || verified.engine !== plan.engine || verified.provider !== plan.provider ||
+        verified.retentionDays !== plan.retentionDays) {
       throw Error('Could not verify the new event dataset. Check Search before retrying.');
     }
   }

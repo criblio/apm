@@ -39,6 +39,9 @@ permissions, progress after a failed read, engine ambiguity, changing
 telemetry to Lake, and refusal to silently replace missing history. Live
 dataset creation and cross-dataset ingestion still need validation.
 
+See the [0.21.26 staging results](2026-12-18-event-migration.md) for the
+live creation contract and migration checks.
+
 ## Next checks before migrating an existing installation
 
 1. In a fresh workspace, check the actual post-create provider, engine and

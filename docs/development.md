@@ -121,8 +121,9 @@ In **Setup → APM event storage**, review the target and confirm creation or
 reuse. Then preview and apply the scheduled searches. Creating a dataset
 can incur charges. Check access for operators and readers, and review retention
 in Search before writing events. Keep at least seven days for incident
-recovery, plus the history you want to query. APM leaves retention at the
-platform default. See [Search datasets](https://docs.cribl.io/search/create-search-datasets/)
+recovery, plus the history you want to query. APM requests 30 days on
+creation and configures the accepted timestamp range from 30 days ago to
+one day ahead. Existing datasets keep their own retention. See [Search datasets](https://docs.cribl.io/search/create-search-datasets/)
 and the [Search API](https://docs.cribl.io/cribl-as-code/api-reference/control-plane/cribl-search/).
 
 The equivalent CLI preview is `npm run provision -- --dry`. A normal
@@ -136,16 +137,17 @@ runs the usual canaries and metrics backfill. Never use that flag to migrate
 an existing installation.
 
 The signed-in operator or CLI identity needs Search metadata access,
-including GET on `/m/default_search/search/local_search/engines`, and POST
+including GET on `/m/default_search/search/local_search/engines/{id}`, and POST
 on `/m/default_search/search/datasets` to create storage. These are not
 new app-wide grants. Use the operator CLI if Strict mode blocks setup.
 No hook, scheduled function or page load creates a dataset.
 
 Setup checks the complete visible inventory and probes the three writer
-IDs before creation or reuse. Automatic creation requires one visible,
-ready engine serving `metrics`. The documented dataset request selects a
-provider. APM reads back the resulting engine, provider, log type, ID and
-description before saving the binding. Never repurpose another team's
+IDs before creation or reuse. Setup resolves the engine of `metrics`
+and checks that engine by ID. The Leader requires `engine` and
+`retentionPeriod` in the create request. APM reads back the resulting
+engine, provider, log type, ID, retention and description before saving
+the binding. Never repurpose another team's
 dataset. If creation is ambiguous, check Search before retrying. An existing
 dataset must have the expected APM description and placement for first-install
 reuse. A missing configured dataset stops provisioning. Recover it before
@@ -162,9 +164,10 @@ so changing shared KV alone cannot redirect its exports.
 
 Upgrading does not move history. A legacy installation already pointing at
 Lake with no writable history needs separate operator review. Do not edit
-KV to switch destinations. A future migration must preserve logical event
-IDs, timestamps, debounce state and incident membership, prove replay and
-rollback, and avoid overlapping writers. See the [rollout notes](sessions/2026-12-18-event-storage.md).
+KV to switch destinations. The [operator staging workflow](sessions/2026-12-18-event-migration.md)
+prepares storage and verifies bounded windows independently of activation.
+Before changing writers, verify complete historical coverage, cold incident
+recovery, debounce state and rollback. See the [original design](sessions/2026-12-18-event-storage.md).
 
 ## Review saved-search ownership
 
