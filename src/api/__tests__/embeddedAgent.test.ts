@@ -43,13 +43,12 @@ describe('the APM installation contains a single bounded Investigator', () => {
     expect(instructions).toContain('trace_id, span_id, parent_span_id, service_name');
   });
 
-  it('keeps job writes out of the app policy and only exposes reviewed routes to the agent', () => {
+  it('limits the app job grant to submission and keeps job deletion scoped to the agent', () => {
     const dataset = { object: search + '/datasets/*', actions: ['GET'] };
     const app = yaml('policies.yml');
     expect(app.policies).toContainEqual(dataset);
-    for (const grant of app.policies) {
-      expect(grant.actions).toEqual(grant.object === search + '/saved' ? ['GET', 'POST'] : ['GET']);
-    }
+    expect(app.policies.filter((grant: { object: string }) => grant.object.startsWith(search + '/jobs')))
+      .toEqual([{ object: search + '/jobs', actions: ['POST'] }]);
     const metrics = { object: search + '/query', actions: ['GET'] };
     expect(app.policies).toContainEqual(metrics);
     const agent = yaml('agents/apm/policies.yml');

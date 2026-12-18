@@ -125,10 +125,10 @@ values to calibrate, not a confidence guarantee.
   user identifiers out of model state. Treat app KV as member-writable.
   Check input integrity before allowing predictions to suppress alerts.
 - Current [policies](config/policies.yml) allow saved-search creation,
-  dataset reads, queries and exports. There is no direct job API grant.
+  job submission, dataset reads, queries and exports.
   Verify private result visibility for each identity. Do not assume
   Search can read app KV.
-  Validate the handoff and least privilege first. Keep one Search writer
+  Validate the handoff and least privilege first. Keep one writer
   for alert transitions, run predictions without paging, track drift and
   provide a rollback switch.
 

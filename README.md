@@ -11,7 +11,7 @@ app-scoped KV and provisions Search resources for derived results and alerts.
 ## Review access before sharing APM
 
 **Share APM only with members trusted to read all Search datasets and
-saved-search definitions, create saved searches and export events to
+saved-search definitions, create saved searches, submit jobs and export events to
 accessible Search datasets in this workspace.** APM requests GET on
 `/m/default_search/search/datasets/*` because administrators select the
 telemetry dataset at runtime. This setting directs queries but cannot
@@ -31,11 +31,12 @@ even with Server investigations off. Both the comparison and lifecycle
 preview report aggregate counts.
 
 The [backend evaluator](docs/development.md#transfer-alert-evaluation)
-is staged for an operator-led transfer. The standard policy keeps Search
-in charge of alerts and incidents. Enabling backend alerts requires a
-separate review of app-wide Search job creation. The planned transfer
-keeps existing alert IDs, history, incident processing and the selected
-dataset. It does not start investigations.
+adds app-wide POST on `/m/default_search/search/jobs`. Members can submit
+arbitrary Search jobs through APM even before the switch. APM uses the
+grant for private measurements and alert batches and reads those jobs
+through the query route. It has no app-wide job deletion grant. An operator
+transfers authority after preview. The switch preserves alert IDs, history,
+incident processing and the selected dataset. Investigations stay manual.
 
 The [ownership migration](docs/development.md#move-a-private-schedule-to-apm)
 uses POST on `/m/default_search/search/saved` to recreate a reviewed

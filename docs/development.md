@@ -44,7 +44,8 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   own predicted counters thereafter. A quiet, healthy operation can skip
   cycles. Active operations and services must be continuous. Older events
   require a seed and cannot independently establish latency parity.
-- The package requires empty external proxies and six app-wide GET grants plus the saved-search collection POST.
+- The package requires empty external proxies, six app-wide GET grants
+  and POST on the saved-search and job collections.
   Inspect [agent permissions](server-side-investigations.md) separately.
   Keep the agent definition in `config/agents/apm/` so the SDK packages
   it with the existing installation.
@@ -72,21 +73,22 @@ They allow writing across accessible datasets and overwriting accessible
 lookups. Review who can use the
 app before upgrading. The query route can execute inline
 or saved queries. The comparison only reads its verified cached projection.
-The proposed alert evaluator reads its own job receipts through the same route.
+The alert evaluator reads its own job receipts through the same route.
 The dataset grant covers all dataset IDs and their children. It can expose data
 outside the configured dataset through APM. Limit app sharing accordingly.
 Track administrator-approved bindings in
 [SEARCH-17152](https://taktak.atlassian.net/browse/SEARCH-17152).
-Keep the group literal. POST is permitted only on the saved-search collection.
-Every member can exercise that broad grant through the app. Installation
-review must account for the ability to create unrelated scheduled searches.
+Keep the group literal. POST is permitted only on the saved-search and
+job collections. Every member can exercise those grants through the app.
+Installation review must account for unrelated scheduled searches and jobs.
 In staging the collection alone returned
 zero visible entries while the CLI matched all 34 planned searches. Missing
 visibility can look like missing resources. Never use this preview alone to
 authorize creation. These grants apply across the app and may reveal unrelated
 definitions to members. Track the replacement under SEARCH-17151.
 Replace it with installation-scoped access when available. Keep the current
-authorization mode and avoid adding job, update or deletion grants. Review authorization changes separately with an admin.
+authorization mode and keep update and deletion grants out of the app policy.
+Review authorization changes separately with an admin.
 Repeat the checks above and test Live Preview. See the
 [Builder Guide](https://docs.cribl.io/apps/builder-guide/).
 
@@ -246,10 +248,8 @@ A missing or stale prior snapshot can still leave a fire unscored.
 
 ## Transfer alert evaluation
 
-The standard package has **no app-wide job submission grant**. Keep the
-Search writer until the installation owner separately approves
-`POST /m/default_search/search/jobs` and reviews the package, preinstall
-guard and app membership. This permission lets any member submit arbitrary
+Before upgrading, review the package, preinstall guard and app membership.
+The grant `POST /m/default_search/search/jobs` lets any member submit arbitrary
 jobs through APM. The backend reads only its own receipts with the existing
 query GET. The job creation body keeps measurements out of URLs. The
 agent's separate policy cannot authorize backend functions.

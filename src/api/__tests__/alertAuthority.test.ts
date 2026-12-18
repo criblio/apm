@@ -189,7 +189,7 @@ describe('backend execution', () => {
     expect(await invoke()).toEqual({ state: 'outside-slot' });
     vi.setSystemTime((bucket + 60) * 1000);
     state.change = true;
-    expect(await invoke()).toEqual({ state: 'unverified' });
+    expect(await invoke()).toEqual({ state: 'unverified', stage: 'recheck' });
     expect(submitted).toHaveLength(1);
   });
 
@@ -204,11 +204,11 @@ describe('backend execution', () => {
   it('does not resubmit a denied or ambiguous job', async () => {
     const { state, invoke, submitted } = runtime();
     state.deny = true;
-    expect(await invoke()).toEqual({ state: 'denied' });
+    expect(await invoke()).toEqual({ state: 'denied', stage: 'measure' });
     state.deny = false;
     state.lose = true;
     submitted.length = 0;
-    expect(await invoke()).toEqual({ state: 'unverified' });
+    expect(await invoke()).toEqual({ state: 'unverified', stage: 'export' });
     expect(submitted).toHaveLength(2);
   });
 

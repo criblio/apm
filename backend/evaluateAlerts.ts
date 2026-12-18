@@ -11,6 +11,7 @@ import { batchQuery, checkBatch } from './alertTransport.js';
 
 const root = '/api/v1/m/default_search/search/';
 type Context = { appId: string; installationId: string };
+type Progress = { stage: 'authority' | 'inputs' | 'measure' | 'decide' | 'recheck' | 'serialize' | 'export' | 'receipt' };
 
 async function checked(path: string, init: RequestInit) {
   const response = await fetch(root + path, init);
@@ -54,7 +55,7 @@ function inSlot(now: number, bucket: number, policy: AlertPolicy) {
   return bucket % (parseInt(policy.cadence, 10) * 60) === 0 && age >= 60_000 && age < 110_000;
 }
 
-async function evaluate(installationId: string, preview: boolean, signal?: AbortSignal) {
+async function evaluate(installationId: string, preview: boolean, progress: Progress, signal?: AbortSignal) {
   const client = createBackendHttpClient({ signal });
   const saved = async (id: string) => {
     const page = await client.get(savedSearchesPath(id)) as { count: number; items: SearchRow[] };
@@ -83,6 +84,7 @@ async function evaluate(installationId: string, preview: boolean, signal?: Abort
 
   // Snapshot all generated KQL synchronously. Another invocation can change
   // module stores across awaits. No app settings or request fields select KQL.
+  progress.stage = 'inputs';
   configureProvisioning({ dataset: policy.dataset, searchCadence: policy.cadence, lowVolumeMode: policy.lowVolume });
   const inputs = alertObservations();
   const plan = getHandoffPlan();
@@ -90,17 +92,25 @@ async function evaluate(installationId: string, preview: boolean, signal?: Abort
     const expected = plan.find(s => s.id === id)!;
     if (ownership(expected, await saved(id), installationId) !== 'owned') throw Error('Input drift');
   }
-  const { events, ...counts } = decideBatch(await run(inputs, signal), bucket, policy, preview);
+  progress.stage = 'measure';
+  const rows = await run(inputs, signal);
+  progress.stage = 'decide';
+  const { events, ...counts } = decideBatch(rows, bucket, policy, preview);
   if (!events.length) return { state: counts.retries ? 'already-evaluated' : 'no-baseline', ...counts };
+  progress.stage = 'serialize';
   const query = batchQuery(policy.dataset, events, !preview);
   if (!preview) {
+    progress.stage = 'recheck';
     const latest = await saved(sources.alerts);
     if (!installedPolicy(latest, installationId) || latest.query !== current.query ||
         latest.description !== current.description || !inSlot(Date.now(), bucket, policy)) {
       throw Error('Authority or window changed');
     }
+    progress.stage = 'export';
   }
-  checkBatch(events, await run(query, signal));
+  const receipt = await run(query, signal);
+  progress.stage = 'receipt';
+  checkBatch(events, receipt);
   return { state: preview ? 'preview' : 'exported', bucket, ...counts, snapshots: events.length,
     firing: events.filter(e => e.event_type === 'firing').length,
     resolved: events.filter(e => e.event_type === 'resolved').length };
@@ -119,17 +129,19 @@ export async function onRequest(request: Request, { appId, installationId }: Con
   }
   if (busy.has(installationId)) return Response.json({ state: 'busy' }, { status: 409 });
   busy.add(installationId);
+  const progress: Progress = { stage: 'authority' };
   try {
     const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
       ? AbortSignal.timeout(49_000) : undefined;
-    const report = await evaluate(installationId, body.action === 'preview', signal);
+    const report = await evaluate(installationId, body.action === 'preview', progress, signal);
     console.info('APM alert evaluation', JSON.stringify(report));
     return Response.json(report);
   } catch (e) {
     const denied = e instanceof BackendRequestError && e.status === 403;
     const state = denied ? 'denied' : 'unverified';
-    console.warn('APM alert evaluation', state);
-    return Response.json({ state }, { status: denied ? 403 : 503 });
+    // Keep the failing step visible without logging query text or job payloads.
+    console.warn('APM alert evaluation', state, progress.stage);
+    return Response.json({ state, stage: progress.stage }, { status: denied ? 403 : 503 });
   } finally {
     busy.delete(installationId);
   }
