@@ -86,9 +86,7 @@ const HTTP_STATUS = "coalesce(toint(attributes['http.response.status_code']), to
  * numerically (`tostring(kind)` → "2"/"5"). Pure consumers (accounting,
  * fraud-detection) have only kind 5, so CONSUMER must be included.
  */
-function entrySpanKindClause(): string {
-  return `| where ${KIND} in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")`;
-}
+export const ENTRY_SPAN_KIND_CLAUSE = `| where ${KIND} in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")`;
 
 const HEX_DIGITS = '0123456789abcdef';
 
@@ -422,10 +420,10 @@ export function traceSpans(traceIds: string[], opts?: QueryOpts & { waterfallOnl
     | sort by start_time_unix_nano asc`;
 }
 
-/** Bounded request sample for an explicit follow-up on an incomplete service review. */
+/** Bounded inbound application sample for service reviews and their follow-ups. */
 export function serviceRequestSample(service: string, operation?: string) {
   return `${spansBase()}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     | where ${svcExpr()} == ${kqlStringLiteral(service)} and isnotempty(tostring(trace_id))
     ${operation ? '| where name == ' + kqlStringLiteral(operation)
       : '| where case(tolower(tostring(name)) matches regex ' + kqlStringLiteral(PROBE_OPERATION_PATTERN) + ', 1, 0) == 0'}
@@ -1472,7 +1470,7 @@ export function serviceTimeSeries(
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
     ${svcFilter}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -1536,7 +1534,7 @@ export function serviceOperations(service: string, opts?: QueryOpts): string {
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
     | where svc==${s}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -1595,7 +1593,7 @@ function instanceRollup(service: string | undefined, opts?: QueryOpts): string {
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
     | where ${inventory ? 'isnotempty(svc)' : 'svc==' + kqlStringLiteral(service)}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -1636,7 +1634,7 @@ export function allServiceOperations(): string {
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(tostring(status.code)=="2")
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -2363,7 +2361,7 @@ export function metricRequestsExport(): string {
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             outcome=iff(tostring(status.code)=="2", "error", "ok")
     | where isnotempty(svc)
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize value=count() by bin(_time, 1m), svc, operation, outcome
     | project-rename _time=bin_time_1m
@@ -2386,7 +2384,7 @@ export function metricStatusClassExport(): string {
             http_status=${HTTP_STATUS},
             grpc_status=toint(attributes['rpc.grpc.status_code'])
     | where isnotempty(svc)
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | extend status_class=case(
         http_status == 503, "503",
@@ -2429,7 +2427,7 @@ export function metricLatencyPercentileExport(
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0
     | where isnotempty(svc) and dur_ms >= 0
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize value=percentile(dur_ms, ${q}) by ${groupBy}
     | project-rename _time=bin_time_1m
@@ -2456,7 +2454,7 @@ export function metricDurationExport(opts?: { sampleRate?: number }): string {
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
             _time=bin(_time, 1m)
     | where isnotempty(svc) and dur_ms >= 0
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${sampleFirstHexClause(opts?.sampleRate ?? 1)}
     ${streamFilterSpanKqlClause()}
     | project _time, svc, operation, dur_ms

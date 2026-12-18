@@ -1,4 +1,5 @@
 import { serviceMetricPlan } from '../serviceMetricPlan';
+import { ENTRY_SPAN_KIND_CLAUSE, serviceRequestSample } from '../queries';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSeedPrompt, buildTelemetryPreamble, eventWindow } from '../agentContext';
 import { setMetricsRead } from '../metricsRead';
@@ -76,6 +77,13 @@ describe('manual APM server sessions', () => {
     const seed = { service: 'a+b & "east"', question: 'Compare', earliest: '1797524700', latest: '1797525600', serviceReview: {} };
     const result = await startSession('my_spans', seed.question, new AbortController().signal, seed);
     const sent = JSON.parse(result.message!).metricPlan;
+    const clause = ENTRY_SPAN_KIND_CLAUSE;
+    expect(clause).toContain('tolower(tostring(kind)) in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")');
+    expect(JSON.parse(result.message!).preamble).toContain(clause);
+    expect(buildSeedPrompt(seed)).toContain(serviceRequestSample(seed.service));
+    const scoped = { ...seed, serviceReview: { preferredOperation: 'POST /purchase' } };
+    expect(buildSeedPrompt(scoped)).toContain(serviceRequestSample(seed.service, 'POST /purchase'));
+    expect(buildSeedPrompt({ ...seed, serviceReview: undefined })).not.toContain(serviceRequestSample(seed.service));
     const plan = serviceMetricPlan(seed.service, seed.earliest, seed.latest)!;
     expect(buildSeedPrompt(seed)).toContain(JSON.stringify(plan));
     for (const key of ['current', 'totals', 'baseline'] as const) {
