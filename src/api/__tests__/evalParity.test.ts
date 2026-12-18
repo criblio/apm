@@ -107,4 +107,13 @@ describe('paired Investigator scoring', () => {
     expect(assessPayment({ ...answer, conclusion: 'Healthy. Failures unknown/544.' }, 'control', t, reference))
       .toMatchObject({ totals: false, pass: false });
   });
+  it('counts a visible comparison in the Server headline and still checks the conclusion', () => {
+    const answer = { ...good, findings: 'Charge had 196 failures / 462 requests.',
+      headline: 'Charge had 196/462 failures versus 0/676 in the preceding window.' };
+    const reference = { requests: 462, errors: 196 };
+    expect(assessPayment(answer, 'fault', t, reference)).toMatchObject({ pass: true, baseline: true });
+    expect(assessPayment({ ...answer, headline: undefined }, 'fault', t, reference))
+      .toMatchObject({ pass: false, baseline: false });
+    expect(assessPayment({ ...answer, conclusion: 'Investigate further' }, 'fault', t, reference).pass).toBe(false);
+  });
 });

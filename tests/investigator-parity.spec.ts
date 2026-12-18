@@ -29,6 +29,7 @@ for (const period of ['control', 'fault'] as const) {
       let session: string | undefined;
       let dataset: string | undefined;
       let valid = false;
+      let plannedMetrics = 0;
       let armed = false;
       const dry = mode === 'dry';
       const reference = { requests: 0, errors: 0 };
@@ -73,6 +74,8 @@ for (const period of ['control', 'fault'] as const) {
               msg.metricPlan?.current?.paths?.length === 4 && msg.metricPlan?.totals?.paths?.length === 2 &&
               msg.metricPlan?.baseline?.paths?.length === 2;
             if (valid && !dry) {
+              plannedMetrics = msg.metricPlan.current.paths.length + msg.metricPlan.totals.paths.length +
+                msg.metricPlan.baseline.paths.length;
               counts.starts++;
               const receipt = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
               if (receipt.status() === 202) session = (await receipt.json()).items?.[0]?.sessionId;
@@ -170,6 +173,11 @@ for (const period of ['control', 'fault'] as const) {
       console.log({ charts, waterfalls: evidence.traces });
       console.log({ period, engine, elapsedSeconds: Math.round((Date.now() - began) / 1000), ...counts, reference, ...score });
       if (counts.blocked || !score.pass) throw Error('Incomplete or incorrect investigation');
+      // A correct diagnosis can still exceed the agent's metric plan.
+      // Visible result cards give a lower bound on calls, not a runtime quota.
+      if (server && score.metricCards > plannedMetrics) {
+        throw Error(`Server returned ${score.metricCards} metrics results for ${plannedMetrics} planned reads`);
+      }
     });
   }
 }
