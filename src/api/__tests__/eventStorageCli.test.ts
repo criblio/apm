@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bindEventStorage, firstInstallSettings } from '../../../scripts/readSettings';
+import { bindEventStorage, firstInstallSettings, restoreEventStorage } from '../../../scripts/readSettings';
 
 vi.mock('@criblio/app-utils/auth', () => ({ getCachedBearerToken: vi.fn(async () => '') }));
 
@@ -50,6 +50,20 @@ describe('first-install CLI event storage binding', () => {
     expect(() => firstInstallSettings({}, true, 'bad | id')).toThrow();
     expect(() => firstInstallSettings({}, true, '')).toThrow();
     expect(firstInstallSettings(bound, true, 'federated')).toEqual(bound);
+  });
+
+  it('reverses only the operator binding and refuses overwritten or concurrent settings', async () => {
+    const requests = mockSettings(Response.json(bound), new Response(), Response.json(selected));
+    await restoreEventStorage(credentials, selected, destination);
+    expect(requests[1]).toEqual({ method: 'PUT', url: kvPath, body: selected });
+    const restored = mockSettings(Response.json(selected));
+    await restoreEventStorage(credentials, selected, destination);
+    expect(restored).toHaveLength(1);
+    for (const patch of [{ other: true }, { eventDataset: 'unrelated' }]) {
+      const edits = mockSettings(Response.json({ ...bound, ...patch }));
+      await expect(restoreEventStorage(credentials, selected, destination)).rejects.toThrow('rollback');
+      expect(edits).toHaveLength(1);
+    }
   });
 
   it('distinguishes an absent settings key from an unavailable store', async () => {

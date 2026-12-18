@@ -176,8 +176,10 @@ Upgrading does not move history. A legacy installation already pointing at
 Lake with no writable history needs separate operator review. Do not edit
 KV to switch destinations. The [operator staging workflow](sessions/2026-12-18-event-migration.md)
 prepares storage and verifies bounded windows independently of activation.
-Before changing writers, verify complete historical coverage, cold incident
-recovery, debounce state and rollback. See the [original design](sessions/2026-12-18-event-storage.md).
+Only the explicit operator switch changes the six definitions and the
+shared binding. It checks historical coverage, recent event fingerprints,
+cold incident recovery and a quiet interval. Keep both datasets through
+post-switch verification. See the [original design](sessions/2026-12-18-event-storage.md).
 
 ## Review saved-search ownership
 

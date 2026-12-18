@@ -1,4 +1,4 @@
-/** Operator-only storage preparation. This command cannot change routing. */
+/** Operator-only storage migration. Only --switch can change routing. */
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { createNodeHttpClient, isSameAsPlan } from '@criblio/app-utils/provisioner';
 import { datasetPath } from '@criblio/app-utils/dataset-provisioner';
@@ -10,15 +10,20 @@ import { getProvisioningPlan } from '../src/api/provisionedSearches.js';
 import { alertView, desiredPolicy } from '../src/api/alertAuthority.js';
 import { sources } from '../src/api/decisionInputs.js';
 import { kqlDatasetId } from '../src/api/kqlSafety.js';
-import { readSettings } from './readSettings.js';
-import { MigrationError, checkEventAccess, checkStagedEvents, checkWindow, transferWindow, verifyStagedMembership } from './eventHistory.js';
+import { readFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { bindEventStorage, readSettings, restoreEventStorage } from './readSettings.js';
+import { activeInstallation, applyRouting, prepareRouting, reviewedHistory, settledWindow } from './eventRouting.js';
+import { MigrationError, checkEventAccess, checkStagedEvents, checkStagedIds, checkWindow, historyBatches, transferWindow, verifyStagedMembership } from './eventHistory.js';
 
 const [action, source, target, ...args] = process.argv.slice(2);
-const range = action === '--compare' || action === '--copy';
-if ((!range && !['--review', '--prepare', '--canary', '--verify-state'].includes(action)) || !source ||
-    target !== DEFAULT_EVENT_DATASET || source === target || args.length !== (range ? 2 : 0) ||
-    !args.every(value => /^\d{10}$/.test(value))) {
-  console.error('Usage: npm run provision:events -- (--review|--prepare|--canary|--compare|--copy|--verify-state) SOURCE apm_events [START_SEC END_SEC]');
+const switching = action === '--switch';
+const batch = action === '--backfill' || action === '--audit-history';
+const range = batch || action === '--compare' || action === '--copy';
+if ((!range && !switching && !['--review', '--prepare', '--canary', '--verify-state', '--preview-switch'].includes(action)) || !source ||
+    target !== DEFAULT_EVENT_DATASET || source === target || args.length !== (range ? 2 : switching ? 1 : 0) ||
+    (range && !args.every(value => /^\d{10}$/.test(value)))) {
+  console.error('Usage: npm run provision:events -- (--review|--prepare|--canary|--compare|--copy|--audit-history|--backfill|--verify-state|--preview-switch|--switch) SOURCE apm_events [START_SEC END_SEC | RECEIPTS.json]');
   process.exit(1);
 }
 
@@ -46,8 +51,9 @@ async function main() {
 
   const { installed, plan } = await review();
   configureProvisioning({ ...initial, eventDataset: target });
-  const changed = getProvisioningPlan().map(row => installed.backend && row.id === sources.alerts
-    ? alertView(desiredPolicy()) : row).filter(row => {
+  const candidate = getProvisioningPlan().map(row => installed.backend && row.id === sources.alerts
+    ? alertView(desiredPolicy()) : row);
+  const changed = candidate.filter(row => {
       const current = installed.current.find(s => s.id === row.id);
       return !current || !isSameAsPlan(row, current);
     }).map(row => row.id);
@@ -75,10 +81,25 @@ async function main() {
     if (page.items.length !== 1 || row.id !== target ||
         row.expectedRelativeTimeRange?.earliest !== '-' + current.retentionDays + 'd' ||
         row.expectedRelativeTimeRange.latest !== '1d') throw new MigrationError('Review the timestamp acceptance window.');
-    if (range) checkWindow(window, current.retentionDays);
+    if (range && !batch) checkWindow(window, current.retentionDays);
   }
   await verifyDestination();
-  if (action === '--verify-state') {
+  if (action === '--preview-switch' || switching) {
+    if (!installed.backend || initial.eventDataset !== undefined || desiredPolicy().cadence !== '5m') {
+      throw new MigrationError('Require the original five-minute backend policy before switching.');
+    }
+    if (switching) {
+      const receipts = JSON.parse(await readFile(args[0], 'utf8'));
+      const minimum = reviewedHistory(receipts, source, plan.retentionDays, Math.floor(Date.now() / 1000));
+      console.log('Verified distinct staged event IDs', await checkStagedIds(http, minimum, plan.retentionDays));
+    }
+    if (!switching) {
+      const changes = await prepareRouting(http, await activeInstallation(http), installed.plan, candidate);
+      console.log('Verified installation, routing, schedules, owners and notification bindings', changes.length);
+      return;
+    }
+  }
+  if (action === '--verify-state' || switching) {
     const status = await http.get('/apps/apm/backend/status') as {
       items: { state: string; installationId: string }[];
     };
@@ -87,17 +108,54 @@ async function main() {
       throw new MigrationError('Check backend readiness and the scheduled incident fold.');
     }
     const end = Math.floor(Date.now() / 1000);
-    const recent = await transferWindow(http, source, { start: end - 900, end });
+    const recent = await transferWindow(http, source, { start: end - (switching ? 3600 : 900), end });
     if (recent.missing || !recent.source) {
-      throw new MigrationError('Latest 15 minutes are missing or incomplete. Keep the original writer.');
+      throw new MigrationError('Recent events are missing or incomplete. Keep the original writer.');
     }
     configureProvisioning({ ...initial, eventDataset: target });
     const state = await verifyStagedMembership(http, status.items[0].installationId, fold.query);
     await verifyDestination();
     console.log('Matched recent events and rebuilt incident state', { events: recent.source, ...state });
+    if (switching) {
+      const changes = await prepareRouting(http, status.items[0].installationId, installed.plan, candidate);
+      const deadline = await settledWindow(http, changes, status.items[0].installationId);
+      if (Math.floor(Date.now() / 300_000) !== Math.floor(end / 300)) {
+        throw new MigrationError('Verification crossed an alert cycle. Refresh the tail.');
+      }
+      const bound = { ...initial, eventDataset: target };
+      await applyRouting(http, changes, {
+        bind: () => bindEventStorage(credentials, initial, target),
+        restore: () => restoreEventStorage(credentials, initial, target),
+        async verify() {
+          const saved = await readSettings(credentials);
+          if (!isDeepStrictEqual(saved, bound)) throw new MigrationError('Changed settings.');
+          configureProvisioning(saved);
+          const after = await planOnly(http);
+          if (!after.backend || after.actions.some(a => a.kind !== 'noop') ||
+              await activeInstallation(http) !== status.items[0].installationId) {
+            throw new MigrationError('Check the active backend and search inventory.');
+          }
+        },
+      }, deadline);
+      console.log('Verified the six changes and settings/app. Check consecutive scheduled publications.');
+      return;
+    }
   }
   if (action === '--canary') console.log('Verified marked events', await checkStagedEvents(http, source));
-  if (range) {
+  if (batch) {
+    const seen = new Set<string>();
+    for (const part of historyBatches(window, plan.retentionDays)) {
+      const guard = async () => {
+        await verifyDestination();
+        checkWindow({ start: part.start, end: part.start + 1 }, plan.retentionDays);
+      };
+      console.log('Checking', part.start, part.end);
+      const result = await transferWindow(http, source, part, action === '--backfill' ? guard : undefined, seen);
+      console.log('Compared', part.start, part.end, result.source, 'missing', result.missing, 'cumulative', seen.size);
+      if (result.missing) throw new MigrationError('Incomplete history range.');
+      console.log(JSON.stringify({ source, target, ...part, events: result.source, missing: result.missing }));
+    }
+  } else if (range) {
     const report = await transferWindow(http, source, window, action === '--copy' ? verifyDestination : undefined);
     console.log({ ...window, ...report });
   }

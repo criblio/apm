@@ -24,8 +24,11 @@ The original 30-day inventory exceeded the client timeout. Its private job
 was canceled and the queue drained. Use short, sequential windows.
 Two comparisons agreed on the sample. This cannot establish full historical
 coverage or speedup. Local checks passed for 851 unit tests and 101 browser
-tests, plus package inspection and static security checks. The write paths
-for validation events and history transfer have only been tested with mocks.
+tests, plus package inspection and static security checks. The live round trip later confirmed two marked
+events on the destination
+and neither on the source. A first copy matched all 51 records in the
+sample. A split export receipt reported 3,810 records in progress and 91
+at completion. Independent readback matched all 3,901. No replay was needed.
 
 ## First-run setup
 
@@ -66,7 +69,8 @@ changes. The comparison uses private jobs and returns only aggregate counts
 to the console. It compares event ID hashes, exact timestamps and
 [SHA-256 fingerprints](https://docs.cribl.io/search/hash-sha256/) of projected
 fields, including debounce counters, references, notes and deployment data.
-Use whole Unix seconds for a completed interval of at most one hour.
+Use whole Unix seconds for a completed interval. Single-window commands
+accept up to one hour.
 The start is inclusive and the end exclusive. Keep a five-minute margin
 inside retention. Stop at 5,000 events and split larger intervals.
 On a read timeout the CLI tries to cancel only its own private job after
@@ -83,6 +87,10 @@ workspace, destination, changes and any permanent appends before use.
 | `--prepare SOURCE apm_events` | Create the dataset if absent, or verify placement and reuse it. No KV or writer changes. |
 | `--canary SOURCE apm_events` | Append two marked synthetic events. Verify one of each datatype on the destination and neither on the source. |
 | `--copy SOURCE apm_events START_SEC END_SEC` | Append only missing product events for one reviewed interval. Recheck settings, inventory, storage and access before export. Check export statistics and independently read back the destination. |
+| `--backfill SOURCE apm_events START_SEC END_SEC` | Copy a reviewed interval of up to 30 days in consecutive windows of at most 18 hours. Append only missing rows. |
+| `--audit-history SOURCE apm_events START_SEC END_SEC` | Check the same windows without exporting. Stop on the first mismatch. |
+| `--verify-state SOURCE apm_events` | Verify the most recent 15 minutes and compare the staged rebuild to the current private fold. |
+| `--preview-switch SOURCE apm_events` | Check the deployed version, owners, definitions and bindings without patching resources. |
 
 Copy uses an explicit column list and excludes validation records. It
 does not export raw telemetry. Incident text and investigation summaries
@@ -94,9 +102,8 @@ ingestion settles. Never replay a write blindly.
 
 ## Before switching routing
 
-The live canary, history copy and switch remain pending. Two additional
-15-minute samples, six and 29 days back, each matched 54 distinct supported
-IDs in the source and zero in the destination. Both datasets use the same
+Two additional 15-minute samples, six and 29 days back, each matched 54
+distinct supported IDs in the source and zero in the destination. Both datasets use the same
 provider. Its direct user and team access lists were empty. The current
 private snapshot carried 21 memberships and required 102 hours of incident
 history at the time of review.
@@ -109,20 +116,50 @@ and severity changes, against the same installation's private snapshot
 before and after the rebuild. It stops if the source changes or no valid
 snapshot is available. This check complements the full interval audit.
 In staging the empty destination correctly failed the recent-history gate.
-Successful reconstruction on copied data remains unverified.
 
 Keep the original writer active during preparation. Verify the marked round
-trip, then copy and compare reviewed intervals. Track coverage independently, including
-retention boundaries, IDs repeated across windows and late arrivals.
+trip, then copy and compare reviewed intervals. Track coverage independently,
+including retention boundaries, IDs repeated across windows and late arrivals.
 Run a final overlap check and verify the incident fold against the current
 private state using [the recovery procedure](../development.md#recover-private-incident-state).
 
 The affected definitions are `criblapm__home_alerts`, `criblapm__alert_history`,
 `criblapm__incident_grouper`, `criblapm__incidents_state`,
-`criblapm__deploy_events` and `criblapm__noise_budget`. The staging command
-cannot patch them. Changing KV alone cannot switch the active backend.
-For an approved change, retain the verified definitions and settings for
-rollback. Coordinate a single writer and check consecutive publications,
-retries, alert counters, incident membership and recovery before accepting
-the switch. Reconcile any events written during a rollback. Preserve both
-datasets until validation is complete.
+`criblapm__deploy_events` and `criblapm__noise_budget`. Changing KV alone
+cannot switch the active backend.
+
+## Switch an existing backend installation
+
+Keep the successful JSON lines from the verified backfill or audit. Save
+one JSON array in chronological order with one receipt per interval.
+Each receipt has `source`, `target`, `start`, `end`, `events` and `missing`.
+Review the retained history boundary and wait for the intentional five-minute
+margin to expire. The receipts must cover the entire retained interval up to
+the last hour. Recheck any interrupted interval independently before using
+its receipt. Never splice together results from different workspaces.
+
+Upgrade the app with routing unchanged. Preview the switch, then copy the
+last missing events using the bounded commands above. Pause manual incident
+edits and other provisioning during the switch. Only after explicit approval
+for all six definitions and `settings/app`, run the following as the operator.
+
+```sh
+npm run provision:events -- --switch otel apm_events receipts.json
+```
+
+The command supports the five-minute backend evaluator on legacy storage.
+It checks coverage, counts distinct IDs on the destination, compares the
+final hour and verifies the cold rebuild. It requires a settled minute-four
+interval after the incident job completes and before second 40 of that
+minute. If it misses the window, review the new tail before trying again.
+It retains the six definitions in memory, updates the native view last and
+then binds the shared setting. Verification checks all scheduled searches.
+Failure during the switch restores only the exact replacements it can still
+verify. Reconcile any ambiguous responses or intervening edits manually.
+
+Keep the original dataset. Check at least two consecutive publications with
+`npm run provision:alerts -- --verify criblapm__home_alerts` after the view
+finishes in each cycle. Verify the old source has no new evaluation IDs,
+the current incident membership matches, and the alert counters continue.
+If a later problem requires reversing routing, reconcile any intervening
+events before restoring the previous writer.

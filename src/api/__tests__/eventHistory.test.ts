@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  cancelTimedOutRead, checkEventAccess, checkStagedEvents, checkWindow, compareWindow, copyQuery, fingerprintQuery,
-  historyJob, indexWindow, transferWindow,
+  cancelTimedOutRead, checkEventAccess, checkStagedEvents, checkStagedIds, checkWindow, compareWindow, copyQuery, fingerprintQuery,
+  historyBatches, historyJob, indexWindow, transferWindow, verifyExportReceipt,
 } from '../../../scripts/eventHistory.js';
 
 const range = { start: 1_790_000_000, end: 1_790_003_600 };
@@ -45,6 +45,43 @@ describe('existing installation event history', () => {
     }
     expect(() => copyQuery('apm_events', range)).toThrow();
     expect(() => copyQuery('bad" | send', range)).toThrow();
+  });
+
+  it('covers an explicit range with contiguous bounded batches and rejects repeats before export', async () => {
+    const start = range.start;
+    const end = start + 20 * 3600;
+    const batches = [...historyBatches({ start, end }, 30, end)];
+    expect(batches).toEqual([{ start, end: start + 18 * 3600 }, { start: start + 18 * 3600, end }]);
+    expect(() => [...historyBatches({ start, end }, 30, end - 1)]).toThrow();
+    expect(() => [...historyBatches({ start, end }, 30, start + 30 * 86400)]).toThrow();
+    const seen = new Set<string>();
+    await transferWindow(client(page([row]), page([row])), 'source', batches[0], undefined, seen);
+    const guard = vi.fn(async () => {});
+    const http = client(page([{ ...row, stamp: end - 1 }]));
+    await expect(transferWindow(http, 'source', batches[1], guard, seen)).rejects.toThrow('repeated');
+    expect(guard).not.toHaveBeenCalled();
+    expect(http.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('recognizes split Search progress receipts and rejects any reported drop', () => {
+    const progress = { status: 'Exporting', eventsOut: 3810 };
+    const done = { status: 'Exporting complete', eventsOut: 91 };
+    verifyExportReceipt([done, progress, { status: 'Begin exporting' }], 3901);
+    verifyExportReceipt([progress, { ...done, eventsOut: 3901 }], 3901);
+    for (const rows of [[progress], [done, done], [done, { ...progress, eventsDropped: 2 }],
+      [done, { ...progress, eventsOut: '3810' }], [done]]) {
+      expect(() => verifyExportReceipt(rows, 3901)).toThrow('Ambiguous');
+    }
+  });
+
+  it('requires a complete distinct ID count across all of the retained batches', async () => {
+    const tally = { events: 200, ids: 200, ambiguous: 0 };
+    const http = client(page([tally]));
+    expect(await checkStagedIds(http, 198, 30)).toBe(200);
+    expect(http.post.mock.calls[0][1]).toMatchObject({ earliest: '-30d', isPrivate: true });
+    for (const patch of [{ ids: 199 }, { ambiguous: 1 }, { events: 201 }, { events: 50, ids: 50 }]) {
+      await expect(checkStagedIds(client(page([{ ...tally, ...patch }])), 198, 30)).rejects.toThrow('duplicate');
+    }
   });
 
   it('requires closed windows safely inside retention', () => {

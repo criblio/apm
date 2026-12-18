@@ -25,6 +25,19 @@ export type EventWindow = { start: number; end: number };
 type Row = Record<string, unknown>;
 const maxRows = 5000;
 const day = 86400;
+const batchSeconds = 18 * 3600;
+
+// Oldest first so retention cannot catch up with the tail. Only the
+// explicit range command can request more than one hour at a time.
+export function* historyBatches(range: EventWindow, retention: number, now = Date.now() / 1000) {
+  checkWindow({ ...range, end: Math.min(range.end, range.start + 3600) }, retention, now);
+  if (!Number.isSafeInteger(range.end) || range.end > now || range.end - range.start > 30 * day) {
+    throw new MigrationError('Use a completed interval of at most 30 days.');
+  }
+  for (let start = range.start; start < range.end; start += batchSeconds) {
+    yield { start, end: Math.min(start + batchSeconds, range.end) };
+  }
+}
 
 export function checkWindow({ start, end }: EventWindow, retention: number, now = Date.now() / 1000) {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || !Number.isSafeInteger(retention) ||
@@ -47,7 +60,7 @@ const supported = `isnotempty(event_id) and tolong(schema_version) == ${GENERATE
 
 function scan(dataset: string, window: EventWindow) {
   const { start, end } = window;
-  if (![start, end].every(Number.isSafeInteger) || end <= start || end - start > 3600) throw new MigrationError('Invalid bounds.');
+  if (![start, end].every(Number.isSafeInteger) || end <= start || end - start > batchSeconds) throw new MigrationError('Invalid bounds.');
   return `dataset="${kqlDatasetId(dataset)}"
     | where _time >= ${start} and _time < ${end}
     | where ${STORED_DATATYPE_EXPR} in ("${ALERT_EVENT_DATATYPE}", "${DEPLOY_EVENT_DATATYPE}")
@@ -141,7 +154,7 @@ async function privateJob(http: HttpClient, query: string, earliest: string, lat
       return data;
     },
   }, query, { earliest, latest,
-    limit: maxRows + 1, pageSize: 1000, timeoutMs: 60_000, pollIntervalMs: 1200 }).catch(async err => {
+    limit: maxRows + 1, pageSize: 1000, timeoutMs: 120_000, pollIntervalMs: 1000 }).catch(async err => {
     // A client timeout does not cancel the Leader job. Stop only this
     // invocation's verified read. Preserve the receipt for ambiguous exports.
     if (err instanceof SearchJobError && err.kind === 'timeout' && err.jobId) {
@@ -177,6 +190,27 @@ export async function checkStagedEvents(http: HttpClient, source: string) {
   return { rows: verdict.rows, types: verdict.types };
 }
 
+// Validate identity across batch and process boundaries. Group by the
+// actual ID so approximate distinct counts cannot hide a duplicate.
+export async function checkStagedIds(http: HttpClient, minimum: number, days: number) {
+  if (!Number.isSafeInteger(minimum) || minimum < 1 || !Number.isSafeInteger(days) || days < 1) {
+    throw new MigrationError('Check the reviewed history totals.');
+  }
+  const query = `dataset="${target}"
+    | where ${STORED_DATATYPE_EXPR} in ("${ALERT_EVENT_DATATYPE}", "${DEPLOY_EVENT_DATATYPE}")
+    | where isnull(is_canary) or tostring(is_canary) != "true"
+    | summarize copies=count() by event_id=tostring(event_id)
+    | summarize ids=count(), events=sum(copies), ambiguous=countif(copies != 1 or isempty(event_id))
+    | limit 1`;
+  const rows = await privateJob(http, query, '-' + days + 'd', 'now');
+  const row = rows[0];
+  if (rows.length !== 1 || !Number.isSafeInteger(row.ids) || Number(row.ids) < minimum ||
+      row.events !== row.ids || row.ambiguous !== 0) {
+    throw new MigrationError('Check for missing or duplicate event IDs in the staged history.');
+  }
+  return row.ids;
+}
+
 // Require a fresh private state before and after the cold read. The CLI
 // supplies the installed query for validation only. Never execute it here.
 export async function verifyStagedMembership(http: HttpClient, installation: string, originalQuery: string) {
@@ -194,18 +228,37 @@ export async function verifyStagedMembership(http: HttpClient, installation: str
   return { hours: before.hours, members: before.members };
 }
 
+// Search can emit progress deltas and only the final chunk on completion.
+// Some runs give a single cumulative total. Neither shape replaces readback.
+export function verifyExportReceipt(rows: Row[], expected: number) {
+  const reports = rows.filter(row => row.status !== 'Begin exporting' || 'eventsOut' in row || 'eventsDropped' in row);
+  const complete = reports.filter(row => row.status === 'Exporting complete');
+  const stats = readExportStats(complete);
+  if (complete.length !== 1 || !stats || reports.some(row =>
+    (row.status !== 'Exporting complete' && row.status !== 'Exporting') ||
+    !Number.isSafeInteger(row.eventsOut) || Number(row.eventsOut) < 0 ||
+    (row.eventsDropped !== undefined && row.eventsDropped !== 0) ||
+    Object.keys(readExportStats([row])?.dropReasons ?? {}).length > 0) ||
+      (stats.eventsOut !== expected && reports.reduce((sum, row) => sum + Number(row.eventsOut), 0) !== expected)) {
+    throw new MigrationError('Ambiguous export. Review the same window without writing before any further action.');
+  }
+}
+
 export async function transferWindow(http: HttpClient, source: string, window: EventWindow,
-    approve?: () => Promise<void>) {
+    approve?: () => Promise<void>, seen?: Set<string>) {
   const read = async (id: string) => indexWindow(await historyJob(http, fingerprintQuery(id, window), window), window);
   const original = await read(source);
+  if (seen) {
+    for (const id of original.keys()) {
+      if (seen.has(id)) throw new MigrationError('Event ID repeated across history windows.');
+      seen.add(id);
+    }
+  }
   const before = compareWindow(original, await read(target));
   if (!approve || !before.missing) return before;
   await approve();
   const receipt = await historyJob(http, copyQuery(source, window), window);
-  const stats = readExportStats(receipt);
-  if (!stats || stats.eventsOut !== before.missing || stats.eventsDropped !== 0) {
-    throw new MigrationError('Ambiguous export. Review the same window without writing before any further action.');
-  }
+  verifyExportReceipt(receipt, before.missing);
   const after = compareWindow(original, await read(target));
   if (after.missing) throw new MigrationError('Incomplete copy. Allow for ingestion and review the same window.');
   return after;
