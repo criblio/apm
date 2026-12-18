@@ -31,6 +31,9 @@ describe('the APM installation contains a single bounded Investigator', () => {
   });
 
   it('requires metrics first, time-bounded comparisons and polling before rendering trace results', () => {
+    expect(instructions).toContain('alone mean zero observed failures');
+    expect(instructions).toContain('If the entire operation');
+    expect(instructions).toContain('coverage is incomplete');
     const metrics = instructions.indexOf('GET ' + search + '/query?searchJobSource=metrics');
     expect(metrics).toBeGreaterThan(0);
     expect(metrics).toBeLessThan(instructions.indexOf('POST ' + search + '/jobs'));

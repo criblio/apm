@@ -29,13 +29,16 @@ export function assessPayment(e: Evidence, period: 'fault' | 'control', start: n
   const requests = scope.some(m => /criblapm_requests_total/.test(m.query));
   const p95 = scope.some(m => /criblapm_(?:request|op)_latency_ms/.test(m.query) && /p95/.test(m.query));
   const waterfall = e.traces.some(trace => trace.payment && trace.spans > 1);
-  const baseline = /\b(?:baseline|prior|previous|preceding)\b/i.test(e.findings);
+  const baseline = /\b(?:baseline|prior|previous(?:ly)?|preceding)\b/i.test(e.findings);
 
   // Score the answer only, never the question, chart axes or raw job output.
   // A pair of unrelated numbers (timestamps, p95, etc.) isn't a denominator.
-  const text = e.findings.replace(/(\d),(?=\d{3}\b)/g, '$1');
+  const text = [e.findings, e.conclusion].join('\n').replace(/(\d),(?=\d{3}\b)/g, '$1');
   const n = reference.requests, k = reference.errors;
-  const totals = text.split('\n').some(line => {
+  // A zero in a different finding (for example an error-free sampled
+  // trace) cannot validate a report that calls the numerator unknown.
+  const unknownTotal = new RegExp('\\b(?:unknown|unavailable|undetermined|n/a)\\s*(?:/|of)\\s*' + n + '\\b', 'i');
+  const totals = !unknownTotal.test(text) && text.split('\n').some(line => {
     const counts = (line.match(/(?<![.\d:])\d+(?!\d|\.\d|%|:)/g) ?? []).map(Number);
     if (!counts.includes(n) || !/\b(?:errors?|failed|failures?|unsuccessful)\b/i.test(line)) return false;
     return counts.includes(k) || k === 0 && /\b(?:no|zero) (?:errors?|failures?|failed)\b/i.test(line);

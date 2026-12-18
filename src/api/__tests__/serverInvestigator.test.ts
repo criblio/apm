@@ -53,6 +53,8 @@ describe('manual APM server sessions', () => {
     expect(message.preamble).toContain("tostring(resource.attributes['service.name'])");
     expect(message.preamble).toContain('dataset="my_spans"');
     expect(message.preamble).toContain('criblapm_requests_total');
+    expect(message.preamble).toContain('0/N observed errors');
+    expect(message.preamble).toContain('If the operation is absent');
     expect(message.preamble).toContain('criblapm_edge_latency_ms');
     expect(message.preamble).not.toMatch(/render_trace|run_metrics_query|present_investigation_summary/);
   });

@@ -99,4 +99,12 @@ describe('paired Investigator scoring', () => {
     expect(control(544).pass).toBe(true);
     expect(control(562)).toMatchObject({ pass: false, correct: true, totals: false });
   });
+  it('recognizes previously compared counts and rejects an unknown failure numerator', () => {
+    const answer = { ...good, conclusion: 'Healthy',
+      findings: 'Charge had 0/544 failures (0%) vs 0/524 previously.' };
+    const reference = { requests: 544, errors: 0 };
+    expect(assessPayment(answer, 'control', t, reference)).toMatchObject({ pass: true, baseline: true });
+    expect(assessPayment({ ...answer, conclusion: 'Healthy. Failures unknown/544.' }, 'control', t, reference))
+      .toMatchObject({ totals: false, pass: false });
+  });
 });

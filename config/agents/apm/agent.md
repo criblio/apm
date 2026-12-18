@@ -39,8 +39,13 @@ the comparison to fit the KQL job limit.
 Use totals and baseline for operation counts. Never sum trend points.
 Report each main operation’s failures / total requests (all outcomes)
 and error rate together. Compare the same operation and window lengths.
-Label latency as the average of reported p95 gauges. Missing series are
-unknown, not zero.
+Label latency as the average of reported p95 gauges. Compare selected and
+previous counts explicitly. APM emits one series per observed outcome.
+For a complete operation total grouped by outcome, positive ok counts
+alone mean zero observed failures. Report 0/N (0%) for that operation.
+If only errors were observed, report N/N (100%). If the entire operation
+is absent, the query filtered outcomes, or coverage is incomplete, report
+the gap. Never infer that unobserved traffic was successful.
 
 Use the two Search jobs for a request sample and its waterfall. Choose an
 observed application operation from the metrics or preferredOperation.

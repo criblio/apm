@@ -167,6 +167,12 @@ Key series (all \`criblapm_\` prefixed; core PromQL only — no
   counter; total with \`sum_over_time\`, NOT \`rate\`/\`increase\`:
   \`sum(sum_over_time(criblapm_requests_total[15m])) by (svc)\`.
   Error rate = the \`outcome="error"\` slice over the total.
+  Only observed outcomes emit series. For complete totals grouped by
+  operation and outcome with both outcomes allowed, N positive ok requests
+  alone mean 0/N observed errors (0%). Errors alone mean N/N (100%).
+  If the operation is absent, the response is partial or the selector
+  filtered outcomes, report missing coverage instead. Compare the selected
+  and previous windows explicitly for the same operation.
 - \`criblapm_request_latency_ms{svc,quantile}\` and
   \`criblapm_op_latency_ms{svc,operation,quantile}\` — precomputed
   latency **gauges** in ms, \`quantile\`∈{p50,p95,p99}; read with
