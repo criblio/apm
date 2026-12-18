@@ -5,16 +5,15 @@ import { sources } from '../src/api/decisionInputs.js';
 import { getHandoffPlan, ownership, type SearchRow } from '../src/api/handoffPlan.js';
 import { membershipSnapshot, recoveryDefinition, recoveryHours, recoveryLimit } from '../src/api/incidentRecovery.js';
 import { checkBindings } from '../src/api/searchHandoff.js';
-import { checkWindow } from '../src/api/handoffReadiness.js';
+import { checkWindow, recentScheduledJobs } from '../src/api/handoffReadiness.js';
 
 const id = sources.members;
 const path = savedSearchesPath(id);
 const jobs = '/m/default_search/search/jobs';
-type Job = SearchRow & { status: string; timeCreated: number; timeCompleted: number };
+type Job = Awaited<ReturnType<typeof recentScheduledJobs>>[number];
 
 async function latest(http: HttpClient) {
-  const page = await http.get(jobs + '?type=scheduled&offset=0&limit=200') as { items: Job[] };
-  const runs = page.items.filter(job => job.id.startsWith(id + '.')).sort((a, b) => b.timeCreated - a.timeCreated);
+  const runs = (await recentScheduledJobs(http)).filter(job => job.id.startsWith(id + '.'));
   if (runs.length && (!Number.isFinite(runs[0].timeCreated) || runs[0].timeCreated === runs[1]?.timeCreated)) {
     throw Error('Ambiguous scheduled state.');
   }

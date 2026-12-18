@@ -6,6 +6,7 @@ import { onRequest } from '../../../backend/searchHandoff';
 import { decisionInputs, sources } from '../decisionInputs';
 import { getHandoffPlan, requiredLookups, type SearchRow } from '../handoffPlan';
 import { handoff, reviewHandoff } from '../searchHandoff';
+import { recentScheduledJobs } from '../handoffReadiness';
 
 configureProvisioning({});
 const target = getHandoffPlan().find(item => item.id === sources.edges)!;
@@ -66,6 +67,16 @@ beforeEach(() => configureProvisioning({}));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('operator-led private saved search migration', () => {
+  it('requires newest first and excludes a possibly split timestamp at the page boundary', async () => {
+    const { options } = workspace();
+    const page = { count: 3, totalCount: 4, offset: 0, items: [4, 2, 2].map(timeCreated => ({ timeCreated })) };
+    const get = vi.fn().mockResolvedValue(page);
+    const http = { ...options.http, get };
+    expect(await recentScheduledJobs(http)).toEqual([{ timeCreated: 4 }]);
+    expect(get).toHaveBeenCalledWith(expect.stringContaining('sortExp=timeCreated&sortDir=desc'));
+    page.items.reverse();
+    await expect(recentScheduledJobs(http)).rejects.toThrow(/order/);
+  });
   it.each([true, false])('verifies the new installation after a single handoff, response lost %s', async lose => {
     const { state, writes, options } = workspace();
     const reviewed = await reviewHandoff(options, id);
@@ -117,7 +128,7 @@ describe('operator-led private saved search migration', () => {
         ...(row.id === sources.alerts && problem === 'late' ? { timeCreated: Date.now() - 105_000 } : {}),
         ...(row.appOwner && problem === 'stale' ? { timeCreated: Date.now() - 250_000 } : {}),
         ...(row.appOwner && problem === 'foreign' ? { appOwner: { ...context, installationId: 'old' } } : {}),
-      })));
+      })).sort((a, b) => b.timeCreated - a.timeCreated));
       if (path.includes('/results?')) {
         const job = { id: path.split('/').at(-2) };
         const header = { job, offset: 0, totalEventCount: 1, isFinished: true };
