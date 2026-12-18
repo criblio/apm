@@ -45,6 +45,39 @@ test('Copilot accepts a question, displays the reply and starts fresh', async ({
   await expect(composer).toBeEditable();
 });
 
+test('a scoped Copilot review skips fleet reads and keeps historical bounds and signals', async ({ page }) => {
+  const prompts: string[] = [];
+  let preflight = 0;
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('/ai/q/agents/local_search')) {
+      prompts.push(request.postData() ?? '');
+      return route.fulfill({ body: '{"role":"assistant","content":"Scoped review."}\n' });
+    }
+    if (path.endsWith('/search/jobs') || path.endsWith('/search/query')) {
+      preflight++;
+      return route.abort();
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/compare');
+  await expect(page.getByPlaceholder('trace id').first()).toBeVisible();
+  preflight = 0;
+  await page.evaluate(() => {
+    const seed = { service: 'store', earliest: '1797524700', latest: '1797525600', serviceReview: {},
+      knownSignals: ['Synthetic service signal'], question: 'What is currently wrong with this service?' };
+    history.pushState({ usr: { seed }, key: 'review', idx: (history.state?.idx ?? 0) + 1 }, '', '/investigate');
+    window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+  });
+  await expect(page.getByText('Scoped review.')).toBeVisible();
+  expect(preflight).toBe(0);
+  expect(prompts).toHaveLength(1);
+  for (const token of ['Synthetic service signal', '1797524700', '1797525600', 'Service review.']) {
+    expect(prompts[0]).toContain(token);
+  }
+});
+
 test('Copilot keeps the waterfall and retries only a disconnected reply', async ({ page }) => {
   const traceId = '0123456789abcdef0123456789abcdef';
   const requests: string[] = [];

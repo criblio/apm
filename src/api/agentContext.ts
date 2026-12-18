@@ -1710,6 +1710,13 @@ export function tightenEarliestFromPrompt(question: string): string | null {
   return null;
 }
 
+/** The service review already requests both comparison windows and
+ * dependencies. Other questions may still need fleet-wide discovery. */
+export function serviceReviewPlan(seed: InvestigationSeed) {
+  return seed.service && seed.serviceReview && getMetricsRead()
+    ? serviceMetricPlan(seed.service, seed.earliest ?? '-15m', seed.latest ?? 'now') : undefined;
+}
+
 /**
  * Build the full first-message prompt for a seeded investigation.
  * This is what goes into \`messages[0].content\` on the initial POST.
@@ -1723,8 +1730,7 @@ export function buildSeedPrompt(seed: InvestigationSeed): string {
   const earliest = seed.earliest ?? '-15m';
   const latest = seed.latest ?? 'now';
 
-  const plan = seed.service && seed.serviceReview && getMetricsRead()
-    ? serviceMetricPlan(seed.service, earliest, latest) : undefined;
+  const plan = serviceReviewPlan(seed);
   const scopeLines: string[] = [];
   if (seed.service) scopeLines.push(`- Service: \`${seed.service}\``);
   if (seed.operation) scopeLines.push(`- Operation: \`${seed.operation}\``);

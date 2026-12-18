@@ -194,6 +194,10 @@ report with `headline`, `conclusion`, `evidence`, `confidence`, `gaps` and
 incomplete results or denied access must be reported as gaps. The agent
 uses the same service plan as Copilot. APM builds the full encoded
 metrics paths for Server, including selectors and window lengths.
+For a service review with a valid metrics plan, Copilot uses the supplied
+signals and skips the separate all-service comparison and recent deployment
+lookup. Other questions retain the preliminary checks. Both modes keep
+explicit time bounds when the question also contains relative wording.
 Each group includes a visible range selector to check before a call.
 Instant queries omit the step parameter and still need a range selector
 inside both `sum_over_time` and `avg_over_time`.

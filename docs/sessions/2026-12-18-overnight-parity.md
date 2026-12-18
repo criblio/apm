@@ -56,6 +56,9 @@ Local checks included 776 unit tests and 95 Chromium tests.
   compared against an already affected period. Version 0.21.16 reads the
   scheduled decision for every lookback and deduplicates local signals.
   The badge also considers all operations from the most recent evaluation.
+  The retest on 0.21.17 passed 14 of 14. The badge check succeeded on
+  its revisit 15 minutes 58 seconds after activation. The 15-minute and
+  one-hour panels each displayed a single matching firing alert.
 - The AI slowdown was ineligible. No inbound traffic reached the service.
 - Recommendation cache growth passed all four regression and chart checks
   but only 4 of 14 checks overall. No incident formed. One scheduled p95
@@ -92,3 +95,10 @@ tool attempts. Use `APM_PARITY_TARGET=payment` or `ad` with the
 [opt-in test](2026-12-17-parity.md). Choose two completed 15-minute
 intervals with verified operation traffic. The benchmark selects the
 service and leaves the operation and expected result out of the question.
+
+With the stricter audit, Server passed both ad cases on 0.21.17.
+Copilot issued all eight planned requests plus four preliminary metrics
+reads per case, so both Copilot attempts failed the call budget despite
+correct results. The scoped service review now skips those preliminary
+all-service requests and the unrelated deployment lookup. A local test
+also verifies that relative phrasing cannot change explicit timestamps.
