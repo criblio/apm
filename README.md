@@ -11,7 +11,8 @@ app-scoped KV and provisions Search resources for derived results and alerts.
 ## Review access before sharing APM
 
 **Share APM only with members trusted to read all Search datasets and
-saved-search definitions in this workspace.** APM requests GET on
+saved-search definitions, create saved searches and export events to
+accessible Search datasets in this workspace.** APM requests GET on
 `/m/default_search/search/datasets/*` because administrators select the
 telemetry dataset at runtime. This setting directs queries but cannot
 limit authorization. Members may gain access through APM to unrelated data
@@ -19,8 +20,25 @@ even when they lack direct access in Search.
 
 APM also requests GET on the saved-search collection and its child paths,
 including query text. These grants apply to the UI and every backend function.
-The lifecycle preview reports counts only. Provisioning changes still
-require the permissions of the person or CLI applying them.
+The [backend decision comparison](docs/sessions/2026-12-17-backend-comparison.md)
+adds app-wide GET on `/m/default_search/search/query`. It requests cached
+results of one scheduled search. The endpoint remains manual because
+private results can deny the app identity. To run the same checks as an
+authorized operator, use `node --env-file=.env --import tsx eval/replay.ts --cached`.
+Keep results private. A partial comparison exits nonzero. The grant itself allows general inline
+and saved queries, including queries that create jobs. Review this access
+even with Server investigations off. Both the comparison and lifecycle
+preview report aggregate counts.
+
+The [ownership migration](docs/development.md#move-a-private-schedule-to-apm)
+uses POST on `/m/default_search/search/saved` to recreate a reviewed
+schedule under APM. The grant also permits creating unrelated searches.
+Search checks `GET /m/default_search/search/srr/exportToSearchEngine`
+when exporting alert events and `GET /m/default_search/search/srr/exportToLookup`
+when exporting incident membership. These GET grants permit writes to
+accessible Search datasets and overwrites of accessible lookups across
+the app. They apply even if you never migrate. Only the
+operator can remove the original using their own Search permissions.
 
 The [embedded ADE Investigator](docs/server-side-investigations.md) has
 separate grants to read datasets, query metrics, submit Search jobs, read

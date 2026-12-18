@@ -1,3 +1,4 @@
+import { readPaymentEvidence } from '../../eval/investigatorParity';
 import { expect, test, type Page } from '@playwright/test';
 import { installPreviewBase, openCopilotPrompt } from '../helpers/apmApp';
 
@@ -361,6 +362,9 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(main.getByText(/sum_over_time/)).toBeVisible();
     await expect(main.getByText(/private result/)).toHaveCount(0);
     await expect(main.locator('svg path[d]').first()).toBeVisible();
+    const evidence = await readPaymentEvidence(page);
+    expect(evidence.traces).toEqual([{ spans: 2, payment: false }]);
+    expect(evidence.metrics.some(m => m.populated)).toBe(true);
     await page.setViewportSize({ width: 1260, height: 1260 });
     await page.locator('main > div').filter({ has: main }).screenshot({ path: test.info().outputPath('evidence-' + theme + '.png') });
     const sidebar = page.getByRole('complementary', { name: 'Recent sessions' });
@@ -815,12 +819,13 @@ for (const running of [true, false]) {
     const seed = JSON.parse(fresh[0]);
     const earliest = running ? '-6h' : '-40m';
     expect(seed).toMatchObject({ datasetId: 'my_spans', service, question: replacement, earliest, latest: 'now',
-      serviceReview: { task: expect.stringContaining('six PromQL') }, metricsRead: true });
-    expect(seed.metricPlan.current.queries).toHaveLength(4);
-    expect(seed.metricPlan.baseline.queries).toHaveLength(2);
+      serviceReview: { task: expect.stringContaining('eight PromQL') }, metricsRead: true });
+    expect(seed.metricPlan.current.paths).toHaveLength(4);
+    expect(seed.metricPlan.baseline.paths).toHaveLength(2);
     expect(seed.metricPlan.current.earliest).toBe(earliest);
     expect(seed.metricPlan.baseline.latest).toBe(earliest);
-    for (const query of [...seed.metricPlan.current.queries, ...seed.metricPlan.baseline.queries]) {
+    for (const path of [...seed.metricPlan.current.paths, ...seed.metricPlan.totals.paths, ...seed.metricPlan.baseline.paths]) {
+      const query = new URLSearchParams(path.split('?')[1]).get('query');
       expect(query).toContain('="' + service + '"');
       expect(query).not.toContain('checkout');
     }

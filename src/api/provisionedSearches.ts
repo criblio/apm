@@ -30,6 +30,7 @@
  */
 import type { ProvisionedSearch, SeedLookup } from '@criblio/app-utils/provisioner';
 import * as Q from './queries';
+import { decisionInputs } from './decisionInputs';
 import { getSearchCadenceCron, getSearchCadence, offsetCron } from '@criblio/app-utils/cadence';
 import { getMetricsEmit } from './metricsEmit';
 import type { BackfillEmitter } from './metricsBackfill';
@@ -448,6 +449,7 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
       sampleRate: 1,
       schedule: { ...evalCadence },
     },
+    decisionInputs,
     {
       id: 'criblapm__alert_history',
       name: 'Cribl APM - alert history rollup',

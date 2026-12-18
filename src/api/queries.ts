@@ -8,7 +8,15 @@
  * Spans are identified by isnotnull(end_time_unix_nano).
  */
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
-import { alertStateKql, type AlertDebounce } from '@criblio/app-utils/alert-state';
+import { alertStateKql } from '@criblio/app-utils/alert-state';
+import {
+  ALERT_DEBOUNCE, health, operation, INCIDENT_OPEN_BIN, INCIDENT_CLOSE_AFTER_HOURS,
+  INCIDENT_ADJACENCY_WINDOW_MIN, INCIDENT_RESOLVE_DEBOUNCE_MIN,
+} from './decisionPolicy';
+export {
+  ALERT_DEBOUNCE, INCIDENT_OPEN_BIN, INCIDENT_CLOSE_AFTER_HOURS,
+  INCIDENT_ADJACENCY_WINDOW_MIN, INCIDENT_RESOLVE_DEBOUNCE_MIN,
+} from './decisionPolicy';
 import { streamFilterKqlClause, streamFilterSpanKqlClause } from './streamFilter';
 import { errorBaselineKql } from './errorBaseline';
 import { attributeExpr, PROBE_OPERATION_PATTERN, semanticExpr } from './telemetry';
@@ -44,6 +52,7 @@ import {
   kqlFiniteNumber,
   kqlInteger,
   kqlStringLiteral,
+  kqlSpanId,
   kqlTraceId,
 } from './kqlSafety';
 
@@ -77,9 +86,7 @@ const HTTP_STATUS = "coalesce(toint(attributes['http.response.status_code']), to
  * numerically (`tostring(kind)` → "2"/"5"). Pure consumers (accounting,
  * fraud-detection) have only kind 5, so CONSUMER must be included.
  */
-function entrySpanKindClause(): string {
-  return `| where ${KIND} in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")`;
-}
+export const ENTRY_SPAN_KIND_CLAUSE = `| where ${KIND} in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")`;
 
 const HEX_DIGITS = '0123456789abcdef';
 
@@ -385,18 +392,22 @@ export function findTraces(params: FindTracesParams): string {
  * Get all spans for a set of trace IDs. Used both for search result expansion
  * and the single-trace detail view.
  */
-export function traceSpans(traceIds: string[], opts?: QueryOpts & { waterfallOnly?: boolean }): string {
+export function traceSpans(traceIds: string[], opts?: QueryOpts & { waterfallOnly?: boolean; focus?: { spanId: string; parentId?: string } }): string {
   if (traceIds.length === 0 || traceIds.length > 1_000) {
     throw new Error('traceSpans requires between 1 and 1000 trace IDs');
   }
   const inList = traceIds.map((id) => kqlStringLiteral(kqlTraceId(id))).join(', ');
   if (opts?.waterfallOnly) {
+    const focus = opts.focus;
+    const parent = focus?.parentId ? `span_id == ${kqlStringLiteral(kqlSpanId(focus.parentId))}, 1, ` : '';
+    const rank = focus ? `| extend priority=case(span_id == ${kqlStringLiteral(kqlSpanId(focus.spanId))}, 0, ${parent}tostring(status_code) == "2", 2, 3)
+    ` : '';
     return `${spansBase()}
     | where trace_id in (${inList})
     | project trace_id, span_id, parent_span_id, name, kind,
               start_time_unix_nano, end_time_unix_nano,
               status_code=${statusCodeExpr(opts)}, service_name=${svcExpr(opts)}
-    | sort by start_time_unix_nano asc | limit 25`;
+    ${rank}| sort by ${focus ? 'priority asc, ' : ''}start_time_unix_nano asc | limit 25`;
   }
   return `${spansBase()}
     | where trace_id in (${inList})
@@ -409,17 +420,17 @@ export function traceSpans(traceIds: string[], opts?: QueryOpts & { waterfallOnl
     | sort by start_time_unix_nano asc`;
 }
 
-/** Bounded request sample for an explicit follow-up on an incomplete service review. */
+/** Bounded inbound application sample for service reviews and their follow-ups. */
 export function serviceRequestSample(service: string, operation?: string) {
   return `${spansBase()}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     | where ${svcExpr()} == ${kqlStringLiteral(service)} and isnotempty(tostring(trace_id))
     ${operation ? '| where name == ' + kqlStringLiteral(operation)
       : '| where case(tolower(tostring(name)) matches regex ' + kqlStringLiteral(PROBE_OPERATION_PATTERN) + ', 1, 0) == 0'}
     | extend duration_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
              status_code=${statusCodeExpr()}
     | sort by status_code desc, duration_ms desc
-    | project _time, trace_id, name, status_code, duration_ms | limit 5`;
+    | project _time, trace_id, span_id, parent_span_id, name, status_code, duration_ms | limit 5`;
 }
 
 /**
@@ -604,14 +615,6 @@ function priorAlertStateJoin(health = false): string {
 }
 
 /**
- * APM's debounce tunables: the first bad evaluation enters pending, the
- * second fires; three consecutive good evaluations clear resolving → ok.
- * Explicit rather than the framework default so a framework change cannot
- * silently retune APM's alerts.
- */
-export const ALERT_DEBOUNCE: Readonly<AlertDebounce> = { fireAfter: 2, clearAfter: 3 };
-
-/**
  * The debounce state machine shared by every evaluator arm. Expects
  * `is_bad` and the `persisted_*` columns from priorAlertStateJoin(); emits
  * alert_status, consecutive_bad/good, fire_count and transitioned_to.
@@ -638,6 +641,23 @@ function alertStateMachineKql(indent: string): string {
   return lines.map((l, i) => (i === 0 ? l : indent + l)).join('\n');
 }
 
+// Also exercise these exact production expressions against read-only
+// print fixtures on the Leader. Keep the evaluator's emitted KQL stable.
+export const healthSignalKql = `| extend traffic_ratio=iff(prev_requests >= ${health.trafficFloor}, curr_requests / prev_requests, 1.0)
+    | extend signal_type=case(
+               curr_requests == 0 and prev_requests >= ${health.trafficFloor}, "silent",
+               error_bad, "error_rate",
+               curr_p95 >= prev_p95 * ${health.latencyRatio} and curr_p95 >= ${health.latencyUs}
+                 and prev_p95 > 0 and curr_requests >= ${health.samples}
+                 and prev_requests >= ${health.baselineSamples}, "latency",
+               traffic_ratio <= ${health.trafficRatio} and prev_requests >= ${health.trafficFloor}, "traffic_drop",
+               "none")
+    | extend is_bad=(signal_type != "none")`;
+export const operationLatencyKql = `(prev_p95_us > 0
+                         and curr_p95_us >= prev_p95_us * ${operation.latencyRatio}
+                         and curr_p95_us >= ${operation.latencyUs}
+                         and prev_op_requests >= ${operation.baselineSamples})`;
+
 /**
  * Alert evaluator and immutable commit. It computes health, joins the latest
  * persisted evaluator event, applies the state machine, then writes the exact
@@ -658,7 +678,7 @@ export function alertEvaluator(): string {
     // (found by the 2026-08-20 full-suite eval on paymentUnreachable).
     // Synthesize curr_requests=0 rows for services present in the -1h
     // service-summary cache but absent from the current window; the
-    // prev-window volume gate (prev_requests >= 50) still applies, so
+    // prev-window volume gate (prev_requests >= ${health.trafficFloor}) still applies, so
     // a service quiet for over an hour simply ages out of detection
     // after its alert has already fired.
     | union (
@@ -717,19 +737,14 @@ export function alertEvaluator(): string {
     ${priorAlertStateJoin(true)}
     ${errorBaselineKql(getLowVolumeMode())}
     // Both windows cover 15 minutes.
-    | extend traffic_ratio=iff(prev_requests >= 50, curr_requests / prev_requests, 1.0)
-    | extend signal_type=case(
-               curr_requests == 0 and prev_requests >= 50, "silent",
-               error_bad, "error_rate",
-               curr_p95 >= prev_p95 * 3 and curr_p95 >= 100000
-                 and prev_p95 > 0 and curr_requests >= 20
-                 and prev_requests >= 100, "latency",
-               traffic_ratio <= 0.5 and prev_requests >= 50, "traffic_drop",
-               "none")
-    | extend is_bad=(signal_type != "none")
+    ${healthSignalKql}
     ${alertStateMachineKql('    ')}
     | project svc, curr_requests, curr_errors, curr_error_rate,
               prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
+              curr_p95_us=curr_p95, prev_p95_us=prev_p95,
+              prior_ref_n=iff(pinned, persisted_ref_n, 0.0),
+              prior_ref_errors=iff(pinned, persisted_ref_errors, 0.0),
+              prev_status, prev_bad, prev_good, prev_fire_count,
               alert_id, evaluation_id, is_retry,
               signal_type, is_bad, is_persistent,
               alert_status, consecutive_bad, consecutive_good,
@@ -800,10 +815,7 @@ export function alertEvaluator(): string {
         // 20-span volume gate to keep the noise tolerable. Item
         // 1e in ROADMAP. A driver row (curr_p95_us=0, no baseline
         // match) is always good.
-        | extend is_bad=(prev_p95_us > 0
-                         and curr_p95_us >= prev_p95_us * 3
-                         and curr_p95_us >= 250000
-                         and prev_op_requests >= 20),
+        | extend is_bad=${operationLatencyKql},
                  evaluation_id=strcat("criblapm-eval:", tostring(bin(now(), 5m))),
                  // Constant, not iff(is_bad, ..., "none"): the alert id
                  // already names the family, and a resolved row should say
@@ -822,6 +834,8 @@ export function alertEvaluator(): string {
         | where is_bad or prev_status != "ok"
         | project svc, curr_requests, curr_errors, curr_error_rate,
                   prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
+                  curr_p95_us, prev_p95_us, prior_ref_n=0.0, prior_ref_errors=0.0,
+                  prev_status, prev_bad, prev_good, prev_fire_count,
                   alert_id, evaluation_id, is_retry,
                   signal_type, is_bad, is_persistent,
                   alert_status, consecutive_bad, consecutive_good,
@@ -844,6 +858,9 @@ export function alertEvaluator(): string {
               signal_type, is_bad, is_persistent,
               curr_error_rate, prev_error_rate,
               curr_requests, prev_requests, error_ref_n, error_ref_errors,
+              curr_errors, prev_errors, curr_p95_us, prev_p95_us,
+              prev_status, prev_bad, prev_good, prev_fire_count, prior_ref_n, prior_ref_errors,
+              low_volume=${getLowVolumeMode()},
               fire_count, consecutive_bad, consecutive_good
     | export tee=true to search "${quoteDataset()}"`;
 }
@@ -920,26 +937,6 @@ export function investigationEvents(limit = 200, service?: string): string {
 //                            grouper's join surface)
 //
 // Design: docs/research/server-investigations/incidents-and-lifecycle.md.
-
-/** An incident resolves when no member alert is bad and the last firing
- * transition is at least this old (guards flapping). */
-export const INCIDENT_RESOLVE_DEBOUNCE_MIN = 10;
-/** A resolved incident closes (archives) after this quiet period. Only a
- * closed incident lets a new fire open a fresh incident. */
-export const INCIDENT_CLOSE_AFTER_HOURS = 24;
-/** Fires with no live incident to attach to are grouped by this time
- * bin — one new incident per bin. Deliberately coarse: a cascade whose
- * services first fire within the same bin collapses to one incident
- * even before the grouping lookup has caught up. */
-export const INCIDENT_OPEN_BIN = '15m';
-/** Graph-adjacency attach window W: a fire may join an open incident
- * through a dependency edge only while the incident is YOUNG — cascades
- * propagate in minutes. Without W, one long-open incident with a
- * well-connected member (frontend) absorbs every later, unrelated
- * fault: observed live 2026-08-19 when recommendationCacheFailure's
- * latency fire attached to the 4-hour-old paymentFailure incident.
- * Direct member refires are NOT window-limited (reopen semantics). */
-export const INCIDENT_ADJACENCY_WINDOW_MIN = 60;
 
 /**
  * Shared grouper base: one row per firing transition in the window,
@@ -1115,7 +1112,7 @@ export const INCIDENT_FOLD_RETENTION_DAYS = 7;
  * stays complete). A slow daily reconciliation search can land with
  * P4.4 Phase 3 if this bites.
  */
-export function incidentStateFold(): string {
+export function incidentStateFold(mode: 'incremental' | 'recovery' = 'incremental'): string {
   const debounceSec = INCIDENT_RESOLVE_DEBOUNCE_MIN * 60;
   const closeSec = INCIDENT_CLOSE_AFTER_HOURS * 3600;
   const pruneSec = INCIDENT_FOLD_RETENTION_DAYS * 86400;
@@ -1123,7 +1120,16 @@ export function incidentStateFold(): string {
   // latest-jobId self-join keeps a keepLastN=2 retention from mixing
   // two runs (jobId's fixed-width epoch-millis prefix makes the
   // string max the newest run).
-  const prevMembers = `dataset="$vt_results"
+  // For one private recovery run, rebuild the complete member set first.
+  // Starting the incremental query with an empty cache gives every member
+  // a one-service severity until the *next* run, even in a large incident.
+  const prevMembers = mode === 'recovery' ? `${incidentEventsBase()}
+        | where event_type == "attached"
+        | extend svc=tostring(services)
+        | summarize _time=max(_time) by event_id=tostring(event_id), incident_id, svc
+        | summarize first_seen=min(_time), last_fire_at=max(_time), fire_n=count() by incident_id, svc
+        | extend opened_at=toreal(0), title="", root_service="",
+                 o_status="", o_status_time=toreal(0), o_severity=""` : `dataset="$vt_results"
         | where jobName == "criblapm__incidents_state"
         | join kind=inner (
             dataset="$vt_results"
@@ -1162,7 +1168,9 @@ export function incidentStateFold(): string {
           ) on jobId
         | extend svc=tostring(svc)
         | summarize live_bad=countif(tostring(alert_status) in ("pending", "firing", "resolving")) by svc`;
-  return `${prevMembers}
+  // The historical seed already includes every attachment in the window.
+  // Avoid scanning the full dataset again for empty incremental deltas.
+  const members = mode === 'recovery' ? prevMembers : `${prevMembers}
     | join kind=leftouter (
         ${attachDelta}
       ) on incident_id, svc
@@ -1180,7 +1188,8 @@ export function incidentStateFold(): string {
                   last_fire_at=toreal(d_last), fire_n=tolong(d_n),
                   opened_at=toreal(0), title="", root_service="",
                   o_status="", o_status_time=toreal(0), o_severity=""
-      )
+      )`;
+  return `${members}
     | join kind=leftouter (
         ${incidentEventsBase()}
         | where event_type == "opened"
@@ -1260,12 +1269,12 @@ export function incidentStateFold(): string {
     // live 2026-08-19 — the page then windowed the timeline from the
     // newest member and hid older warroom notes). The carried rows are
     // authoritative for incident-level fields: prev wins.
-    | extend title=iff(isnotnull(prev_title) and isnotempty(tostring(prev_title))
+    ${mode === 'recovery' ? '' : `| extend title=iff(isnotnull(prev_title) and isnotempty(tostring(prev_title))
                        and not(tostring(prev_title) == strcat("Incident ", incident_id)),
                        tostring(prev_title), title),
              root_service=iff(isnotnull(prev_root) and isnotempty(tostring(prev_root)),
                               tostring(prev_root), root_service),
-             opened_at=iff(isnotnull(prev_opened) and prev_opened > 0, toreal(prev_opened), opened_at)
+             opened_at=iff(isnotnull(prev_opened) and prev_opened > 0, toreal(prev_opened), opened_at)`}
     | extend inc_last_fire=iff(isnotnull(prev_inc_last) and prev_inc_last > last_fire_at,
                                toreal(prev_inc_last), last_fire_at),
              inc_bad_n=iff(isnotnull(inc_bad), tolong(inc_bad), tolong(0)),
@@ -1461,7 +1470,7 @@ export function serviceTimeSeries(
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
     ${svcFilter}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -1525,7 +1534,7 @@ export function serviceOperations(service: string, opts?: QueryOpts): string {
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
     | where svc==${s}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -1584,7 +1593,7 @@ function instanceRollup(service: string | undefined, opts?: QueryOpts): string {
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
     | where ${inventory ? 'isnotempty(svc)' : 'svc==' + kqlStringLiteral(service)}
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -1625,7 +1634,7 @@ export function allServiceOperations(): string {
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(tostring(status.code)=="2")
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
@@ -2352,7 +2361,7 @@ export function metricRequestsExport(): string {
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             outcome=iff(tostring(status.code)=="2", "error", "ok")
     | where isnotempty(svc)
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize value=count() by bin(_time, 1m), svc, operation, outcome
     | project-rename _time=bin_time_1m
@@ -2375,7 +2384,7 @@ export function metricStatusClassExport(): string {
             http_status=${HTTP_STATUS},
             grpc_status=toint(attributes['rpc.grpc.status_code'])
     | where isnotempty(svc)
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | extend status_class=case(
         http_status == 503, "503",
@@ -2418,7 +2427,7 @@ export function metricLatencyPercentileExport(
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0
     | where isnotempty(svc) and dur_ms >= 0
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize value=percentile(dur_ms, ${q}) by ${groupBy}
     | project-rename _time=bin_time_1m
@@ -2445,7 +2454,7 @@ export function metricDurationExport(opts?: { sampleRate?: number }): string {
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
             _time=bin(_time, 1m)
     | where isnotempty(svc) and dur_ms >= 0
-    ${entrySpanKindClause()}
+    ${ENTRY_SPAN_KIND_CLAUSE}
     ${sampleFirstHexClause(opts?.sampleRate ?? 1)}
     ${streamFilterSpanKqlClause()}
     | project _time, svc, operation, dur_ms

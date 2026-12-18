@@ -31,10 +31,13 @@ describe('the APM installation contains a single bounded Investigator', () => {
   });
 
   it('requires metrics first, time-bounded comparisons and polling before rendering trace results', () => {
+    expect(instructions).toContain('alone mean zero observed failures');
+    expect(instructions).toContain('If the entire operation');
+    expect(instructions).toContain('coverage is incomplete');
     const metrics = instructions.indexOf('GET ' + search + '/query?searchJobSource=metrics');
     expect(metrics).toBeGreaterThan(0);
     expect(metrics).toBeLessThan(instructions.indexOf('POST ' + search + '/jobs'));
-    expect(instructions).toContain('at most six metrics reads');
+    expect(instructions).toContain('at most eight metrics reads');
     expect(instructions).toContain('metricsRead is false');
     expect(instructions).toContain('running or queued job REQUIRES another GET');
     expect(instructions).toContain('trace_id, span_id, parent_span_id, service_name');
@@ -44,9 +47,11 @@ describe('the APM installation contains a single bounded Investigator', () => {
     const dataset = { object: search + '/datasets/*', actions: ['GET'] };
     const app = yaml('policies.yml');
     expect(app.policies).toContainEqual(dataset);
-    for (const grant of app.policies) expect(grant.actions).toEqual(['GET']);
+    for (const grant of app.policies) {
+      expect(grant.actions).toEqual(grant.object === search + '/saved' ? ['GET', 'POST'] : ['GET']);
+    }
     const metrics = { object: search + '/query', actions: ['GET'] };
-    expect(app.policies).not.toContainEqual(metrics);
+    expect(app.policies).toContainEqual(metrics);
     const agent = yaml('agents/apm/policies.yml');
     expect(agent).toStrictEqual({ policies: [
       dataset, metrics,

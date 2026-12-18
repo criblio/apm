@@ -1,10 +1,19 @@
-# Temporary collection read for the lifecycle preview. Applies app-wide.
+# Create for explicit ownership handoffs. App-wide, including UI calls.
 policies:
   - object: /m/default_search/search/saved
-    actions: [GET]
+    actions: [GET, POST]
   # The collection alone returns no rows when the caller lacks child visibility.
   - object: /m/default_search/search/saved/*
     actions: [GET]
   # Runtime dataset IDs vary by installation. Replace with approved bindings in SEARCH-17152.
   - object: /m/default_search/search/datasets/*
+    actions: [GET]
+  # Cached decision inputs only in code. This route also permits arbitrary queries.
+  - object: /m/default_search/search/query
+    actions: [GET]
+  # Search checks this capability for export to a Search dataset. It permits writes app-wide.
+  - object: /m/default_search/search/srr/exportToSearchEngine
+    actions: [GET]
+  # Scheduled incident lookup export. This can overwrite accessible lookups app-wide.
+  - object: /m/default_search/search/srr/exportToLookup
     actions: [GET]

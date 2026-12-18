@@ -193,6 +193,10 @@ exports[`queries.ts — golden snapshots + invariants > alertEvaluator > snapsho
                "")
     | project svc, curr_requests, curr_errors, curr_error_rate,
               prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
+              curr_p95_us=curr_p95, prev_p95_us=prev_p95,
+              prior_ref_n=iff(pinned, persisted_ref_n, 0.0),
+              prior_ref_errors=iff(pinned, persisted_ref_errors, 0.0),
+              prev_status, prev_bad, prev_good, prev_fire_count,
               alert_id, evaluation_id, is_retry,
               signal_type, is_bad, is_persistent,
               alert_status, consecutive_bad, consecutive_good,
@@ -345,6 +349,8 @@ exports[`queries.ts — golden snapshots + invariants > alertEvaluator > snapsho
         | where is_bad or prev_status != "ok"
         | project svc, curr_requests, curr_errors, curr_error_rate,
                   prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
+                  curr_p95_us, prev_p95_us, prior_ref_n=0.0, prior_ref_errors=0.0,
+                  prev_status, prev_bad, prev_good, prev_fire_count,
                   alert_id, evaluation_id, is_retry,
                   signal_type, is_bad, is_persistent,
                   alert_status, consecutive_bad, consecutive_good,
@@ -367,6 +373,9 @@ exports[`queries.ts — golden snapshots + invariants > alertEvaluator > snapsho
               signal_type, is_bad, is_persistent,
               curr_error_rate, prev_error_rate,
               curr_requests, prev_requests, error_ref_n, error_ref_errors,
+              curr_errors, prev_errors, curr_p95_us, prev_p95_us,
+              prev_status, prev_bad, prev_good, prev_fire_count, prior_ref_n, prior_ref_errors,
+              low_volume=false,
               fire_count, consecutive_bad, consecutive_good
     | export tee=true to search "otel""
 `;
@@ -1701,7 +1710,7 @@ exports[`queries.ts — golden snapshots + invariants > serviceRequestSample > s
     | extend duration_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
              status_code=tostring(status.code)
     | sort by status_code desc, duration_ms desc
-    | project _time, trace_id, name, status_code, duration_ms | limit 5"
+    | project _time, trace_id, span_id, parent_span_id, name, status_code, duration_ms | limit 5"
 `;
 
 exports[`queries.ts — golden snapshots + invariants > serviceRequestSample discover > snapshot stable 1`] = `
@@ -1712,7 +1721,7 @@ exports[`queries.ts — golden snapshots + invariants > serviceRequestSample dis
     | extend duration_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
              status_code=tostring(status.code)
     | sort by status_code desc, duration_ms desc
-    | project _time, trace_id, name, status_code, duration_ms | limit 5"
+    | project _time, trace_id, span_id, parent_span_id, name, status_code, duration_ms | limit 5"
 `;
 
 exports[`queries.ts — golden snapshots + invariants > serviceStatusCodeMix > snapshot stable 1`] = `

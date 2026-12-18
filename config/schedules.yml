@@ -2,3 +2,5 @@
 apmLifecycle:
   endpoint: lifecycleStatus
   cronSchedule: '*/15 * * * *'
+# compareDecisions remains manual. The app cannot read operator-owned
+# private results. Do not schedule repeated 403s or publish results implicitly.

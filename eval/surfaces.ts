@@ -23,12 +23,12 @@ export function navItem(app: App, name: string) {
 // the app before scoring a short fault against a much longer, mixed window.
 export async function selectFaultWindow(app: App) {
   const range = app.getByRole('button', { name: /^Last (1 hour|15 minutes)$/ });
-  await expect(range).toBeVisible();
+  await expect(range, 'Fault window picker unavailable').toBeVisible();
   if ((await range.innerText()).trim() !== 'Last 15 minutes') {
     await range.click();
     await app.getByRole('menuitem', { name: 'Last 15 minutes', exact: true }).click();
   }
-  await expect(app.getByRole('button', { name: 'Last 15 minutes', exact: true })).toBeVisible();
+  await expect(app.getByRole('button', { name: 'Last 15 minutes', exact: true }), 'Fault window did not switch to 15 minutes').toBeVisible();
 }
 
 export async function servicesTable(app: App, recent = false) {
@@ -36,11 +36,11 @@ export async function servicesTable(app: App, recent = false) {
   if (recent) {
     // A previous page can still own an identical range picker until the
     // router commits. Always wait for the destination first.
-    await expect(app.getByRole('heading', { name: 'Services', exact: true, level: 1 })).toBeVisible();
+    await expect(app.getByRole('heading', { name: 'Services', exact: true, level: 1 }), 'Services catalog did not open').toBeVisible();
     await selectFaultWindow(app);
   }
   const table = app.getByRole('table', { name: 'Service health' });
-  await expect(table.locator('tbody tr').first()).toBeVisible();
+  await expect(table.locator('tbody tr').first(), 'Service health table has no visible rows').toBeVisible();
   return table;
 }
 
@@ -75,8 +75,19 @@ export async function openService(app: App, service: string) {
   // A stale service also has a last-seen chip in its link. Bind to the
   // primary service name, never a root-cause link in the same row.
   await table.locator('tbody td:first-child a:first-child').getByText(service, { exact: true }).click();
-  await expect(app.getByRole('navigation', { name: 'Breadcrumb' }).getByText(service, { exact: true })).toBeVisible();
-  await expect(app.getByRole('navigation', { name: 'Service views' })).toBeVisible();
+  await expect(app.getByRole('navigation', { name: 'Breadcrumb' }).getByText(service, { exact: true }), 'Service breadcrumb did not match').toBeVisible();
+  await expect(app.getByRole('navigation', { name: 'Service views' }), 'Service views did not open').toBeVisible();
+}
+
+export async function openFaultService(app: App, service: string, reopen: () => Promise<void>) {
+  // A stand-alone check or a late revisit may start outside the catalog.
+  if (!await app.getByRole('table', { name: 'Service health' }).isVisible() ||
+      !await app.getByRole('button', { name: 'Last 15 minutes', exact: true }).isVisible()) {
+    await reopen();
+    await servicesTable(app, true);
+  }
+  await openService(app, service);
+  await expect(app.getByRole('button', { name: 'Last 15 minutes', exact: true }), 'Service lost the 15-minute fault window').toBeVisible();
 }
 
 export async function checkHealth(app: App) {

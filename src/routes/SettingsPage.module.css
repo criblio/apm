@@ -342,3 +342,11 @@
   background: var(--cds-color-bg-muted);
   color: var(--cds-color-fg-muted);
 }
+
+.transfer {
+  padding: var(--cds-space-md) 0;
+  border-top: 1px solid var(--cds-color-border);
+  overflow-wrap: anywhere;
+  font-size: var(--cds-font-size-sm);
+}
+.transfer [role="status"]:not(:empty) { margin-bottom: var(--cds-space-sm); }
