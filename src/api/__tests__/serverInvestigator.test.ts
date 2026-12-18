@@ -1,4 +1,4 @@
-import { serviceMetricPlan } from '../serviceMetricPlan';
+import { metricPaths, serviceMetricPlan } from '../serviceMetricPlan';
 import { ENTRY_SPAN_KIND_CLAUSE, serviceRequestSample } from '../queries';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSeedPrompt, buildTelemetryPreamble, eventWindow } from '../agentContext';
@@ -90,10 +90,10 @@ describe('manual APM server sessions', () => {
     expect(buildSeedPrompt(seed)).toContain(JSON.stringify(plan));
     for (const key of ['current', 'totals', 'baseline'] as const) {
       const group = plan[key];
-      const token = key === 'current' ? '%5B60s%5D' : '%5B900s%5D';
+      const token = key === 'current' ? '[60s]' : '[900s]';
       expect(sent[key].requiredRangeToken).toBe(token);
       const decoded = sent[key].paths.map((path: string) => {
-        expect(path).toContain('%7D' + token + '%29');
+        expect(path).toContain('%7D' + token + '))');
         const [base, search] = path.split('?');
         expect(base).toBe('/m/default_search/search/query');
         const params = new URLSearchParams(search);
@@ -109,6 +109,19 @@ describe('manual APM server sessions', () => {
     expect(new URLSearchParams(sent.baseline.paths[1].split('?')[1]).get('query')).toContain('[900s]');
     setMetricsRead(false);
     try { expect(buildSeedPrompt(seed)).not.toContain(JSON.stringify(plan)); } finally { setMetricsRead(true); }
+  });
+
+  it('keeps range vectors legible without allowing label text to supply URL parameters', () => {
+    const plan = serviceMetricPlan('a?b&force=true#x%2B[900s] + (blue)', '-15m', 'now')!;
+    const encoded = metricPaths(plan);
+    for (const key of ['current', 'totals', 'baseline'] as const) {
+      encoded[key].paths.forEach((path, index) => {
+        const params = new URL(path, 'https://example.invalid').searchParams;
+        expect(params.getAll('query')).toEqual([plan[key].queries[index]]);
+        expect(params.has('force')).toBe(false);
+        expect(path.match(/\[\d+s\]/g)).toEqual([encoded[key].requiredRangeToken]);
+      });
+    }
   });
 
   it('preserves a six-hour service range and its baseline in the RED and dependency selectors', () => {

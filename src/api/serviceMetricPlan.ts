@@ -52,14 +52,20 @@ export function metricPaths(plan: NonNullable<ReturnType<typeof serviceMetricPla
   function group({ earliest, latest, queries, step, range }: {
     earliest: string; latest: string; queries: string[]; step?: number; range: string;
   }) {
+    const requiredRangeToken = '[' + range + ']';
     const paths = queries.map(query => {
-      const params = new URLSearchParams({ searchJobSource: 'metrics', query, earliest, latest });
+      const params = new URLSearchParams({ searchJobSource: 'metrics', earliest, latest });
       if (step) params.set('step', String(step));
-      return '/m/default_search/search/query?' + params;
+      // Keep PromQL punctuation visible to ARE. Fully escaped functions
+      // led to copying avg_over_time without its required range vector.
+      // Only unescape the generated range. Keep URL delimiters encoded.
+      const selector = encodeURIComponent(query)
+        .replace(/%5B(\d+s)%5D(?=\)\)%20by%20\([^()]*\)$)/, '[$1]');
+      return '/m/default_search/search/query?' + params + '&query=' + selector;
     });
     // An instant PromQL evaluation still needs a range vector inside
     // *_over_time. Show the exact token next to each group for ARE.
-    return { earliest, latest, step, requiredRangeToken: encodeURIComponent('[' + range + ']'), paths };
+    return { earliest, latest, step, requiredRangeToken, paths };
   }
   return { current: group(plan.current), totals: group(plan.totals), baseline: group(plan.baseline) };
 }

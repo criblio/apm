@@ -38,8 +38,8 @@ path contains its group's requiredRangeToken after the closing selector
 brace. Even instant p95 queries need the range inside avg_over_time.
 Only the step parameter is absent on instant reads. The totals and
 baseline query strings must match each other, with different time bounds.
-Dependency latency is grouped by
-parent and child. Never add an operation label, repair a path or retry a failed read.
+Dependency latency is grouped by parent and child only. Do not copy
+the outcome label from the counts query, repair a path or retry a failed read.
 Count failed attempts against the eight reads. The known signals, a KQL aggregate and an
 HTTP scrape of a metrics endpoint cannot substitute for a PromQL read. Never shrink
 the comparison to fit the KQL job limit.
