@@ -7,10 +7,6 @@ import type { AlertPolicy } from '../src/api/alertAuthority.js';
 
 type Row = Record<string, unknown>;
 
-export function evaluationBucket(ms: number) {
-  return Math.floor(ms / 300_000) * 300;
-}
-
 /** Inputs are untrusted query results. Construct each field of the durable
  * event explicitly. Extra fields (including someone else's verdict) are ignored. */
 function snapshot(row: Row, bucket: number) {

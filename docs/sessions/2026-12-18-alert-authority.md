@@ -86,6 +86,78 @@ Node 24 passed 804 unit tests, strict type checking, the bundle checks,
 package inspection and static security checks. Chromium passed 98 tests
 against simulated APIs, including the active backend mode in both themes.
 
-These checks used operator access. The installed backend's job grant,
-live export, schedule timing and rollback still need validation before
-this becomes the active writer.
+## Main staging cutover
+
+On December 18, 2026, [0.21.23 passed staging CI](https://github.com/criblio/apm/actions/runs/50351354738).
+After a successful installed preview, the operator replaced only
+`criblapm__home_alerts` at 17:47 UTC. The same ID, installation owner and
+private visibility were preserved. The other 34 definitions matched their
+pre-transfer fingerprints. The first two backend runs started at 17:51
+and 17:56 and completed their writes in about 14 seconds each. Each
+produced 17 unique service snapshots. Every field matched the expected
+batch. The scheduled views and independent dataset reads also agreed.
+The views took 2 and 59 seconds to finish, respectively.
+
+The backend is the sole automatic alert writer on this installation.
+Incident grouping and state still use scheduled Search. Older installations
+keep the Search writer until an operator explicitly transfers it. A local
+test of the packed handler exercised one firing, one resolution, six
+suppressed retries and rollback during a running evaluation. We did not
+switch the live installation back to Search.
+
+## Payment fault
+
+The harness enabled `paymentFailure` at 50% once, disabled Investigator
+calls and left incident closure off. Times are UTC. Counts refer to the
+15-minute window across all payment requests, including unaffected routes.
+
+| Time | Observation |
+|---|---|
+| 17:55 | The harness verified activation. |
+| 18:01 | The first affected evaluation recorded 104 errors in 1,181 requests and entered pending. |
+| 18:06 | The second recorded 175 errors in 1,059 requests and fired once. |
+| 18:09 | The fold showed payment in an open incident. Exactly one attachment referenced the firing event ID. The harness restored the flag and a separate read confirmed all flags were off. |
+| 18:11–18:21 | The rolling window still included failed payments. No additional firing or attachment occurred. |
+| 18:26 | The first healthy evaluation recorded 0 errors in 1,072 requests and entered resolving. |
+| 18:31 | The next evaluation recorded 0 errors in 1,206 requests and advanced the recovery counter to two. |
+| 18:36 | The third healthy evaluation recorded 0 errors in 1,036 requests and cleared the alert. |
+| 18:39 | The scheduled incident fold resolved the incident automatically. |
+| 18:40 | The lookup export completed. The payment entry matched the resolved incident ID, status and last firing time. |
+
+The installed app passed all 15 checks across Overview, Services,
+Errors, the service map, Alerts, incident detail and Search history.
+From 17:45 to 18:40 UTC, replay matched 187 of 187 decisions across
+the last Search cycle and ten backend cycles. All 11 intervals had
+complete inputs. The episode had one firing, one matching attachment
+and one resolution. No incident was manually closed. Each backend
+batch matched its scheduled view with 17 unique events.
+These were service decisions. No operation crossed its alert threshold.
+
+The installed comparison and the operator replay matched on all 17
+alerts, the attachment and seven incident states. The strict comparison
+returned a partial report because one closed incident still lacked a
+current health observation for a member. That historical gap predates
+the transfer. Two export-free legacy KQL previews, one with failures
+still in the window and one during recovery, matched the TypeScript
+decision on all 17 services.
+
+## Delayed view regression
+
+The live view started 56.6 seconds after the firing timestamp. Adding
+10 or 35 seconds to its start in a local replay made the 0.21.23
+comparison report an unknown attachment. The comparison assumed the
+search reading the event also wrote it. The alert and attachment were
+already durable.
+
+The 0.21.24 comparison checks the firing time, view run and stable
+evaluation ID against the same five-minute UTC bucket. It still requires
+one matching attachment after the event and rejects a prior bucket even
+one second across the boundary. With network calls mocked, the packaged
+handler matched the original firing and both delayed replays. The writer
+uses the same bucket calculation as before. No grants, schedules, search
+definitions or storage changed in the follow-up.
+
+Node 24 passed all 806 tests, lint, project and strict backend type
+checks, the production build, package inspection and static security
+checks. The follow-up was tested locally using the cached firing
+and synthetic transitions. The live fault ran on 0.21.23.

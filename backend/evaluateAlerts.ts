@@ -6,7 +6,8 @@ import { maxRows, sources } from '../src/api/decisionInputs.js';
 import { getHandoffPlan, ownership, prerequisites, type SearchRow } from '../src/api/handoffPlan.js';
 import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { alertObservations } from '../src/api/queries.js';
-import { decideBatch, evaluationBucket } from './alertBatch.js';
+import { decideBatch } from './alertBatch.js';
+import { evaluationBucket } from '../src/api/decisionPolicy.js';
 import { batchQuery, checkBatch } from './alertTransport.js';
 
 const root = '/api/v1/m/default_search/search/';

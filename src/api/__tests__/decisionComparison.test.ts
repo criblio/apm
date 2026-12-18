@@ -173,6 +173,27 @@ describe('replay and scheduled endpoint', () => {
       incidents: { matched: 1 }, correlation: { matched: 2 }, investigationCandidates: 1 });
   });
 
+  it('matches a backend fire when the scheduled alert view starts over a minute later', () => {
+    const projected = { ...fire, source_time: t + 71.43, ...run(sources.alerts, 168) };
+    const link = { ...attached, ...run(sources.attachments, 210) };
+    const fold = { ...current, ...run(sources.members, 260), last_fire_at: projected.source_time };
+    const replay = (row: typeof projected) => compareDecisions([previous, edge, row, link, fold], now);
+    expect(replay(projected)).toMatchObject({ state: 'compared', correlation: { matched: 1 },
+      incidents: { matched: 1 }, investigationCandidates: 1 });
+    expect(replay({ ...projected, source_time: t + 211 }))
+      .toMatchObject({ correlation: { unknown: 1 }, investigationCandidates: 0 });
+  });
+
+  it('does not correlate a firing across evaluation buckets even a second apart', () => {
+    const stale = { ...fire, source_time: t - 1 };
+    expect(compareDecisions([previous, edge, stale, attached, current], now))
+      .toMatchObject({ correlation: { unknown: 1 }, investigationCandidates: 0 });
+    const wrongId = 'criblapm-eval:' + (t - 300);
+    const replayed = { ...fire, evaluation_id: wrongId, event_id: 'criblapm:alert:' + wrongId + ':' + fire.alert_id };
+    expect(compareDecisions([previous, edge, replayed, { ...attached, alert_event_id: replayed.event_id }, current], now))
+      .toMatchObject({ correlation: { unknown: 1 }, investigationCandidates: 0 });
+  });
+
   it('checks correlation with one previous snapshot, never counting a carried fold as current', () => {
     const carried = { ...previous, carried: true };
     const fresh = [edge, fire, attached, current];
