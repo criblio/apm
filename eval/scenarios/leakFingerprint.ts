@@ -1,5 +1,6 @@
 import { activeAlertFor } from '../serviceCells.js';
 import { kqlDatasetId } from '@criblio/app-utils/kql';
+import { getEventDataset } from '../../src/api/eventDataset.js';
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import type { ScenarioDeclaration } from '../types.js';
 import { runQuery } from '../../tests/helpers/apmApp.js';
@@ -31,7 +32,7 @@ export function risingTrend(rows: Record<string, unknown>[], endSec: number): bo
 
 export async function observeFrontend(): Promise<string | undefined> {
   const endSec = Math.floor(Date.now() / 1000);
-  const rows = await runQuery(`dataset="${kqlDatasetId(getCurrentDataset())}" | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
+  const rows = await runQuery(`dataset="${getEventDataset()}" | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
     | where record_kind == "evaluation" and producer == "criblapm__home_alerts"
       and alert_id == "auto:health:frontend" and (isnull(is_canary) or tostring(is_canary) != "true")
     | project at=toreal(_time), rate=curr_error_rate, samples=curr_requests, evaluation_id`,

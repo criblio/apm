@@ -5,13 +5,16 @@ traces, dependency maps, and AI-driven root-cause investigation — over
 OpenTelemetry data landing in Cribl Search. It runs as a sandboxed
 [Cribl App Platform](AGENTS.md) app inside your Cribl Cloud workspace.
 
-APM reads an existing OpenTelemetry dataset. It stores settings in
-app-scoped KV and provisions Search resources for derived results and alerts.
+APM reads OpenTelemetry spans and logs through Search, including federated
+access to Cribl Lake. New installations store [APM events](docs/development.md#apm-event-storage)
+in a dedicated log dataset on the same lakehouse engine as Cribl Metrics.
+App-scoped KV holds settings, including the two dataset names.
 
 ## Review access before sharing APM
 
 **Share APM only with members trusted to read all Search datasets and
-saved-search definitions in this workspace.** APM requests GET on
+saved-search definitions, create saved searches, submit jobs and export events to
+accessible Search datasets in this workspace.** APM requests GET on
 `/m/default_search/search/datasets/*` because administrators select the
 telemetry dataset at runtime. This setting directs queries but cannot
 limit authorization. Members may gain access through APM to unrelated data
@@ -19,8 +22,33 @@ even when they lack direct access in Search.
 
 APM also requests GET on the saved-search collection and its child paths,
 including query text. These grants apply to the UI and every backend function.
-The lifecycle preview reports counts only. Provisioning changes still
-require the permissions of the person or CLI applying them.
+The [backend decision comparison](docs/sessions/2026-12-17-backend-comparison.md)
+adds app-wide GET on `/m/default_search/search/query`. It requests cached
+results of one scheduled search. The endpoint remains manual because
+private results can deny the app identity. To run the same checks as an
+authorized operator, use `node --env-file=.env --import tsx eval/replay.ts --cached`.
+Keep results private. A partial comparison exits nonzero. The grant itself allows general inline
+and saved queries, including queries that create jobs. Review this access
+even with Server investigations off. Both the comparison and lifecycle
+preview report aggregate counts.
+
+The [backend evaluator](docs/development.md#transfer-alert-evaluation)
+adds app-wide POST on `/m/default_search/search/jobs`. Members can submit
+arbitrary Search jobs through APM even before the switch. APM uses the
+grant for private measurements and alert batches and reads those jobs
+through the query route. It has no app-wide job deletion grant. An operator
+transfers authority after preview. The switch preserves alert IDs, history,
+incident processing and the selected dataset. Investigations stay manual.
+
+The [ownership migration](docs/development.md#move-a-private-schedule-to-apm)
+uses POST on `/m/default_search/search/saved` to recreate a reviewed
+schedule under APM. The grant also permits creating unrelated searches.
+Search checks `GET /m/default_search/search/srr/exportToSearchEngine`
+when exporting alert events and `GET /m/default_search/search/srr/exportToLookup`
+when exporting incident membership. These GET grants permit writes to
+accessible Search datasets and overwrites of accessible lookups across
+the app. They apply even if you never migrate. Only the
+operator can remove the original using their own Search permissions.
 
 The [embedded ADE Investigator](docs/server-side-investigations.md) has
 separate grants to read datasets, query metrics, submit Search jobs, read
@@ -30,16 +58,21 @@ selected dataset or jobs the agent created. Review these grants before installin
 
 ## Getting started
 
-Four steps from install to your services on screen.
+Use these steps as the workspace administrator. Verify one real trace
+before inviting other responders.
 
-### 1. Land OpenTelemetry data in a Cribl Search dataset
+### 1. Make OpenTelemetry data available to Cribl Search
 
 Cribl APM reads from a dataset that already contains OTel data (default
 name `otel`). The dataset needs:
 
 - **Spans** — OTel span rows with `end_time_unix_nano` populated
 - **Logs** — rows with a `body` field
-- **Metrics** — native Cribl Metrics, or dataset rows with `datatype == "generic_metrics"`
+
+APM uses the engine's `metrics` dataset for native metrics and derived
+time series. The Metrics page can also read rows with
+`datatype == "generic_metrics"` from the telemetry dataset. New installations
+need a ready lakehouse engine serving `metrics`.
 
 No OTel data flowing yet? The companion repo
 [`criblio/otel-demo-criblcloud`](https://github.com/criblio/otel-demo-criblcloud)
@@ -50,33 +83,45 @@ stands up the OpenTelemetry Demo and ships it into Cribl Cloud.
 1. Download `apm-<version>.tgz` from the
    [Releases page](https://github.com/criblio/apm/releases).
 2. Ask a workspace administrator to use **Apps → Add App → Import from File** for a new install or **Upgrade** for an existing app.
-3. Grant members **App user** access and open the app from **Apps**.
+3. Open APM from **Apps**. Review the permissions above before granting **App user** access to trusted responders.
 
 ### 3. Point it at your data and provision
 
 Open the app, go to the **Configuration** tab, and:
 
-1. **Workspace → Dataset** — set to the dataset receiving your OTel data
-   (default `otel`).
-2. **Setup → Scheduled searches** — click **Preview plan**, then
-   **Apply**. This creates the cached searches the pages read from.
-3. **Setup → Dataset acceleration** — click **Apply** to index the fields
-   the queries filter on.
+1. On first install, enter the existing dataset receiving your spans and
+   logs under **Setup → Telemetry dataset**. The default is `otel`.
+2. Choose **Set up event storage**. Confirm both dataset names. APM creates
+   `apm_events` on the engine serving `metrics` with 30 days of retention,
+   verifies it and saves both settings together. If a previous attempt already
+   created it, review the proposed reuse. On existing installations, use
+   **Workspace → Dataset** to change telemetry. Upgrades keep history and
+   writers in place.
+3. In **Setup → Provisioning**, choose **Preview plan**. Review the searches
+   and choose **Apply**. With five-minute panels and all derived metrics
+   enabled, the staging plan has 35 searches and 7,926 scheduled starts
+   per day, plus backend work. They keep running with the browser closed.
+   Operators can check the installed plan with `npm run search:load`
+   from the matching repository checkout.
+4. Check **Setup → Dataset acceleration**. The built-in acceleration rule
+   applies only to the default `otel` Search dataset. APM leaves Lake alone.
 
-The **Setup status** card at the top of the page turns green once both
-provisioning steps are done.
+### 4. Verify the first trace
 
-### 4. Open it
+1. Allow one scheduled cycle, then open **Services**. Pick an active service
+   and a time range with recent traffic. Open **Traces** and select a request.
+2. Check that the waterfall has the expected service, operation, duration
+   and caller. Compare the same period in **Service Map**. A single-service
+   trace may have no outgoing dependency.
+3. If Services is empty, check the source and time range in **Trace Search**.
+   If recent spans exist, check **Configuration → Setup** and Search History
+   for denied, delayed or failed jobs. A blank chart during warm-up cannot
+   establish that a service is healthy.
 
-Give the scheduled searches a few minutes to run, then open **Overview**
-— it fills with your services, golden-signal sparklines, and detected
-issues.
-
-Alerting and incidents need no extra setup: the provisioned searches
-evaluate every service's health each cadence, firing alerts on
-error-rate spikes, latency regressions, traffic drops, and silent
-services — and related alerts collapse automatically into **Incidents**,
-the unit you drill into from the Alerts page.
+The provisioned searches evaluate health and group related alerts into
+incidents. The scheduled backend writer requires an explicit ownership and
+authority transfer. An upgrade keeps the existing writer. Verify the first
+completed evaluation before relying on alert coverage.
 
 ## What you get
 

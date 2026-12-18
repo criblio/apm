@@ -1,6 +1,6 @@
-import { getCurrentDataset } from '@criblio/app-utils/backend-state';
+import { getEventDataset } from '../src/api/eventDataset.js';
 import type { Page } from 'playwright-core';
-import { checkEvidence, checkMap, navItem, openMetric, openService, selectFaultWindow, servicesTable } from './surfaces.js';
+import { checkEvidence, checkMap, navItem, openFaultService, openMetric, selectFaultWindow, servicesTable } from './surfaces.js';
 import { errorEvidence, incidentFor } from './serviceCells.js';
 import { scoreInvestigation } from './investigation.js';
 import { beginFault } from '../tests/helpers/flagd.js';
@@ -59,7 +59,7 @@ async function closeOpenIncidents(isolation: Isolation): Promise<void> {
         author: 'agent',
         status: 'closed',
       },
-      getCurrentDataset(),
+      getEventDataset(),
     );
     await runQuery(kql, '-1m', 'now', 5);
     closed++;
@@ -75,6 +75,20 @@ async function closeOpenIncidents(isolation: Isolation): Promise<void> {
     console.log('  [isolation] waiting 7m for close to propagate to the lookup');
     await new Promise((r) => setTimeout(r, 7 * 60_000));
   }
+}
+
+/** Keep a service drill-down together even if the scenario declares other
+ * pages between the catalog and its evidence. Preserve unrelated page order. */
+export function groupSurfaceChecks(checks: SurfaceCheck[]) {
+  type View = SurfaceCheck['page'];
+  const drill: View[] = ['services', 'serviceDetail', 'serviceErrors', 'serviceTraces'];
+  const order = new Set(checks.flatMap(({ page }) => drill.includes(page) ? drill : [page]));
+  const groups = new Map<View, SurfaceCheck[]>();
+  for (const view of order) {
+    const group = checks.filter(check => check.page === view);
+    if (group.length) groups.set(view, group);
+  }
+  return groups;
 }
 
 async function navigateToPage(
@@ -108,19 +122,17 @@ async function navigateToPage(
     });
     await selectFaultWindow(apm);
     return true;
-  } else if (pageName === 'serviceErrors' || pageName === 'serviceTraces') {
-    // The runner visits the detail page first when both checks are present.
-    if (!await apm.getByRole('navigation', { name: 'Breadcrumb' }).getByText(serviceName, { exact: true }).isVisible()) {
-      await gotoApm(page, '/');
-      await servicesTable(apm, true);
-      await openService(apm, serviceName);
+  } else if (pageName === 'serviceDetail' || pageName === 'serviceErrors' || pageName === 'serviceTraces') {
+    const selected = apm.getByRole('navigation', { name: 'Breadcrumb' }).getByText(serviceName, { exact: true });
+    const recent = apm.getByRole('button', { name: 'Last 15 minutes', exact: true });
+    if (pageName === 'serviceDetail' || !await selected.isVisible() || !await recent.isVisible()) {
+      await openFaultService(apm, serviceName, () => gotoApm(page, '/'));
     }
-    await checkEvidence(apm, pageName === 'serviceErrors' ? 'Errors' : 'Traces');
+    if (pageName !== 'serviceDetail') await checkEvidence(apm, pageName === 'serviceErrors' ? 'Errors' : 'Traces');
     return true;
-  } else if (pageName === 'home' || pageName === 'services' || pageName === 'serviceDetail') {
+  } else if (pageName === 'home' || pageName === 'services') {
     await gotoApm(page, '/');
     await servicesTable(apm, true);
-    if (pageName === 'serviceDetail') await openService(apm, serviceName);
     return true;
   } else if (pageName === 'errors') {
     await gotoApm(page, '/');
@@ -391,13 +403,7 @@ export async function runScenario(
     if (evidence?.reason) return { unscored: evidence.reason };
     testedMetric = evidence?.metric;
 
-    // Group checks by page so we navigate once per page, not per check
-    const byPage = new Map<string, SurfaceCheck[]>();
-    for (const check of surfaceChecks) {
-      const list = byPage.get(check.page) ?? [];
-      list.push(check);
-      byPage.set(check.page, list);
-    }
+    const byPage = groupSurfaceChecks(surfaceChecks);
 
     const visit = async (pageName: string, checks: SurfaceCheck[]) => {
       console.log(`  [${scenario.name}] navigating to ${pageName}...`);

@@ -1,6 +1,6 @@
 /**
  * Setup status card — shown at the top of the Settings page so
- * first-time installers immediately see whether the two required
+ * first-time installers immediately see whether the required
  * provisioning steps have run.
  *
  * Reuses the same checks the global ProvisioningBanners component
@@ -10,11 +10,10 @@
  */
 import { useEffect, useState } from 'react';
 import { createBrowserHttpClient } from '@criblio/app-utils/provisioner';
+import { getEventDataset } from '../api/eventDataset';
+import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { planOnly, type PlanAction } from '../api/provisioner';
-import {
-  getStatus as getDatasetStatus,
-  type DatasetProvisioningStatus,
-} from '../api/datasetProvisioner';
+import { getStatus as getDatasetStatus } from '../api/datasetProvisioner';
 import { retiringAlert } from '../api/legacyAlert';
 import LifecycleStatus from './LifecycleStatus';
 import s from './SettingsSetupStatus.module.css';
@@ -25,7 +24,7 @@ interface CheckState {
   detail: string;
 }
 
-export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boolean) => void }) {
+export default function SettingsSetupStatus({ onPlan, storageReady }: { storageReady: boolean; onPlan: (legacy: boolean, backend: boolean, fresh: boolean) => void }) {
   const [searches, setSearches] = useState<CheckState>({
     loading: true,
     ok: false,
@@ -42,10 +41,10 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
     const http = createBrowserHttpClient();
 
     void planOnly(http)
-      .then(({ actions }) => {
+      .then(({ actions, backend, current }) => {
         if (cancelled) return;
         const legacy = retiringAlert(actions);
-        onPlan(legacy);
+        onPlan(legacy, backend, current.length === 0);
         const missing = actions.filter(
           (a: PlanAction) => a.kind === 'create' || a.kind === 'update',
         );
@@ -68,8 +67,16 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
       });
 
     void getDatasetStatus(http)
-      .then((status: DatasetProvisioningStatus) => {
+      .then((status) => {
         if (cancelled) return;
+        if (status.kind !== 'managed') {
+          setDataset({ loading: false, ok: status.kind === 'manual' || getEventDataset() !== getCurrentDataset(), detail: status.detail });
+          return;
+        }
+        if (status.ruleset.reason === 'fetch-failed') {
+          setDataset({ loading: false, ok: false, detail: 'Could not read the dataset ruleset. Check App Settings → Permissions.' });
+          return;
+        }
         const ok = status.ruleset.ok && status.acceleratedFields.ok;
         const issues: string[] = [];
         if (!status.ruleset.ok) issues.push('dataset ruleset');
@@ -96,7 +103,7 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
     };
   }, [onPlan]);
 
-  const allOk = searches.ok && dataset.ok && !searches.loading && !dataset.loading;
+  const allOk = storageReady && searches.ok && dataset.ok && !searches.loading && !dataset.loading;
 
   return (
     <section className={`${s.card} ${allOk ? s.cardOk : ''}`} aria-labelledby="setup-status-heading">
@@ -105,13 +112,16 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
           Setup status
         </h2>
         <p className={s.subtitle}>
-          The app backend checks its own KV record. Scheduled searches and
-          dataset acceleration are provisioned separately for cached results.
+          Check the backend, scheduled searches and storage for the selected dataset.
         </p>
       </header>
 
       <ul className={s.checks}>
         <LifecycleStatus />
+        {!storageReady && <CheckRow
+          state={{ loading: false, ok: false, detail: 'Verify the log dataset for alerts, incidents and deployments.' }}
+          label="Event storage" anchor="event-storage" anchorLabel="APM event storage"
+        />}
         <CheckRow
           state={searches}
           label="Scheduled searches"
@@ -120,7 +130,7 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
         />
         <CheckRow
           state={dataset}
-          label="Dataset acceleration"
+          label="Dataset compatibility"
           anchor="dataset-acceleration"
           anchorLabel="Dataset acceleration"
         />

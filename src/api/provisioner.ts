@@ -16,9 +16,12 @@
  */
 import {
   applyProvisioningActions,
-  planOnly as fwPlanOnly,
+  diffProvisioned,
+  listProvisioned,
+  validateProvisionerPlan,
   unprovisionAll as fwUnprovisionAll,
   type HttpClient,
+  type PlanAction,
   type ProvisionerConfig,
 } from '@criblio/app-utils/provisioner';
 import {
@@ -28,6 +31,12 @@ import {
 } from './provisionedSearches';
 
 import { detachLegacyAlert } from './legacyAlert';
+import { ProvisionPlanError } from '@criblio/app-utils/provision-guard';
+import { getSearchCadence } from '@criblio/app-utils/cadence';
+import { alertView, desiredPolicy, usesBackendAlerts } from './alertAuthority';
+import { eventSearches } from './eventStorage';
+import { getEventDataset } from './eventDataset';
+import { sources } from './decisionInputs';
 
 export const APM_PROVISIONER_CONFIG: ProvisionerConfig = {
   prefix: CRIBLAPM_PREFIX,
@@ -35,13 +44,74 @@ export const APM_PROVISIONER_CONFIG: ProvisionerConfig = {
   seedLookups: SEED_LOOKUPS,
 };
 
+export const BACKEND_ALERT_CONFIG: ProvisionerConfig = {
+  ...APM_PROVISIONER_CONFIG,
+  plan: () => getProvisioningPlan().map(row => row.id === sources.alerts ? alertView(desiredPolicy()) : row),
+};
+
+export async function planOnly(http: HttpClient) {
+  // Snapshot the settings before the first await. Reading the installed
+  // definition determines which writer to preserve, never which to enable.
+  const destination = getEventDataset();
+  const definitions = getProvisioningPlan();
+  const cadence = getSearchCadence();
+  const policy = cadence === '5m' || cadence === '10m' ? desiredPolicy() : undefined;
+  const current = await listProvisioned(http, CRIBLAPM_PREFIX, { requireComplete: true });
+  const backend = usesBackendAlerts(current);
+  // A settings edit must never silently start an empty alert history.
+  for (const row of current) {
+    if (!eventSearches.includes(row.id)) continue;
+    const target = row.id === sources.alerts && backend
+      ? /^dataset="([^"]+)"/.exec(row.query ?? '')?.[1]
+      : /\| export tee=true to search "([^"]+)"\s*$/.exec(row.query ?? '')?.[1];
+    if (target && target !== destination) throw Error('Event destination changed. Restore the installed binding before provisioning. Migrate event history separately.');
+  }
+  if (backend && !policy) throw Error('Backend alerts require a 5m or 10m cadence.');
+  const plan = definitions.map(row => backend && policy && row.id === sources.alerts ? alertView(policy) : row);
+  const validation = validateProvisionerPlan(APM_PROVISIONER_CONFIG, plan);
+  if (!validation.ok) throw new ProvisionPlanError(validation.problems);
+  return { plan, current, actions: diffProvisioned(plan, current), backend };
+}
+
 export async function reconcile(http: HttpClient) {
   const preview = await planOnly(http);
   await detachLegacyAlert(http, preview.actions);
-  const applied = await applyProvisioningActions(http, APM_PROVISIONER_CONFIG, preview.actions);
+  const applied = await applyProvisioningActions(http, { ...APM_PROVISIONER_CONFIG, plan: preview.plan }, preview.actions);
   return { ...preview, ...applied };
 }
-export const planOnly = (http: HttpClient) => fwPlanOnly(http, APM_PROVISIONER_CONFIG);
+
+/** A successful PATCH response alone doesn't establish what the scheduler
+ * will run. Re-read the inventory once, without retrying any writes. */
+export async function verifySavedSearches(http: HttpClient): Promise<{ label: string; ok: boolean; detail?: string }[]> {
+  const label = 'Verify scheduled searches';
+  try {
+    const { actions } = await planOnly(http);
+    const pending = actions.flatMap(action =>
+      action.kind === 'create' || action.kind === 'update' ? [action.want.id] : []);
+    if (!pending.length) return [{ label, ok: true }];
+    return [{ label, ok: false, detail: `Missing or different searches: ${pending.join(', ')}. Review the preview and access in Search before applying again.` }];
+  } catch {
+    return [{ label, ok: false, detail: 'Could not verify saved searches. Check Search permissions and run Preview again.' }];
+  }
+}
+
+/** Tie pending metric definitions to the affected panels without displaying
+ * any query text from the workspace. */
+export function pendingMetrics(actions: PlanAction[]): string[] {
+  const panels = new Set<string>();
+  for (const action of actions) {
+    if (action.kind !== 'create' && action.kind !== 'update') continue;
+    const id = action.want.id;
+    if (id.startsWith('criblapm__metric_req_lat_')) panels.add('service latency');
+    else if (id.startsWith('criblapm__metric_op_lat_')) panels.add('operation latency');
+    else if (id === 'criblapm__metric_requests') panels.add('requests and errors');
+    else if (id === 'criblapm__metric_status_class') panels.add('status mix');
+    else if (id.startsWith('criblapm__metric_edge_')) panels.add('service dependencies');
+    else if (id === 'criblapm__metric_messaging' || id === 'criblapm__metric_msg_lat_p95') panels.add('messaging dependencies');
+  }
+  return [...panels];
+}
+
 export const unprovisionAll = (http: HttpClient) =>
   fwUnprovisionAll(http, CRIBLAPM_PREFIX);
 

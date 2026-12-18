@@ -25,19 +25,41 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
 
 ## APM permission and data boundaries
 
-- APM omits `cribl.appAuthMode` and declares only GET on
+- APM omits `cribl.appAuthMode` and declares GET on
   `/m/default_search/search/saved` and `/m/default_search/search/saved/*`
-  for the lifecycle preview and `/m/default_search/search/datasets/*`
-  for runtime dataset selection. New installs use member permissions plus these
+  for the lifecycle preview, `/m/default_search/search/datasets/*`
+  for runtime dataset selection and `/m/default_search/search/query`
+  for the [decision comparison](docs/sessions/2026-12-17-backend-comparison.md)
+  and the backend evaluator's own job receipts.
+  This last grant allows general queries app-wide. Limit the comparison to
+  cached results of the exact enabled `criblapm__decision_inputs` definition.
+  Never force a run, interpolate caller input or issue inline KQL from the
+  comparison. POST on the saved-search collection supports only explicit
+  [ownership handoffs](docs/development.md#review-saved-search-ownership) in our
+  backend code. Every app member can exercise this broad create grant.
+  GET on `/m/default_search/search/srr/exportToSearchEngine` lets the
+  scheduled evaluator export events. Treat it as an app-wide write
+  capability across accessible Search datasets. GET on
+  `/m/default_search/search/srr/exportToLookup` permits overwriting
+  accessible lookups app-wide. Use it only for the reviewed incident export.
+  Keep generic lookup APIs out of the grants. Check the operator's
+  scheduled results and verify a fresh durable evaluation before
+  transferring the comparison. Keep [incident recovery](docs/development.md#recover-private-incident-state)
+  operator-led. Verify all membership fields before removing the original
+  state, after its private recovery and after restoring the incremental
+  schedule. Never leave a historical rebuild running every cadence.
+  Keep deletion with the authorized operator. Never infer consent from
+  missing results, a frontend preference, shared KV or a timer.
+  New installs use member permissions plus these
   app-wide grants. Upgrades retain the installed mode when unspecified.
   Check App Settings → Permissions when diagnosing a 403. Show the failed
   action and recovery path while keeping unrelated panels usable.
   `getCriblUser()` provides identity only.
-- Inspection and deployment enforce this exact app-wide set with `--only-get-paths`.
+- Inspection and deployment enforce this exact app-wide set with `--only-grants`.
   Grants can expose unrelated query definitions and data from any dataset.
   The selected dataset does not limit permissions. Track narrower access
   under SEARCH-17151 and SEARCH-17152. Keep `default_search` literal.
-  Keep Search writes out of the backend. For a deliberate Strict
+  Allow only the reviewed create path in `searchHandoff`. For a deliberate Strict
   migration, inventory the actual methods and paths (including framework
   calls, setup and notifications), review grants with admins, replace sample
   grants, update the deploy guard and tests together, and validate a fresh
@@ -47,8 +69,11 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
 - Use host fetch for both Cribl and external HTTPS calls. Despite the generic
   pass-through note below, external API calls go through Cribl's proxy.
   APM enforces empty external proxies. The [embedded Investigator](docs/server-side-investigations.md)
-  declares its own Search grants under `config/agents/apm/`. Keep job writes
-  out of the app-wide policy. The agent's GET on `/m/default_search/search/query`
+  declares its own Search grants under `config/agents/apm/`. The app-wide
+  POST on `/m/default_search/search/jobs` permits arbitrary submissions by
+  members. Limit backend use to private measurements and validated alert
+  batches in `evaluateAlerts`. Never grant app-wide job deletion.
+  The agent's GET on `/m/default_search/search/query`
   permits more than metrics. Keep instructions scoped to PromQL with
   `searchJobSource=metrics`. Review the agent instructions, policy and
   `embeddedAgent.test.ts` together. Server mode uses the signed-in member's
@@ -57,8 +82,20 @@ Run the official upgrade when updating `@cribl/apps` and review the diff.
   window. Auto-approve only individually verified, bounded Search jobs on
   the current dataset in the open session. Never enable session-wide
   approval, approve a deletion or replay an ambiguous write.
-  Keep automatic alert triggers and incident correlation disconnected until
-  backend authorization, ownership and linking are validated.
+  Keep automatic agent starts and incident-to-agent linking disconnected
+  until backend authorization, ownership and linking are validated.
+  Keep exactly one alert evaluator. Installations retain their current
+  writer. The [backend handoff](docs/development.md#transfer-alert-evaluation)
+  requires a successful installed preview and an approved operator change to
+  the exact app-owned `criblapm__home_alerts` view. Never enable that mode
+  through a preference, a schedule body or a normal upgrade. Only read
+  job IDs returned to this evaluation. Keep incident grouping and writes
+  in Search. The comparison endpoint must remain read-only in both modes.
+- Keep [APM event storage](docs/development.md#apm-event-storage) separate
+  from OpenTelemetry. Use `getEventDataset()` for generated events, including
+  deduplication, incident actions, canaries and replay. Keep span/log queries
+  on `getCurrentDataset()`. Preserve the original destination on upgrade.
+  Creation is an operator setup step. Keep it out of hooks and schedules.
 - KV is shared within the app. Namespace personal preferences with the
   member ID. Read text, validate parsed data and finish hydration before
   saving defaults. Distinguish missing keys from failed reads. Write each

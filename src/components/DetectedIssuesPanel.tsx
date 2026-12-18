@@ -115,7 +115,7 @@ export default function DetectedIssuesPanel({ issues, loading, lookback }: Props
             <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
             <polyline points="22 4 12 14.01 9 11.01" />
           </svg>
-          All services healthy
+          No issues detected in available data
         </div>
       </div>
     );
@@ -129,7 +129,7 @@ export default function DetectedIssuesPanel({ issues, loading, lookback }: Props
           <span className={s.countBadge}>{issues.length}</span>
         </span>
         <span className={s.subtitle}>
-          Services with anomalous health signals in the current window
+          Scheduled alerts and anomalies in the selected window
         </span>
       </div>
       <ul className={s.list}>

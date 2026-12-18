@@ -193,6 +193,10 @@ exports[`queries.ts — golden snapshots + invariants > alertEvaluator > snapsho
                "")
     | project svc, curr_requests, curr_errors, curr_error_rate,
               prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
+              curr_p95_us=curr_p95, prev_p95_us=prev_p95,
+              prior_ref_n=iff(pinned, persisted_ref_n, 0.0),
+              prior_ref_errors=iff(pinned, persisted_ref_errors, 0.0),
+              prev_status, prev_bad, prev_good, prev_fire_count,
               alert_id, evaluation_id, is_retry,
               signal_type, is_bad, is_persistent,
               alert_status, consecutive_bad, consecutive_good,
@@ -345,6 +349,8 @@ exports[`queries.ts — golden snapshots + invariants > alertEvaluator > snapsho
         | where is_bad or prev_status != "ok"
         | project svc, curr_requests, curr_errors, curr_error_rate,
                   prev_requests, prev_errors, prev_error_rate, error_ref_n, error_ref_errors,
+                  curr_p95_us, prev_p95_us, prior_ref_n=0.0, prior_ref_errors=0.0,
+                  prev_status, prev_bad, prev_good, prev_fire_count,
                   alert_id, evaluation_id, is_retry,
                   signal_type, is_bad, is_persistent,
                   alert_status, consecutive_bad, consecutive_good,
@@ -367,6 +373,9 @@ exports[`queries.ts — golden snapshots + invariants > alertEvaluator > snapsho
               signal_type, is_bad, is_persistent,
               curr_error_rate, prev_error_rate,
               curr_requests, prev_requests, error_ref_n, error_ref_errors,
+              curr_errors, prev_errors, curr_p95_us, prev_p95_us,
+              prev_status, prev_bad, prev_good, prev_fire_count, prior_ref_n, prior_ref_errors,
+              low_volume=false,
               fire_count, consecutive_bad, consecutive_good
     | export tee=true to search "otel""
 `;
@@ -388,6 +397,249 @@ exports[`queries.ts — golden snapshots + invariants > alertHistory > snapshot 
               curr_requests, prev_requests, fire_count
     | sort by _time desc
     | limit 500"
+`;
+
+exports[`queries.ts — golden snapshots + invariants > alertObservations > snapshot stable 1`] = `
+"dataset="otel" | where isnotnull(end_time_unix_nano)
+    | extend svc=tostring(resource.attributes['service.name']), dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
+             is_error=(tostring(status.code)=="2")
+    | where dur_us < 30000000
+    | summarize samples=count(), raw_errors=countif(is_error), window_p95=percentile(dur_us, 95) by svc
+    | join kind=leftouter (
+        dataset="otel" | where isnotnull(end_time_unix_nano)
+    | where tostring(status.code) == "2"
+    | extend svc=tostring(resource.attributes['service.name']),
+             span_kind=tostring(kind),
+             http_status=coalesce(toint(attributes['http.response.status_code']), toint(attributes['http.status_code'])),
+             grpc_status=toint(attributes['rpc.grpc.status_code']),
+             sid=tostring(span_id)
+    | extend dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0 | where dur_us < 30000000
+
+    | join kind=leftouter (
+        dataset="otel" | where isnotnull(end_time_unix_nano)
+        | where tostring(parent_span_id) == ""
+        | extend root_svc=tostring(resource.attributes['service.name'])
+        | project trace_id, root_svc
+        | lookup criblapm_trace_originators on root_svc
+      ) on trace_id
+    | extend trace_origin=coalesce(type, "unknown")
+    | join kind=leftouter (
+        dataset="otel" | where isnotnull(end_time_unix_nano)
+    | where tostring(status.code) == "2"
+    | extend child_parent=tostring(parent_span_id)
+    | where isnotempty(child_parent)
+    | summarize n_error_children=count() by trace_id, child_parent
+      ) on trace_id, $left.sid == $right.child_parent
+    | extend has_error_child=isnotnull(n_error_children)
+    | extend counts_as_error = not((has_error_child == true) or (trace_origin == "user" and (isnotnull(http_status) and http_status >= 400 and http_status <= 499)) or (trace_origin == "user" and grpc_status in (3,5,6,7,11,16)))
+    | where counts_as_error
+    | summarize filtered_errors=count() by svc
+      ) on svc
+    | extend actionable=coalesce(filtered_errors, tolong(0))
+    | project svc, curr_requests=toreal(samples), curr_errors=toreal(actionable), curr_p95=window_p95
+    // Silent-service driver rows: a fully-down service emits NO spans,
+    // so it has no summarize row — which made the "silent" arm
+    // structurally unreachable AND froze its alert state machine
+    // (found by the 2026-08-20 full-suite eval on paymentUnreachable).
+    // Synthesize curr_requests=0 rows for services present in the -1h
+    // service-summary cache but absent from the current window; the
+    // prev-window volume gate (prev_requests >= 50) still applies, so
+    // a service quiet for over an hour simply ages out of detection
+    // after its alert has already fired.
+    | union (
+        dataset="$vt_results"
+        | where jobName == "criblapm__home_service_summary"
+        // Latest run only — keepLastN retains two runs; a service
+        // present only in the stale run must not drive a false silent.
+        | join kind=inner (
+            dataset="$vt_results"
+            | where jobName == "criblapm__home_service_summary"
+            | summarize jobId=max(tostring(jobId))
+          ) on jobId
+        | extend svc=tostring(svc)
+        | join kind=leftanti (
+            dataset="otel" | where isnotnull(end_time_unix_nano)
+            | extend svc=tostring(resource.attributes['service.name']), dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0
+            | where dur_us < 30000000
+            | summarize n=count() by svc
+          ) on svc
+        | summarize n_rows=count() by svc
+        | extend jkey=1
+        // Fleet-wide storm guard: when over a third of the baseline
+        // fleet is simultaneously span-less, that's a collector outage
+        // or ingestion lag, not per-service downtime — synthesizing
+        // rows would mass-fire silent alerts for a telemetry hiccup.
+        | join kind=inner (
+            dataset="$vt_results"
+            | where jobName == "criblapm__home_service_summary"
+            | join kind=inner (
+                dataset="$vt_results"
+                | where jobName == "criblapm__home_service_summary"
+                | summarize jobId=max(tostring(jobId))
+              ) on jobId
+            | extend jkey=1
+            | summarize baseline_n=dcount(tostring(svc)) by jkey
+          ) on jkey
+        | join kind=inner (
+            dataset="otel" | where isnotnull(end_time_unix_nano)
+            | extend svc=tostring(resource.attributes['service.name']), dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0
+            | where dur_us < 30000000
+            | summarize n=count() by svc
+            | extend jkey=1
+            | summarize current_n=dcount(svc) by jkey
+          ) on jkey
+        | where (baseline_n - current_n) * 3 <= baseline_n
+        | project svc, curr_requests=toreal(0), curr_errors=toreal(0), curr_p95=toreal(0)
+      )
+    | extend curr_error_rate=iff(curr_requests > 0, curr_errors/curr_requests, 0.0)
+    | lookup criblapm_alert_prev on svc
+    // Discard a failed/stale refresh after two of the slowest (10m) cycles.
+    // The sentinel, incomplete rows and pre-upgrade lookup lack a usable sample.
+    | extend reference_age=toreal(now()) - toreal(baseline_at)
+    | extend reference_ok=(isnotempty(tostring(baseline_at)) and isnotempty(tostring(prev_err))
+                          and reference_age >= 0 and reference_age <= 1200
+                          and toreal(prev_req) > 0 and toreal(prev_err) >= 0
+                          and toreal(prev_err) <= toreal(prev_req))
+    | extend prev_requests=iff(reference_ok, toreal(prev_req), 0.0),
+             prev_errors=iff(reference_ok, toreal(prev_err), 0.0),
+             prev_p95=iff(reference_ok, toreal(prev_p95_us), 0.0),
+             alert_id=strcat("auto:health:", svc),
+             evaluation_id=strcat("criblapm-eval:", tostring(bin(now(), 5m)))
+
+    | join kind=leftouter (
+        dataset="otel"
+        | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert"
+        | where isnull(is_canary) or tostring(is_canary) != "true"
+        | where isnull(record_kind) or tostring(record_kind) == "evaluation"
+        | where isnotempty(alert_id)
+        | join kind=inner (
+            dataset="otel"
+            | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert"
+            | where isnull(is_canary) or tostring(is_canary) != "true"
+            | where isnull(record_kind) or tostring(record_kind) == "evaluation"
+            | where isnotempty(alert_id)
+            | summarize persisted_time=max(_time) by alert_id
+          ) on alert_id
+        | where _time == persisted_time
+        | summarize persisted_evaluation_id=max(tostring(evaluation_id)),
+                    persisted_status=max(tostring(alert_status)),
+                    persisted_bad=max(tolong(consecutive_bad)),
+                    persisted_good=max(tolong(consecutive_good)),
+                    persisted_fire_count=max(tolong(fire_count)),
+                    persisted_ref_n=max(toreal(error_ref_n)),
+                    persisted_ref_errors=max(toreal(error_ref_errors))
+          by alert_id
+      ) on alert_id
+    | extend is_retry=iff(isnotnull(persisted_evaluation_id) and persisted_evaluation_id == evaluation_id, true, false),
+             prev_status=iff(isnotnull(persisted_status), persisted_status, "ok"),
+             prev_bad=iff(isnotnull(persisted_bad), persisted_bad, 0),
+             prev_good=iff(isnotnull(persisted_good), persisted_good, 0),
+             prev_fire_count=iff(isnotnull(persisted_fire_count), persisted_fire_count, 0)
+    | extend pinned=(persisted_status in ("pending", "firing", "resolving")
+                      and persisted_ref_n > 0 and isnotnull(persisted_ref_errors) and persisted_ref_errors >= 0
+                      and persisted_ref_errors <= persisted_ref_n)
+    | project svc, alert_id, evaluation_id, is_retry, prev_status, prev_bad, prev_good, prev_fire_count, curr_requests, curr_errors, curr_p95_us=curr_p95,
+              prev_requests, prev_errors, prev_p95_us=prev_p95,
+              prior_ref_n=iff(pinned, persisted_ref_n, 0.0),
+              prior_ref_errors=iff(pinned, persisted_ref_errors, 0.0)
+    | union (
+        dataset="$vt_results"
+        | where jobName == "criblapm__svc_operations"
+        // Latest run only — keepLastN retains two runs, and reading both
+        // emitted two rows per op with the same alert_id/event_id.
+        | join kind=inner (
+            dataset="$vt_results"
+            | where jobName == "criblapm__svc_operations"
+            | summarize jobId=max(tostring(jobId))
+          ) on jobId
+        | project svc=tostring(svc), op=tostring(name),
+                  curr_p95_us=toreal(p95_us), curr_requests=toreal(requests)
+        | extend alert_id=strcat("auto:latency:", svc, ":", op)
+        // No-traffic driver rows: an op whose alert is still open but that
+        // has no spans in the svc_operations window has no row above, so it
+        // would freeze (and silently age out) like the pre-fix arm. Drive a
+        // curr_requests=0 row for it, which evaluates GOOD: no traffic means
+        // no latency regression, matching the health arm where a service
+        // with zero current requests is not bad on error/latency grounds.
+        // Silence itself is owned by the service-level silent /
+        // traffic_drop signals on auto:health:<svc>, not by this arm.
+        | union (
+            dataset="otel"
+        | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert"
+        | where isnull(is_canary) or tostring(is_canary) != "true"
+        | where isnull(record_kind) or tostring(record_kind) == "evaluation"
+        | where isnotempty(alert_id)
+        | join kind=inner (
+            dataset="otel"
+            | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert"
+            | where isnull(is_canary) or tostring(is_canary) != "true"
+            | where isnull(record_kind) or tostring(record_kind) == "evaluation"
+            | where isnotempty(alert_id)
+            | summarize persisted_time=max(_time) by alert_id
+          ) on alert_id
+        | where _time == persisted_time
+            | where tostring(alert_id) startswith "auto:latency:"
+            | summarize driver_status=max(tostring(alert_status)),
+                        svc=max(tostring(svc))
+              by alert_id
+            | where driver_status != "ok"
+            | join kind=leftanti (
+                dataset="$vt_results"
+                | where jobName == "criblapm__svc_operations"
+                | join kind=inner (
+                    dataset="$vt_results"
+                    | where jobName == "criblapm__svc_operations"
+                    | summarize jobId=max(tostring(jobId))
+                  ) on jobId
+                | extend alert_id=strcat("auto:latency:", tostring(svc), ":", tostring(name))
+                | summarize n_rows=count() by alert_id
+              ) on alert_id
+            | project svc, op="", alert_id,
+                      curr_p95_us=toreal(0), curr_requests=toreal(0)
+          )
+        | lookup criblapm_op_baselines on svc, op
+        | extend prev_p95_us=iff(isnotnull(p95_us), toreal(p95_us), 0.0),
+                 prev_op_requests=iff(isnotnull(requests), toreal(requests), 0.0)
+        | extend evaluation_id=strcat("criblapm-eval:", tostring(bin(now(), 5m)))
+
+    | join kind=leftouter (
+        dataset="otel"
+        | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert"
+        | where isnull(is_canary) or tostring(is_canary) != "true"
+        | where isnull(record_kind) or tostring(record_kind) == "evaluation"
+        | where isnotempty(alert_id)
+        | join kind=inner (
+            dataset="otel"
+            | where coalesce(tostring(data_datatype), tostring(datatype)) == "criblapm_alert"
+            | where isnull(is_canary) or tostring(is_canary) != "true"
+            | where isnull(record_kind) or tostring(record_kind) == "evaluation"
+            | where isnotempty(alert_id)
+            | summarize persisted_time=max(_time) by alert_id
+          ) on alert_id
+        | where _time == persisted_time
+        | summarize persisted_evaluation_id=max(tostring(evaluation_id)),
+                    persisted_status=max(tostring(alert_status)),
+                    persisted_bad=max(tolong(consecutive_bad)),
+                    persisted_good=max(tolong(consecutive_good)),
+                    persisted_fire_count=max(tolong(fire_count))
+          by alert_id
+      ) on alert_id
+        | extend is_retry=iff(isnotnull(persisted_evaluation_id) and persisted_evaluation_id == evaluation_id, true, false),
+             prev_status=iff(isnotnull(persisted_status), persisted_status, "ok"),
+             prev_bad=iff(isnotnull(persisted_bad), persisted_bad, 0),
+             prev_good=iff(isnotnull(persisted_good), persisted_good, 0),
+             prev_fire_count=iff(isnotnull(persisted_fire_count), persisted_fire_count, 0)
+        | project svc, alert_id, evaluation_id, is_retry, prev_status, prev_bad, prev_good, prev_fire_count, curr_requests, curr_errors=0.0, curr_p95_us,
+                  prev_requests=prev_op_requests, prev_errors=0.0, prev_p95_us,
+                  prior_ref_n=0.0, prior_ref_errors=0.0
+      )
+    | extend low_volume=false
+    | union (
+        dataset="$vt_results"
+        | where jobName in ("criblapm__home_service_summary", "criblapm__svc_operations")
+        | summarize source_run=max(tostring(jobId)) by source_job=tostring(jobName)
+      )
+    | limit 1001"
 `;
 
 exports[`queries.ts — golden snapshots + invariants > allOperationsSummary > snapshot stable 1`] = `
@@ -1555,6 +1807,8 @@ exports[`queries.ts — golden snapshots + invariants > recentErrorTraces (scope
     | limit 20"
 `;
 
+exports[`queries.ts — golden snapshots + invariants > reviewTraceTemplate > snapshot stable 1`] = `"dataset="sample" | where trace_id == "{trace_id}" and isnotnull(start_time_unix_nano) and isnotnull(end_time_unix_nano) | project trace_id, span_id, parent_span_id, name, kind, start_time_unix_nano, end_time_unix_nano, status_code=tostring(status.code), service_name=tostring(resource.attributes['service.name']) | extend priority=case(span_id == "{span_id}", 0, status_code == "2", 1, 2) | sort by priority asc, start_time_unix_nano asc | limit 100"`;
+
 exports[`queries.ts — golden snapshots + invariants > searchLogs > snapshot stable 1`] = `
 "dataset="otel"
     | where isnotnull(body) and isnotnull(severity_number) and tostring(resource.attributes['service.name'])=="test-svc" and severity_number >= 17 and tostring(body) contains "connection refused"
@@ -1701,7 +1955,7 @@ exports[`queries.ts — golden snapshots + invariants > serviceRequestSample > s
     | extend duration_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
              status_code=tostring(status.code)
     | sort by status_code desc, duration_ms desc
-    | project _time, trace_id, name, status_code, duration_ms | limit 5"
+    | project _time, trace_id, span_id, parent_span_id, name, status_code, duration_ms | limit 5"
 `;
 
 exports[`queries.ts — golden snapshots + invariants > serviceRequestSample discover > snapshot stable 1`] = `
@@ -1712,7 +1966,7 @@ exports[`queries.ts — golden snapshots + invariants > serviceRequestSample dis
     | extend duration_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
              status_code=tostring(status.code)
     | sort by status_code desc, duration_ms desc
-    | project _time, trace_id, name, status_code, duration_ms | limit 5"
+    | project _time, trace_id, span_id, parent_span_id, name, status_code, duration_ms | limit 5"
 `;
 
 exports[`queries.ts — golden snapshots + invariants > serviceStatusCodeMix > snapshot stable 1`] = `

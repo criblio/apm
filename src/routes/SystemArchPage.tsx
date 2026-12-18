@@ -111,7 +111,7 @@ export default function SystemArchPage() {
     // All three panels here (dependencies, summaries, time series) are
     // metric-backed — read metrics-first via the source functions, each
     // non-blocking so the graph renders as soon as edges land.
-    const pDeps = getDependencies(lookback, 'now')
+    const pDeps = getDependencies(lookback, 'now', true)
       .then((e) => {
         if (isCurrent()) setEdges(e);
       })

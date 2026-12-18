@@ -33,15 +33,18 @@ proxy, web search or MCP integration is required.
    status of **Unset** means the instrumentation supplied no explicit verdict.
    Reopening the session replays recorded evidence. APM marks
    reports **Partial** when a submitted job lacks complete displayable
-   results or a metrics call failed. Services also checks for four current
-   metrics results, two prior-window results and an application waterfall.
+   results or a metrics call failed. Services also checks for four current trends,
+   two current and two prior-window measurements and an application waterfall.
    A trace ID or monitoring scrape alone leaves the report **Partial**.
    Review gaps before acting.
    When available, **Load missing evidence** runs a separate check using
-   your APM access and the original time bounds. It can read up to six
+   your APM access and the original time bounds. It can read up to eight
    metrics and submit up to two scoped Search jobs. It samples the final
    15 minutes or the selected window if shorter, then follows one request.
-   Results stay in this view. The agent's saved findings remain unchanged.
+   A failed metric response with a complete request path can be checked
+   using only the missing metrics. A denied request or unfinished job
+   blocks recovery. Results stay in this view. The agent's saved findings
+   remain unchanged.
    Reopening a session never triggers this check.
    Leaving stops browser polling and approval. The server can continue
    until it needs another decision. Select the session in **Recent sessions**
@@ -146,8 +149,8 @@ disconnected. No alert or lifecycle hook starts an investigation.
 
 ## Review before installing
 
-The [app policy](../config/policies.yml) retains its three GET grants for
-saved searches and datasets. The [agent policy](../config/agents/apm/policies.yml)
+The [app policy](../config/policies.yml) includes four GET grants covering
+saved searches, datasets and the query route. The [agent policy](../config/agents/apm/policies.yml)
 declares these methods separately.
 
 | Method | Object | Intended use |
@@ -159,9 +162,13 @@ declares these methods separately.
 | GET | `/m/default_search/search/jobs/*/results` | Read a bounded page of NDJSON results. |
 | DELETE | `/m/default_search/search/jobs/*` | Agent grant for cleanup. APM cannot approve deletion. Let jobs expire. |
 
-The new query grant belongs only to the embedded agent. Its instructions
-restrict requests to `searchJobSource=metrics`, APM series, the requested
-and preceding intervals, and six reads. The platform checks the HTTP method
+The [backend comparison](sessions/2026-12-17-backend-comparison.md)
+uses the app-wide query grant to read a fixed scheduled result. The
+[alert evaluator](development.md#transfer-alert-evaluation) can submit
+private Search jobs through the app-wide job POST and read its own
+results through the query route. Only the agent has a job DELETE grant. The agent
+has a separate grant on the same route. Its instructions restrict requests to `searchJobSource=metrics`, APM series, the requested
+and preceding intervals, and eight reads. The platform checks the HTTP method
 and path. It cannot enforce the query parameters or the read count. Review
 this access before enabling Server or granting members access to the app.
 
@@ -188,10 +195,33 @@ The [instructions](../config/agents/apm/agent.md) require a single JSON
 report with `headline`, `conclusion`, `evidence`, `confidence`, `gaps` and
 `nextSteps`. Each finding cites its source and window. Missing fields,
 incomplete results or denied access must be reported as gaps. The agent
-uses current operation and dependency trends and two preceding service
-measurements. APM's `metricsRead: false` setting tells it to skip metrics.
+uses the same service plan as Copilot. APM supplies complete method and
+path arguments for the eight Server reads, including selectors and window
+lengths. ARE still generates tool calls. The evaluation checks actual
+attempts against the plan and counts omissions and retries. A missing
+range can invalidate a chart even if the final diagnosis is correct.
+For a service review with a valid metrics plan, Copilot uses the supplied
+signals and skips the separate all-service comparison and recent deployment
+lookup. Other questions retain the preliminary checks. Both modes keep
+explicit time bounds when the question also contains relative wording.
+Each group includes a visible range selector to check before a call.
+Instant queries omit the step parameter and still need a range selector
+inside both `sum_over_time` and `avg_over_time`.
+Four operation and dependency trends show timing. Two instant reads
+per window measure requests by operation and outcome and the mean of
+the reported operation p95 gauges. Summing points on a chart can include
+data outside the window. A pair of completed dependency reads with zero
+samples leaves downstream health unknown. The cards show this limitation
+without suggesting a retry. Missing responses, one-sided gaps, failed
+requests and absent service measurements still mark the report partial.
+Earlier six-read reports keep their original checks. APM's `metricsRead: false` setting tells it to skip metrics.
 The agent can sample up to six sequential KQL jobs, one hour per job and
-25 rows per result. For a long interval the selected trace is a sample.
+25 rows per result in general. The second job of a service review can
+return up to 100 projected spans of a single sampled trace. APM verifies
+the exact template, both IDs from a completed sample in that exchange
+and a window of at most three minutes containing the sample time.
+The sample is ranked first, then errors and the remaining spans by time.
+A full page may omit other spans.
 A single trace cannot establish the health of an entire service. The model is
 `default` with 32 turns and 300 seconds per message.
 
@@ -240,7 +270,8 @@ with the held call and verifies the complete body, method, app path,
 read-only KQL pipeline, dataset, bounds and final row limit. Time bounds
 use relative seconds, minutes or hours with `now` allowed as the end,
 or Unix seconds for historical data. Each job covers at most an hour
-and returns at most 25 rows. Other actions can only be rejected. The client
+and returns at most 25 rows except for the fixed sampled trace above.
+Other actions can only be rejected. The client
 checks that the approval is unchanged before sending a single
 `POST /agents/apm/sessions/{sessionId}/approvals/{approvalId}` with
 `{"decision":"approve"}` or `{"decision":"reject"}`. The acknowledgement

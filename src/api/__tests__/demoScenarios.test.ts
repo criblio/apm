@@ -7,6 +7,7 @@ import { planScenario } from '../../../eval/inventory';
 import { nativeMetrics, nodeCatalog } from '../../../eval/nativeMetrics';
 import legacy from '../../../eval/scenarios/llmRateLimitError';
 import readiness from '../../../eval/scenarios/failedReadinessProbe';
+import unreachable from '../../../eval/scenarios/paymentUnreachable';
 import { runQuery } from '../../../tests/helpers/apmApp';
 
 vi.mock('../../../tests/helpers/apmApp', () => ({ runQuery: vi.fn() }));
@@ -96,6 +97,24 @@ it('only scores readiness when checkout actually loses calls to cart', async () 
   expect(kql).toContain('countif(failed)');
   query.mockResolvedValueOnce([{ traffic: 392, hits: 12 }]);
   expect((await readiness.exposure!(100000)).reason).toBeUndefined();
+});
+
+it('requires new checkout Charge transport failures before scoring payment downtime', async () => {
+  setCurrentDataset('exercise_data');
+  const query = vi.mocked(runQuery);
+  query.mockResolvedValueOnce([{ traffic: 395, hits: 0 }]);
+  expect((await unreachable.exposure!()).reason).toBeUndefined();
+  query.mockResolvedValueOnce([{ traffic: 395, hits: 0 }]);
+  expect((await unreachable.exposure!(100000)).reason).toMatch(/No verified/);
+  const kql = query.mock.lastCall![0];
+  for (const text of ['>= 100000', 'svc == "checkout"', 'span_kind_client', 'rpc.method', '/charge',
+    'badaddress', 'rpc.grpc.status_code', 'rpc.response.status_code', 'countif(failed and unreachable)']) {
+    expect(kql).toContain(text);
+  }
+  query.mockResolvedValueOnce([{ traffic: 395, hits: 18 }]);
+  expect((await unreachable.exposure!()).reason).toMatch(/already/);
+  query.mockResolvedValueOnce([{ traffic: 395, hits: 18 }]);
+  expect((await unreachable.exposure!(100000)).reason).toBeUndefined();
 });
 
 it('requires usable traffic and a newly observed effect before scoring', () => {

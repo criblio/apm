@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { installPreviewBase } from '../helpers/apmApp';
 import { activeAlertFor, incidentFor, issueFor, serviceCell } from '../../eval/serviceCells';
-import { checkEvidence, checkHealth, checkMetric, checkServiceRow, openMetric, openService, servicesTable } from '../../eval/surfaces';
+import { checkEvidence, checkHealth, checkMetric, checkServiceRow, openFaultService, openMetric, openService, servicesTable } from '../../eval/surfaces';
 
 const trace = 'b'.repeat(32);
 async function fixture(page: Page) {
@@ -11,8 +11,9 @@ async function fixture(page: Page) {
   });
   const queries: string[] = [];
   const jobs = new Map<string,string>();
-  const mode = { denied: false, empty: false, review: false, missing: 'none' as 'none' | 'inventory' | 'all' };
+  const mode = { denied: false, empty: false, review: false, missing: 'none' as 'none' | 'inventory' | 'all' | 'latency-and-status' };
   const history = { denied: false, rows: [] as object[] };
+  const alerts = { denied: false, rows: [] as object[] };
   const now = Math.floor(Date.now() / 1000);
   const result = (rows: object[]) => ({
     contentType: 'application/x-ndjson',
@@ -52,6 +53,9 @@ async function fixture(page: Page) {
         return route.fulfill(result([]));
       }
       if (current && mode.missing === 'all') return route.fulfill(result([]));
+      if (mode.missing === 'latency-and-status' && /criblapm_(request_latency_ms|status_class_total)/.test(q)) {
+        return route.fulfill(result([]));
+      }
       const sample = (_value: number, labels: object, _time = now) => ({ _kind: 'sample', _value, _time, ...labels });
       const latency = q.includes('quantile="p99"') ? 90 : q.includes('quantile="p95"') ? 60 : 24;
       if (url.searchParams.has('step')) {
@@ -100,7 +104,8 @@ async function fixture(page: Page) {
       const q = String(req.postDataJSON().query);
       const id = String(jobs.size + 1);
       jobs.set(id, q);
-      if (mode.denied || (history.denied && q.includes('criblapm__alert_history'))) {
+      if (mode.denied || (history.denied && q.includes('criblapm__alert_history')) ||
+          (alerts.denied && q.includes('criblapm__home_alerts'))) {
         return route.fulfill({ status: 403, json: { message: 'Forbidden' } });
       }
       return route.fulfill({ json: { items: [{ id, status: 'completed' }] } });
@@ -111,17 +116,23 @@ async function fixture(page: Page) {
       if (mode.empty) return route.fulfill(result([]));
       if (q.includes('criblapm__alert_history')) return route.fulfill(result(history.rows));
       if (mode.missing === 'inventory' && q.includes('criblapm__home_alerts') && q.includes('inventory')) {
-        return route.fulfill(result([{ alert_status: 'firing' }]));
+        return route.fulfill(result([{ alert_status: 'ok' }, { alert_status: 'firing' }]));
       }
+      if (q.includes('criblapm__home_alerts')) return route.fulfill(result(alerts.rows));
       let rows: object[] = [];
       if (q.includes('code_line=attributes')) {
         rows = [{ ...row, body: 'Example declined request', severity_text: 'ERROR', severity_number: 17 }];
       } else if (q.includes('first_seen=max(_time)')) {
         rows = [{ ...row, first_seen: now, error_count: 2 }];
       } else if (q.includes('trace_id in (')) {
-        rows = [{ ...row, span_id: 'b'.repeat(16), start_time_unix_nano: 1000, end_time_unix_nano: 9000 }];
+        rows = [{ ...row, span_id: 'b'.repeat(16), parent_span_id: 'a'.repeat(16), start_time_unix_nano: 5000, end_time_unix_nano: 9000 },
+          { ...row, span_id: 'a'.repeat(16), start_time_unix_nano: 1000, end_time_unix_nano: 10000 },
+          ...Array.from({ length: 23 }, (_, i) => ({
+            ...row, span_id: (i + 1).toString(16).padStart(16, '0'), parent_span_id: 'a'.repeat(16),
+            start_time_unix_nano: 2000 + i, end_time_unix_nano: 3000 + i,
+          }))];
       } else if (q.includes('sort by status_code desc, duration_ms desc')) {
-        rows = [{ ...row, name: 'GET /metrics' }, { ...row, _time: now - 5 }];
+        rows = [{ ...row, name: 'GET /metrics' }, { ...row, span_id: 'b'.repeat(16), parent_span_id: 'a'.repeat(16), _time: now - 5 }];
       } else if (q.includes('trace_start_ns')) rows = [row];
       else if (q.includes('generic_metrics') && q.includes('metric_type')) {
         rows = [{ name: 'rpc_duration_seconds', metric_type: 'gauge', samples: 47, services: 1 }];
@@ -136,7 +147,7 @@ async function fixture(page: Page) {
     }
     return route.fulfill({ json: {} });
   });
-  return { mode, queries, jobs, history };
+  return { mode, queries, jobs, history, alerts };
 }
 
 function countHistory(jobs: Map<string, string>) {
@@ -147,6 +158,26 @@ function countHistory(jobs: Map<string, string>) {
     badge: queries.filter(q => q.includes('criblapm__home_alerts') && q.includes('project alert_status')).length,
   };
 }
+
+test('fault checks reuse only the 15-minute catalog and can also start from another page', async ({ page }) => {
+  await fixture(page);
+  await page.goto('/configuration');
+  await servicesTable(page, true);
+  let opens = 0;
+  const reopen = async () => {
+    opens++;
+    await page.goto('/configuration');
+  };
+  await openFaultService(page, 'checkout', reopen);
+  expect(opens).toBe(0);
+  await openFaultService(page, 'inventory', reopen);
+  expect(opens).toBe(1);
+  await page.goto('/services?range=-6h');
+  await expect(page.getByRole('table', { name: 'Service health' })).toBeVisible();
+  await openFaultService(page, 'checkout', reopen);
+  expect(opens).toBe(2);
+  await expect(page.getByRole('button', { name: 'Last 15 minutes', exact: true })).toBeVisible();
+});
 
 test('service badge polls independently of saved alert history and preserves rows on failure', async ({ page }) => {
   await page.clock.install();
@@ -235,6 +266,39 @@ test('overview shows the newest five saved events and flags an old rollup', asyn
   await expect(page.getByText(/^signal-/)).toHaveCount(5);
   expect(countHistory(jobs)).toMatchObject({ raw: 0, cached: 1 });
 });
+
+for (const theme of ['light', 'dark'] as const) {
+  test('Overview keeps the scheduled fire when the prior quarter hour already contains errors in ' + theme, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    const { alerts } = await fixture(page);
+    const now = Date.now();
+    const firing = { jobId: now + '.now', svc: 'storefront', alert_id: 'auto:health:storefront', is_bad: true,
+      alert_status: 'firing', signal_type: 'error_rate', curr_error_rate: 0.1, prev_error_rate: 0 };
+    alerts.rows = [firing, { ...firing, jobId: (now - 300_000) + '.older', svc: 'old' },
+      { ...firing, svc: 'checkout', alert_id: 'auto:health:checkout' }];
+    await page.goto('/?range=-15m');
+    await expect(page.locator(issueFor('storefront'))).toBeVisible();
+    await expect(page.locator(issueFor('checkout'))).toHaveCount(1);
+    await expect(page.locator(issueFor('old'))).toHaveCount(0);
+    const link = page.getByRole('link').filter({ hasText: /storefront/ }).filter({ hasText: /firing/i }).first();
+    await expect(link).toHaveAttribute('href', /storefront\?range=-15m/);
+    await link.focus();
+    await expect(link).toBeFocused();
+    alerts.denied = true;
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.getByText(/Scheduled alerts/).filter({ hasNotText: /selected window/ }).first()).toBeVisible();
+    await expect(page.locator(issueFor('storefront'))).toBeVisible();
+    alerts.denied = false;
+    alerts.rows = [{ ...firing, jobId: (now - 1_800_000) + '.stale' }];
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.getByText(/Scheduled alert data is stale/).first()).toBeVisible();
+    await expect(page.locator(issueFor('storefront'))).toBeVisible();
+    alerts.rows = [];
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.locator(issueFor('storefront'))).toHaveCount(0);
+    await expect(page.locator(issueFor('checkout'))).toBeVisible();
+  });
+}
 
 test('fault eval requires exact affected services, even when another service mentions them', async ({ page }) => {
   await page.setContent(`
@@ -358,6 +422,19 @@ test('a silent service can still be opened and shows its firing alert with no cu
   await openService(page, 'inventory');
   await expect(page.getByTestId('alert-badge')).toHaveText(/firing/i);
   await expect(page.getByText(/^No request samples for this range/)).toBeVisible();
+});
+
+test('request traffic can have missing service latency and HTTP status samples', async ({ page }) => {
+  const { mode } = await fixture(page);
+  mode.missing = 'latency-and-status';
+  await page.setViewportSize({ width: 1600, height: 960 }); // Make room for the sparkline columns.
+  await page.goto('/services?range=-15m');
+  await expect(page.locator(serviceCell('checkout', 'p95'))).toHaveText('—');
+  await expect(page.getByRole('img', { name: 'No p95 samples for checkout' })).toBeVisible();
+  await page.getByRole('link', { name: 'checkout', exact: true }).click();
+  await expect(page.getByText('800 requests', { exact: false })).toBeVisible();
+  await expect(page.getByText('No latency samples', { exact: true })).toBeVisible();
+  await expect(page.getByText('No status samples', { exact: true })).toBeVisible();
 });
 
 test('service triage separates regressions from background and loads scoped evidence', async ({ page }) => {
@@ -489,21 +566,27 @@ test('the unedited six-hour Service Detail action requires metrics and an applic
   const seed = JSON.parse(posts[0]);
   expect(seed.question).toMatch(/^Investigate the current behavior of the checkout service/);
   expect(seed.serviceReview.preferredOperation).toBe('POST /purchase');
-  expect(seed.serviceReview.task).toContain('all six PromQL reads');
+  expect(seed.serviceReview.task).toContain('all eight PromQL reads');
   expect(seed.serviceReview.task).toContain('full path');
+  expect(seed.serviceReview.traceTemplate).toContain('trace_id == "{trace_id}"');
+  expect(seed.serviceReview.traceTemplate).toMatch(/limit 100$/);
   expect(seed.metricPlan.current).toMatchObject({ earliest: '-6h', latest: 'now', step: 900 });
   expect(seed.metricPlan.baseline).toMatchObject({ earliest: '-43200s', latest: '-6h' });
-  await expect(main.getByText(/Missing 6 of 6/)).toBeVisible();
+  await expect(main.getByText(/Missing 8 of 8/)).toBeVisible();
   await expect(page.getByText('Partial', { exact: true })).toBeVisible();
   await page.locator('main > div').filter({ has: main }).screenshot({ path: test.info().outputPath('partial-review.png') });
   const before = { metrics: queries.length, jobs: jobs.size };
   await main.getByRole('button', { name: 'Load missing evidence' }).click();
   await expect(main.getByText(/Trace: Request path/)).toBeVisible();
-  expect(queries.slice(before.metrics)).toEqual([...seed.metricPlan.current.queries, ...seed.metricPlan.baseline.queries]);
+  await expect(main.getByText(/Reached the 25-row limit/)).toBeVisible();
+  expect(queries.slice(before.metrics)).toEqual([...seed.metricPlan.current.calls, ...seed.metricPlan.totals.calls, ...seed.metricPlan.baseline.calls]
+    .map(({ path }: { path: string }) => new URLSearchParams(path.split('?')[1]).get('query')));
   const searches = [...jobs.values()].slice(before.jobs);
   expect(searches).toHaveLength(2);
   expect(searches[0]).toContain('name == "POST /purchase"');
   expect(searches[1]).toContain(trace);
+  expect(searches[1]).toContain('case(span_id == "bbbbbbbbbbbbbbbb", 0, span_id == "aaaaaaaaaaaaaaaa", 1');
+  expect(searches[1]).toContain('sort by priority asc, start_time_unix_nano asc | limit 25');
   expect(searches[1]).not.toContain('resource_attributes');
   expect(posts).toHaveLength(1);
   await expect(main.getByText('Finished sampling')).toBeVisible();
@@ -544,7 +627,7 @@ test('Investigate starts one server session for the clicked service and selected
     earliest: '-15m', latest: 'now', knownSignals: expect.any(Array),
   });
   expect(request.metricPlan.current).toMatchObject({ earliest: '-15m', latest: 'now' });
-  expect(request.metricPlan.current.queries[0]).toContain('svc="checkout"');
+  expect(new URLSearchParams(request.metricPlan.current.calls[0].path.split('?')[1]).get('query')).toContain('svc="checkout"');
   expect(request.metricPlan.baseline).toMatchObject({ earliest: '-1800s', latest: '-15m' });
   expect(request.preamble).toContain("tostring(resource.attributes['service.name'])");
   await expect(main).toContainText(request.question);

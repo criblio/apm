@@ -57,7 +57,7 @@ it('blocks adoption of existing matching APM definitions even with create approv
   const env = workspace(getProvisioningPlan());
   const report = await env.batch();
   expect(report.state).toBe('review');
-  expect(report.review).toHaveLength(34);
+  expect(report.review).toHaveLength(35);
   expect(report.review.every(row => row.reason === 'unowned')).toBe(true);
   expect(env.writes).toEqual([]);
   expect(env.receipts.size).toBe(0);
@@ -66,12 +66,12 @@ it('blocks adoption of existing matching APM definitions even with create approv
 it('reconciles a new installation, updates cadence, and preserves disabled metric searches for review', async () => {
   configureProvisioning({});
   const env = workspace();
-  expect((await env.converge()).unchanged).toBe(34);
-  expect(env.writes).toEqual(Array(34).fill('POST'));
-  expect(env.receipts.size).toBe(34);
+  expect((await env.converge()).unchanged).toBe(35);
+  expect(env.writes).toEqual(Array(35).fill('POST'));
+  expect(env.receipts.size).toBe(35);
   env.writes.length = 0;
   configureProvisioning({ searchCadence: '2m' });
-  expect((await env.converge()).unchanged).toBe(34);
+  expect((await env.converge()).unchanged).toBe(35);
   expect(env.writes.length).toBeGreaterThan(0);
   expect(env.writes.every(method => method === 'PATCH')).toBe(true);
   env.writes.length = 0;
@@ -79,6 +79,6 @@ it('reconciles a new installation, updates cadence, and preserves disabled metri
   const report = await env.batch();
   expect(report.state).toBe('review');
   expect(report.obsolete).toHaveLength(12);
-  expect(env.rows.size).toBe(34);
+  expect(env.rows.size).toBe(35);
   expect(env.writes).toEqual([]);
 });

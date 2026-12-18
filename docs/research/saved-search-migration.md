@@ -1,5 +1,10 @@
 # Migrating APM saved searches to backend ownership
 
+**17 December update.** [The staged migration](../sessions/2026-12-17-search-handoff.md)
+verified three private read-only producers. The manual UI and CLI cover
+those IDs. The hold below still applies to the other definitions and to
+automatic recovery. See the [current steps](../development.md#move-a-private-schedule-to-apm).
+
 Proposed on 13 December 2026. No production changes are part of this plan.
 
 ## Decision

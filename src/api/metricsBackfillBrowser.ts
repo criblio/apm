@@ -8,16 +8,14 @@
  *
  * Backfill exports MUST run to completion: a navigation away must not
  * cancel an in-flight export (a half-written window is a hole the coverage
- * probe cannot see). The framework's `runMetricsExport` takes no signal, and
+ * probe cannot see). The export runner takes no signal, and
  * the browser provisioner client never aborts.
  */
-import {
-  createMetricsCoverageProbe,
-  runMetricsExport,
-} from '@criblio/app-utils/metrics-backfill';
+import { createMetricsCoverageProbe } from '@criblio/app-utils/metrics-backfill';
 import { createBrowserHttpClient } from '@criblio/app-utils/provisioner';
 import {
   makeApmPlanWindows,
+  makeApmRunExport,
   type ApmBackfillDeps,
   type BackfillEmitter,
 } from './metricsBackfill';
@@ -26,7 +24,7 @@ export function makeBrowserBackfillDeps(log?: (msg: string) => void): ApmBackfil
   const http = createBrowserHttpClient();
   return {
     log,
-    runExport: (query, earliestMs, latestMs) => runMetricsExport(http, query, earliestMs, latestMs),
+    runExport: makeApmRunExport(http),
     earliestCoveredSec: createMetricsCoverageProbe<BackfillEmitter>(),
     planWindows: makeApmPlanWindows(http),
   };

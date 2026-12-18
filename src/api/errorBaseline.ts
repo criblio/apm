@@ -25,9 +25,15 @@ export function errorRateIncreased(now: Sample, prior: Sample | undefined, lowVo
   const variance = pooled * (1 - pooled) * (1 / n + 1 / m);
   return (m >= standard.prior && n >= standard.current && n * delta + tolerance >= standard.excess
           && delta ** 2 >= standard.sigma ** 2 * variance) ||
-    (lowVolume && m >= thin.prior && n * rate >= thin.errors && rate >= thin.rate
+    // Compare rates directly. Reconstructing the integer count by
+    // multiplication loses an exact two-error boundary for some volumes.
+    (lowVolume && m >= thin.prior && rate >= thin.errors / n && rate >= thin.rate
       && rate + tolerance >= base * thin.ratio && delta ** 2 >= thin.sigma ** 2 * variance);
 }
+
+export const pinnedReferenceKql = `| extend pinned=(persisted_status in ("pending", "firing", "resolving")
+                      and persisted_ref_n > 0 and isnotnull(persisted_ref_errors) and persisted_ref_errors >= 0
+                      and persisted_ref_errors <= persisted_ref_n)`;
 
 /**
  * Health alert policy. Inputs are the same filtered span population in two
@@ -46,9 +52,7 @@ export function errorBaselineKql(lowVolume: boolean): string {
   const sensitive = lowVolume ? `
                or (error_n >= ${thin.prior} and curr_errors >= ${thin.errors} and curr_error_rate >= ${thin.rate}
                    and curr_error_rate + ${tolerance.toFixed(12)} >= base_rate * ${thin.ratio} and delta_sq >= ${thin.sigma ** 2} * rate_variance)` : '';
-  return `| extend pinned=(persisted_status in ("pending", "firing", "resolving")
-                      and persisted_ref_n > 0 and isnotnull(persisted_ref_errors) and persisted_ref_errors >= 0
-                      and persisted_ref_errors <= persisted_ref_n)
+  return `${pinnedReferenceKql}
     | extend error_n=iff(pinned, persisted_ref_n, prev_requests),
              error_count=iff(pinned, persisted_ref_errors, prev_errors)
     | extend base_rate=iff(error_n > 0, error_count / error_n, 0.0),

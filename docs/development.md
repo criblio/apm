@@ -32,7 +32,20 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   `npm run security:static`, `npm run package` and `npm run inspect:pack`
   for release changes. Validate UI through Playwright in a test workspace.
   Include constrained access, empty data, and interrupted requests.
-- The package requires empty external proxies and three app-wide GET grants.
+- Use the [parity checks](sessions/2026-12-17-parity.md#running-the-checks)
+  to replay historical alerts, preview a decision without exporting it,
+  or compare both Investigators on fixed windows. The live Investigator
+  check consumes model quota and retains Server sessions. The harness
+  checks tool attempts against all eight planned metrics reads, including
+  calls that never produced charts. It rejects a capped waterfall.
+- Historical replay reads up to six completed hours at five-minute cadence.
+  Full events contain the original sensitivity, counts, p95 and counters
+  from before the decision. The first row can be scored. Replay uses its
+  own predicted counters thereafter. A quiet, healthy operation can skip
+  cycles. Active operations and services must be continuous. Older events
+  require a seed and cannot independently establish latency parity.
+- The package requires empty external proxies, six app-wide GET grants
+  and POST on the saved-search and job collections.
   Inspect [agent permissions](server-side-investigations.md) separately.
   Keep the agent definition in `config/agents/apm/` so the SDK packages
   it with the existing installation.
@@ -51,20 +64,31 @@ CLI engine requirement and the generated scaffold marker. The CLI release
 and scaffold version can differ. Keep the Search-specific dedupe list.
 Do not ship sample functions, schedules or grants. The inspector verifies the
 packaged policy and deploy also verifies the server preinstall response.
-Both require exactly GET on `/m/default_search/search/saved`,
-`/m/default_search/search/saved/*` and `/m/default_search/search/datasets/*`.
-The last grant covers all dataset IDs and their children. It can expose data
+Both enforce GET on `/m/default_search/search/saved`,
+`/m/default_search/search/saved/*`, `/m/default_search/search/query`,
+`/m/default_search/search/datasets/*`, `/m/default_search/search/srr/exportToSearchEngine`
+and `/m/default_search/search/srr/exportToLookup`.
+Search checks the last two grants when exporting to a Search dataset or a lookup.
+They allow writing across accessible datasets and overwriting accessible
+lookups. Review who can use the
+app before upgrading. The query route can execute inline
+or saved queries. The comparison only reads its verified cached projection.
+The alert evaluator reads its own job receipts through the same route.
+The dataset grant covers all dataset IDs and their children. It can expose data
 outside the configured dataset through APM. Limit app sharing accordingly.
 Track administrator-approved bindings in
 [SEARCH-17152](https://taktak.atlassian.net/browse/SEARCH-17152).
-Keep the group literal and the action read-only.
+Keep the group literal. POST is permitted only on the saved-search and
+job collections. Every member can exercise those grants through the app.
+Installation review must account for unrelated scheduled searches and jobs.
 In staging the collection alone returned
 zero visible entries while the CLI matched all 34 planned searches. Missing
 visibility can look like missing resources. Never use this preview alone to
 authorize creation. These grants apply across the app and may reveal unrelated
 definitions to members. Track the replacement under SEARCH-17151.
 Replace it with installation-scoped access when available. Keep the current
-authorization mode and avoid adding job or mutation grants. Review authorization changes separately with an admin.
+authorization mode and keep update and deletion grants out of the app policy.
+Review authorization changes separately with an admin.
 Repeat the checks above and test Live Preview. See the
 [Builder Guide](https://docs.cribl.io/apps/builder-guide/).
 
@@ -79,6 +103,83 @@ existing installations. Check App user sharing and the installed API mode.
 installs the archive and reconciles searches. Confirm the intended
 workspace before running it. Preview reconciliation with
 `npm run provision -- --dry`. Keep CLI credentials out of the iframe.
+
+## APM event storage
+
+| Data | Destination |
+| --- | --- |
+| OTel spans and logs | The Search dataset in `settings/app.dataset`, default `otel`. It can point at Cribl Lake through federated Search. |
+| Cribl Metrics and span-derived time series | The engine-managed `metrics` dataset. |
+| Alert observations, transitions, incident actions, investigation links, deployments and validation events | A Search log dataset, `settings/app.eventDataset`. First installs use `apm_events`. |
+| Scheduled result snapshots and membership projections | Existing `$vt_results` and Search lookups. |
+| Settings and preferences | App-scoped KV. Agent sessions stay with the agent runtime. |
+
+### First install
+
+On a fresh install open **Configuration → Setup → Telemetry dataset**.
+Enter the existing source even if the suggested `otel` dataset is missing.
+In **APM event storage**, confirm both names. APM creates the event dataset
+through Search and verifies its placement before saving both names together
+in `settings/app`. Review reuse if an interrupted attempt already created
+the dataset. Then preview and apply the scheduled searches.
+[First-run verification](sessions/2026-12-18-event-migration.md#first-run-setup)
+covers an empty workspace and a lost response. Creating a dataset
+can incur charges. Check access for operators and readers, and review retention
+in Search before writing events. Keep at least seven days for incident
+recovery, plus the history you want to query. APM requests 30 days on
+creation and configures the accepted timestamp range from 30 days ago to
+one day ahead. Existing datasets keep their own retention. See [Search datasets](https://docs.cribl.io/search/create-search-datasets/)
+and the [Search API](https://docs.cribl.io/cribl-as-code/api-reference/control-plane/cribl-search/).
+
+The equivalent CLI preview is `npm run provision -- --dry`. A normal
+`npm run provision` (also run by deploy) creates storage for an empty
+installation with no saved settings and an existing `otel` source. For a
+different source the operator can preview with
+`npm run provision -- --dry --first-install --telemetry lake_spans`
+and repeat without `--dry` to provision. Replace `lake_spans` with the
+actual telemetry ID. This option cannot redirect an installed source.
+If a new installation already has
+settings or a previous setup created the dataset, check that there are no
+existing APM searches or history to preserve. Preview with
+`npm run provision -- --dry --first-install` and explicitly apply with
+`npm run provision -- --first-install`. This also provisions searches and
+runs the usual canaries and metrics backfill. Never use that flag to migrate
+an existing installation.
+
+The signed-in operator or CLI identity needs Search metadata access,
+including GET on `/m/default_search/search/local_search/engines/{id}`, and POST
+on `/m/default_search/search/datasets` to create storage. These are not
+new app-wide grants. Use the operator CLI if Strict mode blocks setup.
+No hook, scheduled function or page load creates a dataset.
+
+Setup checks the complete visible inventory and probes the three writer
+IDs before creation or reuse. Setup resolves the engine of `metrics`
+and checks that engine by ID. The Leader requires `engine` and
+`retentionPeriod` in the create request. APM reads back the resulting
+engine, provider, log type, ID, retention and description before saving
+the binding. Never repurpose another team's
+dataset. If creation is ambiguous, check Search before retrying. An existing
+dataset must have the expected APM description and placement for first-install
+reuse. A missing configured dataset stops provisioning. Recover it before
+continuing. Removing APM or its searches does not remove the event dataset.
+
+### Upgrades and migration boundary
+
+A missing `eventDataset` preserves existing query text and the original event
+destination. When moving telemetry from a compatible Search log dataset to
+Lake in Configuration, APM pins history to that original dataset. Reconcile
+the searches after the edit. Review the source and destination in the dry
+run. The active backend takes both from the exact app-owned alert definition,
+so changing shared KV alone cannot redirect its exports.
+
+Upgrading does not move history. A legacy installation already pointing at
+Lake with no writable history needs separate operator review. Do not edit
+KV to switch destinations. The [operator staging workflow](sessions/2026-12-18-event-migration.md)
+prepares storage and verifies bounded windows independently of activation.
+Only the explicit operator switch changes the six definitions and the
+shared binding. It checks historical coverage, recent event fingerprints,
+cold incident recovery and a quiet interval. Keep both datasets through
+post-switch verification. See the [original design](sessions/2026-12-18-event-storage.md).
 
 ## Review saved-search ownership
 
@@ -95,12 +196,157 @@ Treat these rows, unknown owners, other apps and prior installations as
 requiring review. The report neither adopts searches nor issues receipts.
 Filtered results can omit resources. Never use absence as approval to create.
 
-The controlled create and update tests use an in-memory inventory. Live
-lifecycle functions retain GET-only Search access pending SEARCH-17151.
+### Move a private schedule to APM
+
+Use **Settings → Setup → Search ownership** after provisioning or upgrading.
+Older installations may need to apply the current provisioning plan first.
+Check for local edits before applying it. The ownership review accepts a
+matching user-created search whether it came from Settings or the CLI.
+An attributed app ID alone does not establish ownership.
+
+Start with the three read-only producers verified in
+[staging](sessions/2026-12-17-search-handoff.md). They are
+`criblapm__sysarch_dependencies`, `criblapm__home_service_summary` and
+`criblapm__svc_operations`. Moving them changes who can see cached data.
+Check access with a representative user. Version 0.21.9 also allows
+`criblapm__home_alerts` and then `criblapm__decision_inputs`.
+These two transfers require operator access to scheduled Search history,
+private job results and required lookups. APM checks for recent app-owned
+inputs and a completed current run with at least 20 seconds to the next
+tick. This does not lock the scheduler. Wait for actual completion, as
+[jitter can delay a run](sessions/2026-12-17-scheduled-export.md).
+
+Verify unique evaluation events in the dataset after moving the evaluator.
+If they are missing, restore the original writer under the operator before
+continuing. Never run a second writer alongside it. Confirm a fresh
+comparison includes the new alert IDs. Leave incident searches with
+the operator until [private recovery](#recover-private-incident-state).
+Private incident rows can be absent
+in an app-owned comparison even when alerts match. Treat this as partial.
+
+1. Pause concurrent CLI deploys, provisioning and Unprovision. Review only
+   one search at a time. Use a Search administrator who can see every
+   notification binding. Back up any local changes and check the last
+   scheduled run in Search History.
+2. Choose **Review ownership**. Confirm the exact ID and schedule against
+   the current plan. A mismatch, foreign owner or notification requires
+   review outside the migration. Keep customizations intact.
+3. **Delete and recreate** permanently deletes the old definition with
+   the operator's permissions. APM creates the same ID and checks native
+   ownership. History, original creator and cached results may be lost.
+   Keep the page open. No cron retries this operation.
+4. Check for a new completed private run in Search History and verify its
+   data before moving a dependent search. A matching definition alone
+   is insufficient. Empty results can mean an upstream owner mismatch.
+5. On a timeout, recheck the exact ID and owner first. Do not retry an
+   ambiguous write. If a privileged operator confirms the ID is absent,
+   preview Provisioning and restore only the reviewed missing definition.
+   Restoring as a member requires a fresh handoff later.
+
+The CLI shares this workflow. Run `npm run provision:migrate -- --review ID`
+and use `--delete-and-recreate ID` only after explicit confirmation.
+The CLI checks the active installation independently. Never use Unprovision
+to transfer ownership. Keep the comparison separate from the alert writer.
+
+After the first app-owned projection completes, compare its counts using
+both the operator and the installed backend.
+
+```sh
+node --env-file=.env --import tsx eval/replay.ts --cached --compare-app
+```
+
+The command never forces a new run. `sameReport: true` means both readers
+returned the same aggregate report and evaluation time. Missing coverage
+or a decision mismatch still exits nonzero. If a new cache arrives between
+reads, repeat the check once the schedule settles. Count each evaluation
+only once. Confirm the writer's event IDs in the dataset independently.
+
+### Recover private incident state
+
+For an installation that passed the alert checks above, use the operator CLI
+for the incident phase. Keep Settings, other provisioning and CI idle. Each
+command that transfers an ID requires specific approval. Recreating a search
+can permanently lose cached output, creator identity and history. Verify the
+operator can restore the exact original definition, including PATCH, and
+that the private output will be accessible to the intended readers.
+
+1. Review `criblapm__incident_grouper` and use the individual
+   `--delete-and-recreate` command above. Verify its next private run.
+   A quiet cycle can have zero attachments. Confirm the regular evaluator
+   and dependency searches remain current.
+2. Review `criblapm__incidents_state`. Running the ordinary incremental
+   definition against an empty cache loses all members that last fired
+   before its one-hour window. Test the recovery read while the original
+   search is intact.
+
+   ```sh
+   npm run provision:migrate -- --prove-recovery criblapm__incidents_state
+   ```
+
+   The trial reads retained events back to the oldest active or archived
+   member with a 30-minute margin. It requires a five-minute or slower
+   cadence, up to seven days of history and 1–1,000 complete member rows.
+   Stop if the full result differs, a job is unfinished or the operator
+   cannot see private output. Wait for the next completed cycle if the
+   transfer window closes.
+3. With explicit approval, run the command below early in a quiet interval.
+   It repeats the proof before deletion. APM recreates the same ID with
+   the temporary recovery query. Keep the process open. After a matching
+   private run the operator restores the original one-hour definition by
+   PATCH. No app-wide PATCH grant is needed.
+
+   ```sh
+   npm run provision:migrate -- --recover-and-restore criblapm__incidents_state
+   ```
+
+   **If interrupted**, inspect the definition, owner and latest job before
+   another action. The temporary query is expensive and continues to run
+   until restored. If the ID is missing, recover under the original operator.
+   For an existing verified recovery definition, compare the completed
+   private output with the retained state before restoring the normal
+   definition. Check for edits and bindings again. Preview provisioning
+   and obtain approval for the exact restoration. Never blindly retry a
+   timed-out write. If access is denied, stop and restore under the operator.
+4. Check the next normal run for membership, severity, override and count
+   continuity. Verify the existing export can read the new private results.
+   Review and independently transfer `criblapm__incidents_export` only
+   after confirming the live lookup matches the non-closed members and
+   the installed policy grants lookup export. Without that capability
+   Search can deny recreation even with the saved-search POST grant.
+   Verify the next export and compare the latest decision inputs under
+   both identities. A missing service health row can still prevent scoring
+   an archived incident.
+
+The comparison reads the latest fold and at most one previous generation
+of membership from its own cached output. The earlier rows let it check
+correlation against the state before a fire. It ignores duplicate runs,
+does not copy a carried row again and rejects an oversized prior projection.
+A missing or stale prior snapshot can still leave a fire unscored.
+
+## Transfer alert evaluation
+
+Before upgrading, review the package, preinstall guard and app membership.
+The grant `POST /m/default_search/search/jobs` lets any member submit arbitrary
+jobs through APM. The backend reads only its own receipts with the existing
+query GET. The job creation body keeps measurements out of URLs. The
+agent's separate policy cannot authorize backend functions.
+
+After the grant review, use the [handoff checklist](sessions/2026-12-18-alert-authority.md).
+The switch replaces the definition of `criblapm__home_alerts` in place.
+It can interrupt alerting. Published events are permanent. The command
+requires the exact app-owned source, an unmodified inventory, no bindings
+on the writer and a settled schedule. Never run it alongside another
+deployment, configuration change or handoff. Verify the current owner and
+complete definition after an ambiguous response before doing anything else.
 
 ## App lifecycle
 
-The CLI builds the UI and three backend bundles as part of `npm run package`.
+The CLI builds the UI and six backend bundles as part of `npm run package`.
+Two are lifecycle hooks. The HTTP handlers cover ownership, lifecycle,
+alert evaluation and
+[decision comparison](sessions/2026-12-17-backend-comparison.md). The
+comparison reports counts only. Its input projection runs every five minutes, separately from the selectable Search cadence and the lifecycle schedule.
+
 The lifecycle endpoint accepts POST from Settings and a 15-minute UTC schedule.
 On first access it initializes the fixed `lifecycle/status` KV marker. On upgrade
 the hook records the bundled version. A later call can complete a missed update.
@@ -113,8 +359,9 @@ After the KV check succeeds, the upgrade hook, schedule and Settings use
 the same read-only saved-search comparison. It reads `settings/app` and uses
 the CLI plan with at most five Search inventory requests. Settings and the
 backend log show aggregate counts only. A matching search still needs ownership
-review because this preview stores no receipts. No Search write grants or
-automatic adoption are enabled. A denied preview means the backend cannot list
+review because this preview stores no receipts. The lifecycle handler
+never uses the app's saved-search create or dataset export permissions.
+A denied preview means the backend cannot list
 saved searches. An unavailable preview can also indicate invalid settings,
 an incomplete inventory or a timeout. Check these independently of KV readiness.
 Use the provisioning panel or CLI for changes.

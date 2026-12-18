@@ -434,6 +434,12 @@ scripts/flagd-set.sh paymentUnreachable on
 
 Variants: `off`, `on`.
 
+The [checkout implementation](https://github.com/open-telemetry/opentelemetry-demo/blob/3.2.0/src/checkout/main.go#L464-L479)
+redirects the Charge call to an invalid address. Check telemetry before
+scoring. The harness requires at least three checkout Charge client spans
+and two new errors with the bad target or gRPC UNAVAILABLE. A flag change
+with successful calls leaves this exercise unscored.
+
 Look for failing calls from checkout to payment and a falling payment
 request rate. When the whole window has passed without traffic, a
 previously busy payment service should remain reachable as Silent in

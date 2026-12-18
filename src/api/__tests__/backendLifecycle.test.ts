@@ -41,7 +41,7 @@ describe('APM lifecycle', () => {
     const response = await status(post({ ...uninstallEvent, scheduledFor: 'now',
       path: '/api/v1/kvstore/settings/app', serverInvestigations: true }), context);
     expect(await response.json()).toEqual({ schema: 1, version, state: 'ready',
-      preview: { state: 'preview', missing: 34, unchanged: 0, changed: 0, review: 0, obsolete: 0 } });
+      preview: { state: 'preview', missing: 35, unchanged: 0, changed: 0, review: 0, obsolete: 0 } });
     expect(http.mock.calls).toEqual([[path], [path, {
       method: 'PUT', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ schema: 1, version }),
     }], ['/api/v1/kvstore/settings/app', expect.any(Object)],
@@ -58,7 +58,7 @@ describe('APM lifecycle', () => {
     expect(await previewSearches()).toEqual({
       state: 'preview', unchanged: rows.length, review: rows.length, missing: 0, obsolete: 1, changed: 0,
     });
-    expect(await previewSearches()).toMatchObject({ missing: 34 });
+    expect(await previewSearches()).toMatchObject({ missing: 35 });
     expect(getProvisioningPlan().some(row => row.query.includes('dataset="otel"'))).toBe(true);
     expect(http.mock.calls.every(([, init]) => !init.method || init.method === 'GET')).toBe(true);
   });

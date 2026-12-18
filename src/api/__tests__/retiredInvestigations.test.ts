@@ -15,7 +15,7 @@ const binding = {
 function client(items: unknown[]) {
   return {
     get: vi.fn(async (path: string) => path.includes('/search/saved')
-      ? { items: [current] } : { items }),
+      ? { items: [current], count: 1, totalCount: 1, offset: 0 } : { items }),
     del: vi.fn(async () => ({})), post: vi.fn(), patch: vi.fn(),
   };
 }

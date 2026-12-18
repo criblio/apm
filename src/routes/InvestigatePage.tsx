@@ -33,6 +33,7 @@ import '../api/agent';
 import {
   buildAgentContext,
   buildSeedPrompt,
+  serviceReviewPlan,
   tightenEarliestFromPrompt,
   type InvestigationSeed,
 } from '../api/agentContext';
@@ -66,7 +67,7 @@ function buildContext() {
 
 // Enrich a seed before building the prompt:
 //
-//  1. **Time-window discipline**: when the user phrased the
+//  1. For questions without explicit scope, when the user phrased the
 //     question with "in the last N minutes" / "right now", honor
 //     that instead of inheriting the seed's default. Without this,
 //     a fresh investigation against a 15m default window pulls in
@@ -83,10 +84,14 @@ function buildContext() {
 //  block the investigation — we just ship the seed as-is.
 async function enrichSeed(seed: InvestigationSeed): Promise<InvestigationSeed> {
   let next: InvestigationSeed = seed;
-  const tightened = tightenEarliestFromPrompt(seed.question);
+  const tightened = seed.earliest || seed.latest ? null : tightenEarliestFromPrompt(seed.question);
   if (tightened) {
     next = { ...next, earliest: tightened, latest: 'now' };
   }
+  // The fleet preflight adds four or eight unscoped metrics reads and
+  // recent deploys unrelated to a historical window. Keep supplied
+  // signals and let the common service plan drive the investigation.
+  if (serviceReviewPlan(next)) return next;
   try {
     const earliest = next.earliest ?? '-15m';
     const latest = next.latest ?? 'now';
@@ -109,9 +114,10 @@ function renderApmToolCard(
   if (path) {
     const traces = toJaegerTraces(path.spans);
     if (traces.length === 1 && traces[0].spans.length > 0) {
-      if (path.related) traces[0].warnings = [
+      if (path.related || path.capped) traces[0].warnings = [
         ...(traces[0].warnings ?? []),
-        `${path.related} related record${path.related === 1 ? '' : 's'} without span timings omitted.`,
+        ...(path.related ? [`${path.related} related record${path.related === 1 ? '' : 's'} without span timings omitted.`] : []),
+        ...(path.capped ? [`Reached the ${path.limit}-row limit. This trace may be incomplete.`] : []),
       ];
       return <TraceCard ui={{
         kind: 'trace',

@@ -17,6 +17,12 @@ export const errorSamples = [
   ['no-current', 4000, 40, 0, 0, false, false],
   ['single-error', 400, 0, 2, 1, false, false],
   ['thin-change', 80, 0, 10, 2, false, true],
+  // In JS, (2 / 49) * 49 is slightly below 2. Search has the count.
+  ['thin-two-of-49', 1000, 0, 49, 2, false, true],
+  ['thin-two-of-197', 1000, 0, 197, 2, false, true],
+  ['thin-rate-boundary', 1000, 0, 200, 2, false, true],
+  ['thin-under-rate', 1000, 0, 201, 2, false, false],
+  ['thin-under-count', 1000, 0, 49, 1, false, false],
   ['thin-steady', 80, 16, 10, 2, false, false],
   ['new-break', 4000, 0, 1000, 10, true, true],
   ['noisy-then-worse', 4000, 400, 1000, 150, true, true],

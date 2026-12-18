@@ -405,7 +405,8 @@ function ServiceCatalog() {
       if (!byService.has(b.service)) byService.set(b.service, []);
       if (!p95ByService.has(b.service)) p95ByService.set(b.service, []);
       byService.get(b.service)!.push({ t: b.bucketMs, v: b.requests });
-      p95ByService.get(b.service)!.push({ t: b.bucketMs, v: b.p95Us });
+      // Request buckets carry a zero sentinel until the latency gauge arrives.
+      if (b.p95Us > 0) p95ByService.get(b.service)!.push({ t: b.bucketMs, v: b.p95Us });
     }
     for (const arr of byService.values()) arr.sort((a, b) => a.t - b.t);
     for (const arr of p95ByService.values()) arr.sort((a, b) => a.t - b.t);
@@ -588,7 +589,8 @@ function ServiceCatalog() {
                     <td className={s.num}><strong>{fmtUs(svc.p95Us)}</strong><DeltaChip curr={svc.p95Us || undefined} prev={prev?.p95Us} mode="rel" threshold={30} /></td>
                     <td className={s.num}>{fmtUs(svc.p99Us)}<DeltaChip curr={svc.p99Us || undefined} prev={prev?.p99Us} mode="rel" threshold={30} /></td>
                     <td className={s.sparkCell}><Sparkline data={reqSpark} width={110} height={24} color={color} fill ariaLabel={`Request rate sparkline for ${svc.service}`} /></td>
-                    <td className={s.sparkCell}><Sparkline data={p95Spark} width={110} height={24} color={color} strokeWidth={1.5} ariaLabel={`p95 latency sparkline for ${svc.service}`} /></td>
+                    <td className={s.sparkCell}><Sparkline data={p95Spark} width={110} height={24} color={color} strokeWidth={1.5}
+                      ariaLabel={p95Spark.length ? `p95 latency sparkline for ${svc.service}` : `No p95 samples for ${svc.service}`} /></td>
                     <td className={s.actionCell}><InvestigateButton seed={buildHomeRowSeed(svc, health.bucket, prev, range)} title={`Investigate ${svc.service}`} /></td>
                   </tr>
                 );

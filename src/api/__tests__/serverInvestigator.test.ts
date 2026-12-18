@@ -1,8 +1,10 @@
+import { metricCalls, serviceMetricPlan } from '../serviceMetricPlan';
+import { ENTRY_SPAN_KIND_CLAUSE, serviceRequestSample } from '../queries';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSeedPrompt, buildTelemetryPreamble, eventWindow } from '../agentContext';
 import { setMetricsRead } from '../metricsRead';
 import { setCurrentDataset } from '@criblio/app-utils/dataset';
-import { decideApproval, interruptAnswer, listSessions, parseReport, sendFollowUp, serviceMetricPlan, sessionResult, startSession, waitForReport } from '../serverInvestigator';
+import { decideApproval, interruptAnswer, listSessions, parseReport, sendFollowUp, sessionResult, startSession, waitForReport } from '../serverInvestigator';
 
 const report = {
   headline: 'No change', conclusion: 'Rates are stable.', confidence: 'medium',
@@ -51,6 +53,8 @@ describe('manual APM server sessions', () => {
     expect(message.preamble).toContain("tostring(resource.attributes['service.name'])");
     expect(message.preamble).toContain('dataset="my_spans"');
     expect(message.preamble).toContain('criblapm_requests_total');
+    expect(message.preamble).toContain('0/N observed errors');
+    expect(message.preamble).toContain('If the operation is absent');
     expect(message.preamble).toContain('criblapm_edge_latency_ms');
     expect(message.preamble).not.toMatch(/render_trace|run_metrics_query|present_investigation_summary/);
   });
@@ -68,6 +72,65 @@ describe('manual APM server sessions', () => {
     } finally { setMetricsRead(true); }
   });
 
+  it('supplies the same trends and instant selectors to Copilot and ARE without transcribing query parameters', async () => {
+    mockApi(Response.json({ dataset: 'my_spans', areInvestigations: true }),
+      Response.json({ items: [{ sessionId: 'one' }] }, { status: 202 }));
+    setCurrentDataset('my_spans');
+    const seed = { service: 'a+b & "east"', question: 'Compare', earliest: '1797524700', latest: '1797525600', serviceReview: {} };
+    const result = await startSession('my_spans', seed.question, new AbortController().signal, seed);
+    const sent = JSON.parse(result.message!).metricPlan;
+    const clause = ENTRY_SPAN_KIND_CLAUSE;
+    expect(clause).toContain('tolower(tostring(kind)) in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")');
+    expect(JSON.parse(result.message!).preamble).toContain(clause);
+    expect(buildSeedPrompt(seed)).toContain(serviceRequestSample(seed.service));
+    const scoped = { ...seed, serviceReview: { preferredOperation: 'POST /purchase' } };
+    expect(buildSeedPrompt(scoped)).toContain(serviceRequestSample(seed.service, 'POST /purchase'));
+    expect(buildSeedPrompt({ ...seed, serviceReview: undefined })).not.toContain(serviceRequestSample(seed.service));
+    const plan = serviceMetricPlan(seed.service, seed.earliest, seed.latest)!;
+    expect(buildSeedPrompt(seed)).toContain(JSON.stringify(plan));
+    expect(buildSeedPrompt(seed)).toContain('0/N failures (0%)');
+    expect(buildSeedPrompt(seed)).toContain('measured failures/requests (%)');
+    expect(buildSeedPrompt({ ...seed, serviceReview: undefined })).not.toContain('measured failures/requests (%)');
+    expect(buildSeedPrompt(seed)).toContain('absent or incomplete data');
+    expect(buildSeedPrompt({ ...seed, serviceReview: undefined })).not.toContain('0/N failures (0%)');
+    for (const key of ['current', 'totals', 'baseline'] as const) {
+      const group = plan[key];
+      const token = key === 'current' ? '[60s]' : '[900s]';
+      expect(sent[key].requiredRangeToken).toBe(token);
+      const decoded = sent[key].calls.map((call: { method: string; path: string }) => {
+        const { path } = call;
+        expect(call).toStrictEqual({ method: 'GET', path });
+        expect(path).toContain('%7D' + token + '))');
+        const [base, search] = path.split('?');
+        expect(base).toBe('/m/default_search/search/query');
+        const params = new URLSearchParams(search);
+        const query = params.get('query');
+        params.delete('query');
+        expect(Object.fromEntries(params)).toEqual({ earliest: group.earliest, latest: group.latest,
+          searchJobSource: 'metrics', ...(key === 'current' ? { step: '60' } : {}) });
+        return query;
+      });
+      expect(decoded).toEqual(group.queries);
+    }
+    expect(plan.baseline.queries).toEqual(plan.totals.queries);
+    expect(new URLSearchParams(sent.baseline.calls[1].path.split('?')[1]).get('query')).toContain('[900s]');
+    setMetricsRead(false);
+    try { expect(buildSeedPrompt(seed)).not.toContain(JSON.stringify(plan)); } finally { setMetricsRead(true); }
+  });
+
+  it('keeps range vectors legible without allowing label text to supply URL parameters', () => {
+    const plan = serviceMetricPlan('a?b&force=true#x%2B[900s] + (blue)', '-15m', 'now')!;
+    const encoded = metricCalls(plan);
+    for (const key of ['current', 'totals', 'baseline'] as const) {
+      encoded[key].calls.forEach(({ path }, index) => {
+        const params = new URL(path, 'https://example.invalid').searchParams;
+        expect(params.getAll('query')).toEqual([plan[key].queries[index]]);
+        expect(params.has('force')).toBe(false);
+        expect(path.match(/\[\d+s\]/g)).toEqual([encoded[key].requiredRangeToken]);
+      });
+    }
+  });
+
   it('preserves a six-hour service range and its baseline in the RED and dependency selectors', () => {
     const plan = serviceMetricPlan('store', '-6h', 'now')!;
     expect(plan.current).toMatchObject({ earliest: '-6h', latest: 'now', step: 900 });
@@ -76,7 +139,9 @@ describe('manual APM server sessions', () => {
     expect(plan.current.queries[1]).toContain('criblapm_op_latency_ms{svc="store",quantile="p95"}');
     expect(plan.current.queries[2]).toContain('criblapm_edge_calls_total{parent="store"}');
     expect(plan.current.queries[3]).toContain('criblapm_edge_latency_ms{parent="store",quantile="p95"}');
-    expect(plan.baseline.queries[0]).toContain('[21600s]');
+    expect(plan.totals).toEqual({ earliest: '-6h', latest: 'now', range: '21600s', queries: plan.baseline.queries });
+    expect(plan.totals.queries[0]).toContain('[21600s])) by (operation, outcome)');
+    expect(plan.totals.queries[1]).toContain('[21600s])) by (operation)');
     expect(serviceMetricPlan('store', '1700000000', '1700000300')?.baseline.earliest).toBe('1699999700');
     expect(serviceMetricPlan('store', '-1h', '-3h')).toBeUndefined();
   });
