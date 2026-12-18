@@ -58,7 +58,8 @@ selected dataset or jobs the agent created. Review these grants before installin
 
 ## Getting started
 
-Four steps from install to your services on screen.
+Use these steps as the workspace administrator. Verify one real trace
+before inviting other responders.
 
 ### 1. Make OpenTelemetry data available to Cribl Search
 
@@ -82,7 +83,7 @@ stands up the OpenTelemetry Demo and ships it into Cribl Cloud.
 1. Download `apm-<version>.tgz` from the
    [Releases page](https://github.com/criblio/apm/releases).
 2. Ask a workspace administrator to use **Apps → Add App → Import from File** for a new install or **Upgrade** for an existing app.
-3. Grant members **App user** access and open the app from **Apps**.
+3. Open APM from **Apps**. Review the permissions above before granting **App user** access to trusted responders.
 
 ### 3. Point it at your data and provision
 
@@ -97,21 +98,30 @@ Open the app, go to the **Configuration** tab, and:
    **Workspace → Dataset** to change telemetry. Upgrades keep history and
    writers in place.
 3. In **Setup → Provisioning**, choose **Preview plan**. Review the searches
-   and choose **Apply**.
+   and choose **Apply**. With five-minute panels and all derived metrics
+   enabled, the staging plan has 35 searches and 7,926 scheduled starts
+   per day, plus backend work. They keep running with the browser closed.
+   Operators can check the installed plan with `npm run search:load`
+   from the matching repository checkout.
 4. Check **Setup → Dataset acceleration**. The built-in acceleration rule
    applies only to the default `otel` Search dataset. APM leaves Lake alone.
 
-### 4. Open it
+### 4. Verify the first trace
 
-Give the scheduled searches a few minutes to run, then open **Overview**
-— it fills with your services, golden-signal sparklines, and detected
-issues.
+1. Allow one scheduled cycle, then open **Services**. Pick an active service
+   and a time range with recent traffic. Open **Traces** and select a request.
+2. Check that the waterfall has the expected service, operation, duration
+   and caller. Compare the same period in **Service Map**. A single-service
+   trace may have no outgoing dependency.
+3. If Services is empty, check the source and time range in **Trace Search**.
+   If recent spans exist, check **Configuration → Setup** and Search History
+   for denied, delayed or failed jobs. A blank chart during warm-up cannot
+   establish that a service is healthy.
 
-Alerting and incidents need no extra setup: the provisioned searches
-evaluate every service's health each cadence, firing alerts on
-error-rate spikes, latency regressions, traffic drops, and silent
-services — and related alerts collapse automatically into **Incidents**,
-the unit you drill into from the Alerts page.
+The provisioned searches evaluate health and group related alerts into
+incidents. The scheduled backend writer requires an explicit ownership and
+authority transfer. An upgrade keeps the existing writer. Verify the first
+completed evaluation before relying on alert coverage.
 
 ## What you get
 
