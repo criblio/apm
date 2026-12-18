@@ -15,11 +15,32 @@ vi.mock('../cribl', () => ({
   },
 }));
 
+import { settingsReady } from '../appSettings';
+import { eventDatasetStore } from '../eventDataset';
 import { commitHumanIncidentAction, commitInvestigationLink } from '../incidents';
 
 setCurrentDataset('otel');
 
-beforeEach(() => { ran.length = 0; });
+beforeEach(() => {
+  ran.length = 0;
+  settingsReady.set(true);
+  eventDatasetStore.set(undefined);
+});
+
+it('never writes to a default destination while saved settings are unavailable', async () => {
+  settingsReady.set(false);
+  await expect(commitHumanIncidentAction('inc:123', { kind: 'close' })).rejects.toThrow('verify event storage');
+  await expect(commitInvestigationLink('inc:123', 'inv-abc')).rejects.toThrow('verify event storage');
+  expect(ran).toHaveLength(0);
+});
+
+it('routes manual actions and investigation links to dedicated storage', async () => {
+  eventDatasetStore.set('apm_events');
+  await commitHumanIncidentAction('inc:123', { kind: 'note', note: 'test' });
+  await commitInvestigationLink('inc:123', 'inv-abc');
+  expect(ran).toHaveLength(2);
+  for (const kql of ran) expect(kql).toContain('export tee=true to search "apm_events"');
+});
 
 describe('commitHumanIncidentAction', () => {
   it('note → note event with the body, author=human', async () => {

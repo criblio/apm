@@ -7,8 +7,7 @@ for (const theme of ['light', 'dark'] as const) {
   test('Lake spans and separate metrics show affected panels and skip default acceleration in ' + theme, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme });
     await page.addInitScript(() => {
-      window.CRIBL_BASE_PATH = '/';
-      window.CRIBL_API_URL = location.origin + '/api/v1';
+      Object.assign(window, { CRIBL_BASE_PATH: '/', CRIBL_API_URL: location.origin + '/api/v1' });
     });
     const settings = { dataset: 'otel_lake' };
     configureProvisioning(settings);
@@ -63,3 +62,121 @@ for (const theme of ['light', 'dark'] as const) {
     expect(await page.pageErrors()).toEqual([]);
   });
 }
+
+for (const theme of ['light', 'dark'] as const) {
+  test('first install verifies event storage before provisioning in ' + theme, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.addInitScript(() => {
+      Object.assign(window, { CRIBL_BASE_PATH: '/', CRIBL_API_URL: location.origin + '/api/v1' });
+    });
+    let settings: Record<string, unknown> = { dataset: 'lake_spans', lowVolumeMode: true };
+    const engine = { type: 'cribl_search', engine: 'test', provider: 'local' };
+    let saved: Record<string, unknown> | undefined;
+    let denied = true;
+    const writes: string[] = [];
+    await page.route('**/api/v1/**', async route => {
+      const request = route.request();
+      const { pathname } = new URL(request.url());
+      if (request.method() !== 'GET' && !/\/(?:search\/jobs|endpoints\/lifecycleStatus)$/.test(pathname)) writes.push(request.method() + ' ' + pathname);
+      if (pathname.endsWith('/kvstore/settings/app')) {
+        if (request.method() === 'PUT') settings = JSON.parse(request.postData()!);
+        return route.fulfill({ json: settings });
+      }
+      if (pathname.endsWith('/search/saved')) return route.fulfill({ json: { items: [], count: 0, totalCount: 0, offset: 0 } });
+      if (pathname.includes('/search/saved/')) return route.fulfill({
+        status: 404, json: { status: 'error', message: 'Item not found' },
+      });
+      if (pathname.endsWith('/datasets/lake_spans')) return route.fulfill({ json: { items: [{ id: 'lake_spans', type: 'cribl_lake' }] } });
+      if (pathname.endsWith('/datasets/metrics')) return route.fulfill({ json: { items: [{ ...engine, id: 'metrics', managedBy: 'lhe_metrics' }] } });
+      if (pathname.endsWith('/local_search/engines')) return route.fulfill({ json: {
+        items: [{ id: 'test', effectiveStatus: 'ready', metricsDatasetId: 'metrics' }],
+      } });
+      if (pathname.endsWith('/datasets/apm_events')) {
+        if (denied) return route.fulfill({ status: 403 });
+        if (saved) return route.fulfill({ json: { items: [saved] } });
+        return route.fulfill({ status: 404, json: { status: 'error', message: "Item 'apm_events' not found" } });
+      }
+      if (pathname.endsWith('/search/datasets') && request.method() === 'POST') {
+        saved = { ...engine, ...request.postDataJSON() };
+        return route.fulfill({ json: { items: [saved] } });
+      }
+      if (pathname.endsWith('/search/query')) return route.fulfill({ body: '{"isFinished":true,"totalEventCount":0}\n' });
+      if (pathname.endsWith('/search/jobs')) return route.fulfill({ json: { items: [{ id: 'j', status: 'completed' }] } });
+      return route.fulfill({ json: { items: [], status: 'completed' } });
+    });
+    await page.goto('/configuration');
+    if (theme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
+    const storage = page.locator('#event-storage');
+    const preview = page.getByRole('button', { name: 'Preview plan' });
+    await expect(storage.getByRole('alert')).toContainText('Permissions');
+    await expect(preview).toHaveCount(0);
+    denied = false;
+    await storage.getByRole('button', { name: 'Retry storage check' }).press('Enter');
+    const setup = storage.getByRole('button', { name: 'Set up event storage' });
+    await setup.press('Enter');
+    await expect(storage.getByRole('status')).toContainText('settings/app');
+    await storage.getByRole('button', { name: 'Cancel' }).press('Enter');
+    expect(writes).toEqual([]);
+    await setup.press('Enter');
+    await storage.getByRole('button', { name: 'Create dataset' }).press('Enter');
+    await expect(storage).toContainText('Verified apm_events');
+    await expect(preview).toBeVisible();
+    expect(settings).toEqual({ dataset: 'lake_spans', eventDataset: 'apm_events', lowVolumeMode: true });
+    expect(saved).toMatchObject({ id: 'apm_events', type: 'cribl_search', provider: 'local' });
+    await page.reload();
+    await expect(storage).toContainText('Verified apm_events');
+    await expect(page.locator('#dataset-acceleration')).toContainText('Events use apm_events');
+    await expect(setup).toHaveCount(0);
+    saved = undefined;
+    await page.reload();
+    await expect(storage.getByRole('alert')).toContainText('apm_events');
+    await expect(setup).toHaveCount(0);
+    await expect(preview).toHaveCount(0);
+    expect(writes).toEqual(['POST /api/v1/m/default_search/search/datasets', 'PUT /api/v1/kvstore/settings/app']);
+    expect(await page.pageErrors()).toEqual([]);
+  });
+}
+
+test('switching an existing installation to Lake keeps history on the previous engine dataset', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { CRIBL_BASE_PATH: '/', CRIBL_API_URL: location.origin + '/api/v1' });
+  });
+  let settings: Record<string, unknown> = { dataset: 'old_source' };
+  configureProvisioning(settings);
+  const items = getProvisioningPlan();
+  const engine = { type: 'cribl_search', engine: 'original', provider: 'local' };
+  const writes: string[] = [];
+  await page.route('**/api/v1/**', async route => {
+    const req = route.request();
+    const { pathname } = new URL(req.url());
+    if (req.method() !== 'GET' && !/\/(?:search\/jobs|endpoints\/lifecycleStatus)$/.test(pathname)) writes.push(req.method() + ' ' + pathname);
+    if (pathname.endsWith('/kvstore/settings/app')) {
+      if (req.method() === 'PUT') settings = JSON.parse(req.postData()!);
+      return route.fulfill({ json: settings });
+    }
+    if (pathname.endsWith('/search/saved')) return route.fulfill({ json: {
+      items, count: items.length, totalCount: items.length, offset: 0,
+    } });
+    if (pathname.endsWith('/datasets/old_source')) return route.fulfill({ json: { items: [{ ...engine, id: 'old_source' }] } });
+    if (pathname.endsWith('/datasets/new_lake')) return route.fulfill({ json: { items: [{ type: 'cribl_lake', id: 'new_lake' }] } });
+    if (pathname.endsWith('/datasets/metrics')) return route.fulfill({ json: {
+      items: [{ ...engine, id: 'metrics', managedBy: 'lhe_metrics' }],
+    } });
+    if (pathname.endsWith('/search/query')) return route.fulfill({ body: '{"isFinished":true,"totalEventCount":0}\n' });
+    if (pathname.endsWith('/search/jobs')) return route.fulfill({ json: { items: [{ id: 'j', status: 'completed' }] } });
+    return route.fulfill({ json: { items: [], status: 'completed' } });
+  });
+  await page.goto('/configuration');
+  const storage = page.locator('#event-storage');
+  await expect(storage).toContainText('Existing searches use old_source');
+  await expect(storage.getByRole('button')).toHaveCount(0);
+  await page.locator('#dataset-input').fill('new_lake');
+  await page.locator('#dataset').getByRole('button', { name: 'Save', exact: true }).press('Enter');
+  await expect(storage).toContainText('Verified old_source');
+  await expect(storage).toContainText('Spans and logs come from new_lake');
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Preview plan' })).toBeVisible();
+  expect(settings).toEqual({ dataset: 'new_lake', eventDataset: 'old_source' });
+  expect(writes).toEqual(['PUT /api/v1/kvstore/settings/app']);
+  expect(await page.pageErrors()).toEqual([]);
+});

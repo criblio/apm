@@ -5,6 +5,7 @@ import { createNodeHttpClient } from '@criblio/app-utils/provisioner';
 import { compareCached } from '../backend/compareDecisions.js';
 import { kqlDatasetId } from '@criblio/app-utils/kql';
 import { readSettings } from '../scripts/readSettings.js';
+import { getEventDataset } from '../src/api/eventDataset.js';
 import { DEFAULT_DATASET } from '../src/datasetDefault.js';
 import { generatedDatatypePredicate, ALERT_EVENT_DATATYPE, INCIDENT_GROUPER_PRODUCER } from '../src/api/generatedEventContract.js';
 import { runQuery } from '../tests/helpers/apmApp.js';
@@ -19,7 +20,7 @@ class UsageError extends Error {}
 async function preview() {
   const settings = await readSettings(criblCredentialsFromEnv());
   configureProvisioning(settings);
-  const query = previewQuery(alertEvaluator(), kqlDatasetId(settings.dataset || DEFAULT_DATASET));
+  const query = previewQuery(alertEvaluator(), getEventDataset(), kqlDatasetId(settings.dataset || DEFAULT_DATASET));
   const start = Date.now();
   const rows = await runQuery(query, '-15m', 'now', maxRows + 1);
   // Simulated run metadata is for the alerts-only preview. Never mix this
@@ -67,7 +68,8 @@ async function main() {
   }
   const settings = await readSettings(criblCredentialsFromEnv());
   if ((settings.searchCadence ?? '5m') !== '5m') throw new UsageError('This replay needs the five-minute cadence.');
-  const dataset = kqlDatasetId(settings.dataset ?? DEFAULT_DATASET);
+  configureProvisioning(settings);
+  const dataset = getEventDataset();
   const rows = await runQuery(`dataset="${dataset}"
     | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
     | where isnull(is_canary) or tostring(is_canary) != "true"

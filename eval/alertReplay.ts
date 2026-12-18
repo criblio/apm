@@ -187,7 +187,7 @@ export function replayHistory(rows: Row[], lowVolume: boolean, focus: string) {
 /** Simulate the next observation even if the scheduler has already committed
  * this bucket. Refuse an unexpected terminal stage. The removed dataset
  * assignment is an export column that would look like another source. */
-export function previewQuery(evaluator: string, dataset: string) {
+export function previewQuery(evaluator: string, dataset: string, telemetry = dataset) {
   const commit = '| export tee=true to search "' + dataset + '"';
   const retry = '| where not(is_retry)';
   if (!evaluator.endsWith(commit) || evaluator.split(retry).length !== 2) {
@@ -196,5 +196,5 @@ export function previewQuery(evaluator: string, dataset: string) {
   const read = evaluator.slice(0, -commit.length).replace(retry, '')
     .replace('_time=now(), dataset="' + dataset + '",', '_time=now(),')
     .replace(/^\s*\/\/.*$/gm, '');
-  return assertReadOnlyKql(read + '| limit ' + (maxRows + 1), [dataset]);
+  return assertReadOnlyKql(read + '| limit ' + (maxRows + 1), [dataset, telemetry]);
 }

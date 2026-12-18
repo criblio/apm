@@ -4,27 +4,31 @@ import { isSameAsPlan, type ProvisionedSearch, type SavedSearchRow } from '@crib
 import { maxRows, sources } from './decisionInputs.js';
 import { ALERT_EVENT_DATATYPE, generatedDatatypePredicate } from './generatedEventContract.js';
 import { kqlDatasetId } from './kqlSafety.js';
+import { getEventDataset } from './eventDataset.js';
 import { getLowVolumeMode } from './lowVolumeMode.js';
 
 const marker = 'Cribl APM - backend alert results';
 type Definition = SavedSearchRow & {
   appOwner?: { appId: string; installationId: string }; isPrivate?: boolean;
 };
-export type AlertPolicy = { dataset: string; cadence: '5m' | '10m'; lowVolume: boolean };
+export type AlertPolicy = { dataset: string; eventDataset?: string; cadence: '5m' | '10m'; lowVolume: boolean };
 
 export function desiredPolicy(): AlertPolicy {
   const cadence = getSearchCadence();
   if (cadence !== '5m' && cadence !== '10m') throw Error('Backend alerts require a 5m or 10m cadence.');
-  return { dataset: kqlDatasetId(getCurrentDataset()), cadence, lowVolume: getLowVolumeMode() };
+  const dataset = kqlDatasetId(getCurrentDataset());
+  const eventDataset = getEventDataset();
+  return { dataset, ...(eventDataset !== dataset && { eventDataset }), cadence, lowVolume: getLowVolumeMode() };
 }
 
 /** The old writer ID is also the UI and incident pipeline's public result
  * contract. One minute after evaluation, expose only this bucket's commits. */
-export function alertView({ dataset, cadence, lowVolume }: AlertPolicy): ProvisionedSearch {
+export function alertView({ dataset, eventDataset, cadence, lowVolume }: AlertPolicy): ProvisionedSearch {
+  const source = eventDataset ? ', telemetry=' + kqlDatasetId(dataset) : '';
   return {
     id: sources.alerts, name: marker,
-    description: 'Cribl APM: read-only backend alert snapshots (' + cadence + ', lowVolume=' + lowVolume + ').',
-    query: `dataset="${kqlDatasetId(dataset)}"
+    description: 'Cribl APM: read-only backend alert snapshots (' + cadence + ', lowVolume=' + lowVolume + source + ').',
+    query: `dataset="${kqlDatasetId(eventDataset ?? dataset)}"
     | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
     | where record_kind == "evaluation" and producer == "${sources.alerts}"
     | where isnull(is_canary) or tostring(is_canary) != "true"
@@ -39,13 +43,14 @@ export function alertView({ dataset, cadence, lowVolume }: AlertPolicy): Provisi
 // authorizes this installation. Never take a destination or policy from KV,
 // an incoming request, or a syntactically similar search.
 export function installedPolicy(row: Definition, installationId: string): AlertPolicy | undefined {
-  const dataset = /^dataset="([A-Za-z0-9_-]{1,128})"/.exec(row.query ?? '')?.[1];
-  if (!dataset || row.id !== sources.alerts || !installationId?.trim() ||
+  const target = /^dataset="([A-Za-z0-9_-]{1,128})"/.exec(row.query ?? '')?.[1];
+  const telemetry = /, telemetry=([A-Za-z0-9_-]{1,128})\)\.$/.exec(row.description ?? '')?.[1];
+  if (!target || telemetry === target || row.id !== sources.alerts || !installationId?.trim() ||
       (row.isPrivate !== undefined && row.isPrivate !== true) ||
       row.appOwner?.appId !== 'apm' || row.appOwner.installationId !== installationId) return;
   for (const cadence of ['5m', '10m'] as const) {
     for (const lowVolume of [true, false]) {
-      const policy = { dataset, cadence, lowVolume };
+      const policy = { dataset: telemetry ?? target, ...(telemetry && { eventDataset: target }), cadence, lowVolume };
       if (isSameAsPlan(alertView(policy), row)) return policy;
     }
   }

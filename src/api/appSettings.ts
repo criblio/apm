@@ -27,6 +27,7 @@ import { setMetricsRead } from './metricsRead';
 import { setMetricsEmit } from './metricsEmit';
 import { createStore } from '@criblio/app-utils/store';
 
+import { eventDatasetSetting, eventDatasetStore } from './eventDataset.js';
 import { SETTINGS_KEY, loadAppSettings } from './storedSettings.js';
 export { SETTINGS_KEY, loadAppSettings };
 
@@ -38,6 +39,7 @@ export const settingsReady = createStore(false);
 
 export interface AppSettings {
   dataset?: string;
+  eventDataset?: string;
   areInvestigations?: boolean;
   /**
    * When true, Home "Slowest trace classes" and Search results hide
@@ -100,6 +102,7 @@ export async function saveAppSettings(partial: AppSettings): Promise<void> {
  */
 export function applyAppSettings(settings: AppSettings | null): void {
   if (!settings || typeof settings !== 'object') return;
+  eventDatasetStore.set(eventDatasetSetting(settings.eventDataset));
   const ds = settings.dataset;
   if (ds && typeof ds === 'string' && ds.trim()) {
     setCurrentDataset(ds.trim());

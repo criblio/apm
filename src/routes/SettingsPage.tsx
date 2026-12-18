@@ -3,7 +3,12 @@ import { Button, Switch } from '@capra/core';
 import { useStore } from '@criblio/app-utils/store';
 import StatusBanner from '../components/StatusBanner';
 import ProvisioningPanel from '@criblio/app-utils/provisioning-panel';
-import { APM_PROVISIONER_CONFIG, BACKEND_ALERT_CONFIG, verifySavedSearches } from '../api/provisioner';
+import {
+  APM_PROVISIONER_CONFIG, BACKEND_ALERT_CONFIG, createBrowserHttpClient, planOnly, verifySavedSearches,
+} from '../api/provisioner';
+import { inspectEventStorage } from '../api/eventStorage';
+import EventStorage from './EventStorage';
+import { eventDatasetStore } from '../api/eventDataset';
 import DatasetProvisioningPanel from '../components/DatasetProvisioningPanel';
 import MetricsBackfillPanel from '../components/MetricsBackfillPanel';
 import SettingsSetupStatus from './SettingsSetupStatus';
@@ -103,8 +108,13 @@ export default function SettingsPage() {
   const [draft, setDraft] = useState<string>(currentDataset);
   const [legacyAlert, setLegacyAlert] = useState<boolean | null>(null);
   const [backendAlerts, setBackendAlerts] = useState(false);
+  const configuredEvents = useStore(eventDatasetStore);
+  const [fresh, setFresh] = useState(false);
+  const [verifiedEvents, setVerifiedEvents] = useState<string>();
+  const storageReady = configuredEvents ? verifiedEvents === configuredEvents : !fresh;
   const incompatibleCadence = backendAlerts && currentCadence !== '5m' && currentCadence !== '10m';
-  const onPlan = useCallback((legacy: boolean, backend: boolean) => {
+  const onPlan = useCallback((legacy: boolean, backend: boolean, empty: boolean) => {
+    setFresh(empty);
     setLegacyAlert(legacy);
     setBackendAlerts(backend);
   }, []);
@@ -169,7 +179,18 @@ export default function SettingsPage() {
     setError(null);
     setFlash(null);
     try {
-      await saveAppSettings({ dataset: trimmed });
+      // Keep an existing writer on its original destination when changing
+      // telemetry. A fresh setup chooses its event dataset separately.
+      const pin = !fresh && !configuredEvents ? currentDataset : undefined;
+      const http = createBrowserHttpClient();
+      const latest = await loadAppSettings();
+      if ((latest.dataset ?? 'otel') !== currentDataset || latest.eventDataset !== configuredEvents ||
+          ((await planOnly(http)).current.length === 0) !== fresh) {
+        throw Error('Storage settings or installed searches changed. Reload before saving.');
+      }
+      if (pin || configuredEvents) await inspectEventStorage(http, trimmed, pin ?? configuredEvents);
+      await saveAppSettings({ dataset: trimmed, ...(pin && { eventDataset: pin }) });
+      if (pin) eventDatasetStore.set(pin);
       // Switching datasets remounts this page and invalidates the preview.
       setCurrentDataset(trimmed);
     } catch (err) {
@@ -244,6 +265,7 @@ export default function SettingsPage() {
     {
       title: 'Setup',
       items: [
+        { id: 'event-storage', label: 'APM event storage' },
         { id: 'provisioning', label: 'Provisioning' },
         { id: 'ownership', label: 'Search ownership' },
         { id: 'dataset-acceleration', label: 'Dataset acceleration' },
@@ -290,7 +312,7 @@ export default function SettingsPage() {
         </StatusBanner>
       )}
 
-      {ready && <SettingsSetupStatus onPlan={onPlan} />}
+      {ready && <SettingsSetupStatus key={configuredEvents} onPlan={onPlan} storageReady={storageReady} />}
 
       <div className={s.layout}>
         <aside className={s.navCol}>
@@ -304,6 +326,10 @@ export default function SettingsPage() {
             Review scheduled searches for <code>{currentDataset}</code>, check dataset compatibility and configure investigations.
           </p>
 
+          {ready && legacyAlert !== null && <EventStorage
+            key={JSON.stringify([currentDataset, configuredEvents, fresh])}
+            telemetry={currentDataset} configured={configuredEvents} fresh={fresh} onVerified={setVerifiedEvents} />}
+
           <div id="provisioning" className={s.card}>
             {legacyAlert === true && <StatusBanner kind="error">
               An older investigation trigger is installed. Ask an administrator to run
@@ -314,8 +340,9 @@ export default function SettingsPage() {
             {incompatibleCadence && <StatusBanner kind="error">
               Choose a 5 or 10 minute cadence before provisioning backend alerts.
             </StatusBanner>}
-            {ready && legacyAlert === false && !incompatibleCadence && <ProvisioningPanel
-              key={JSON.stringify([currentDataset, currentCadence, currentStreamFilter, currentLowVolume, backendAlerts])}
+            {!storageReady && <p>Verify APM event storage before provisioning scheduled searches.</p>}
+            {ready && storageReady && legacyAlert === false && !incompatibleCadence && <ProvisioningPanel
+              key={JSON.stringify([currentDataset, configuredEvents, currentCadence, currentStreamFilter, currentLowVolume, backendAlerts])}
               config={backendAlerts ? BACKEND_ALERT_CONFIG : APM_PROVISIONER_CONFIG}
               afterReconcile={verifySavedSearches}
               helpText={
@@ -335,7 +362,7 @@ export default function SettingsPage() {
             />}
           </div>
 
-          {legacyAlert === false && !settingsLoadError && <SearchOwnership />}
+          {storageReady && legacyAlert === false && !settingsLoadError && <SearchOwnership />}
 
           <div id="dataset-acceleration" className={s.card}>
             {ready && <DatasetProvisioningPanel />}
@@ -361,7 +388,9 @@ export default function SettingsPage() {
         <p className={s.sectionHelp}>
           Select the Search dataset containing OpenTelemetry spans and logs.
           Cribl Metrics uses the separate <code>metrics</code> dataset.
-          After saving, review the scheduled searches in Setup.
+          {legacyAlert !== null && (!fresh || configuredEvents) && <>
+            {' '}Saving keeps APM event history on <code>{configuredEvents ?? currentDataset}</code>.
+          </>} After saving, review the scheduled searches in Setup.
         </p>
 
         <div className={s.currentRow}>
@@ -415,7 +444,7 @@ export default function SettingsPage() {
             type="button"
             className={s.primaryBtn}
             onClick={handleSave}
-            disabled={!ready || !dirty || !valid || saving}
+            disabled={!ready || legacyAlert === null || !dirty || !valid || saving}
           >
             {saving ? 'Saving…' : 'Save'}
           </button>

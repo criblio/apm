@@ -1,12 +1,12 @@
 /**
  * KQL query builders for the Jaeger-clone views.
  *
- * Every query targets the current dataset (see api/dataset.ts). The dataset
- * is injected via datasetBase() rather than a baked-in constant so the
- * Settings page can switch it at runtime without a reload.
+ * Telemetry and APM-generated events have independent dataset bindings.
+ * Both are resolved when building the query.
  *
  * Spans are identified by isnotnull(end_time_unix_nano).
  */
+import { getEventDataset } from './eventDataset';
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { alertStateKql } from '@criblio/app-utils/alert-state';
 import {
@@ -60,8 +60,8 @@ function quoteDataset(): string {
   return kqlDatasetId(getCurrentDataset());
 }
 
-function datasetClause(): string {
-  return `dataset="${quoteDataset()}"`;
+function datasetClause(id = quoteDataset()): string {
+  return `dataset="${id}"`;
 }
 
 // OTLP/JSON permits enum labels as well as numeric codes.
@@ -587,13 +587,13 @@ export function prevWindowSummary(): string {
  * no-traffic driver rows so both read prior state identically.
  */
 function latestAlertEvaluationRows(): string {
-  return `${datasetClause()}
+  return `${datasetClause(getEventDataset())}
         | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
         | where isnull(is_canary) or tostring(is_canary) != "true"
         | where isnull(record_kind) or tostring(record_kind) == "evaluation"
         | where isnotempty(alert_id)
         | join kind=inner (
-            ${datasetClause()}
+            ${datasetClause(getEventDataset())}
             | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
             | where isnull(is_canary) or tostring(is_canary) != "true"
             | where isnull(record_kind) or tostring(record_kind) == "evaluation"
@@ -904,7 +904,7 @@ export function alertEvaluator(): string {
              producer="criblapm__home_alerts", record_kind="evaluation",
              event_type=iff(transitioned_to != "", transitioned_to, "evaluated")
     | extend event_id=strcat("criblapm:alert:", evaluation_id, ":", alert_id)
-    | project _time=now(), dataset="${quoteDataset()}",
+    | project _time=now(), dataset="${getEventDataset()}",
               datatype="${ALERT_EVENT_DATATYPE}", schema_version,
               event_id, producer, record_kind, evaluation_id, evaluated_at,
               event_type, alert_id, alert_status, svc,
@@ -915,7 +915,7 @@ export function alertEvaluator(): string {
               prev_status, prev_bad, prev_good, prev_fire_count, prior_ref_n, prior_ref_errors,
               low_volume=${getLowVolumeMode()},
               fire_count, consecutive_bad, consecutive_good
-    | export tee=true to search "${quoteDataset()}"`;
+    | export tee=true to search "${getEventDataset()}"`;
 }
 
 /** Reaching this cap can leave newer transitions out of the seven-day rollup. */
@@ -932,7 +932,7 @@ export function alertHistory(
     ? `| where svc == ${kqlStringLiteral(service)}`
     : '';
   const logicalId = eventIdExpr(['alert_id', '_time', 'event_type']);
-  return `${datasetClause()}
+  return `${datasetClause(getEventDataset())}
     | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
     | where event_type in ("firing", "resolved")
     | where isnull(is_canary) or tostring(is_canary) != "true"
@@ -962,7 +962,7 @@ export function investigationEvents(limit = 200, service?: string): string {
   const serviceFilter = service
     ? `| where svc == ${kqlStringLiteral(service)}`
     : '';
-  return `${datasetClause()}
+  return `${datasetClause(getEventDataset())}
     | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
     | where record_kind == "investigation"
     | where isnull(is_canary) or tostring(is_canary) != "true"
@@ -1005,7 +1005,7 @@ export function investigationEvents(limit = 200, service?: string): string {
  * renames back to join against the fire row's own svc.
  */
 function incidentGrouperBase(): string {
-  return `${datasetClause()}
+  return `${datasetClause(getEventDataset())}
     | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
     | where record_kind == "evaluation" and event_type == "firing"
     | where isnull(is_canary) or tostring(is_canary) != "true"
@@ -1066,7 +1066,7 @@ function incidentGrouperBase(): string {
  * prior emission inside the dedup subquery's window.
  */
 export function incidentGrouper(): string {
-  const ds = quoteDataset();
+  const ds = getEventDataset();
   return `${incidentGrouperBase()}
     | where is_new
     // opened — collapse same-bin fires into the one new incident. min(svc)
@@ -1089,7 +1089,7 @@ export function incidentGrouper(): string {
                   root_service, services, alert_event_id, title
       )
     | join kind=leftanti (
-        ${datasetClause()}
+        ${datasetClause(getEventDataset())}
         | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
         | where record_kind == "incident"
         | project event_id=tostring(event_id)
@@ -1112,7 +1112,7 @@ export function incidentGrouper(): string {
 
 /** Incident-event base for the fold's subqueries. */
 function incidentEventsBase(): string {
-  return `${datasetClause()}
+  return `${datasetClause(getEventDataset())}
     | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
     | where record_kind == "incident"
     | where isnull(is_canary) or tostring(is_canary) != "true"
@@ -1412,7 +1412,7 @@ export function incidentEvents(incidentId?: string, limit = 500): string {
  */
 export function noiseBudgetByService(): string {
   const logicalId = eventIdExpr(['alert_id', '_time', 'event_type']);
-  return `${datasetClause()}
+  return `${datasetClause(getEventDataset())}
     | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
     | where event_type == "firing"
     | where isnull(is_canary) or tostring(is_canary) != "true"
@@ -1465,7 +1465,7 @@ export function noiseBudgetByService(): string {
  * markers. This PR ships only the data pipeline.
  */
 export function deployEventsSend(): string {
-  const ds = quoteDataset();
+  const ds = getEventDataset();
   return `${spansBase()}
     | extend svc=tostring(resource.attributes['service.name']),
              version=tostring(resource.attributes['service.version'])
@@ -1490,7 +1490,7 @@ export function deployEventsSend(): string {
 export function recentDeployEvents(limit = 25): string {
   const safeLimit = Math.max(1, Math.min(1_000, Math.trunc(limit)));
   const logicalId = eventIdExpr(['svc', 'version', 'first_seen']);
-  return `${datasetClause()}
+  return `${datasetClause(getEventDataset())}
     | where ${generatedDatatypePredicate(DEPLOY_EVENT_DATATYPE)}
     | where isnull(is_canary) or tostring(is_canary) != "true"
     | extend logical_event_id=${logicalId},

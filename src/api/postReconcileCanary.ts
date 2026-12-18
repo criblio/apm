@@ -26,6 +26,7 @@
  * a Node-backed HttpClient.
  */
 import type { HttpClient } from '@criblio/app-utils/provisioner';
+import { getEventDataset } from './eventDataset';
 import { getCurrentDataset } from '@criblio/app-utils/dataset';
 import {
   runProvisionCanary,
@@ -91,7 +92,7 @@ export function eventContractProbe(
     name: EVENT_CONTRACT_PROBE_NAME,
     async run({ query }) {
       const verdict = await runGeneratedEventCanary(GENERATED_EVENTS, query, {
-        dataset: safeDataset(),
+        dataset: getEventDataset(),
         canaryId: `criblapm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
         attempts: opts.contractPollAttempts,
         pollMs: opts.contractPollMs,

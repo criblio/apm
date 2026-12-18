@@ -35,6 +35,7 @@ import {
 } from '@criblio/app-utils/dataset-provisioner';
 import type { HttpClient } from '@criblio/app-utils/provisioner';
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
+import { getEventDataset } from './eventDataset';
 import { kqlDatasetId } from './kqlSafety';
 
 // ────────────────────────────────────────────────────────────────
@@ -119,7 +120,9 @@ async function accelerationTarget(http: HttpClient): Promise<UnmanagedDataset | 
   if (info.type === 'cribl_lake') {
     return {
       kind: 'lake',
-      detail: `APM can read spans and logs from ${id} in Cribl Lake. Alert, incident and deployment events require a Search Engine dataset because APM writes them back to the selected dataset.`,
+      detail: getEventDataset() === id
+        ? `APM can read spans and logs from ${id} in Cribl Lake. Alert, incident and deployment events require a separate Search Engine dataset.`
+        : `APM reads ${id} through Cribl Lake. The default acceleration rule does not apply. Events use ${getEventDataset()}.`,
     };
   }
   if (id !== DATASET_ID || info.type !== 'cribl_search') {

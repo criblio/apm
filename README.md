@@ -5,8 +5,10 @@ traces, dependency maps, and AI-driven root-cause investigation — over
 OpenTelemetry data landing in Cribl Search. It runs as a sandboxed
 [Cribl App Platform](AGENTS.md) app inside your Cribl Cloud workspace.
 
-APM reads an existing OpenTelemetry dataset. It stores settings in
-app-scoped KV and provisions Search resources for derived results and alerts.
+APM reads OpenTelemetry spans and logs through Search, including federated
+access to Cribl Lake. New installations store [APM events](docs/development.md#apm-event-storage)
+in a dedicated log dataset on the same lakehouse engine as Cribl Metrics.
+App-scoped KV holds settings, including the two dataset names.
 
 ## Review access before sharing APM
 
@@ -58,14 +60,18 @@ selected dataset or jobs the agent created. Review these grants before installin
 
 Four steps from install to your services on screen.
 
-### 1. Land OpenTelemetry data in a Cribl Search dataset
+### 1. Make OpenTelemetry data available to Cribl Search
 
 Cribl APM reads from a dataset that already contains OTel data (default
 name `otel`). The dataset needs:
 
 - **Spans** — OTel span rows with `end_time_unix_nano` populated
 - **Logs** — rows with a `body` field
-- **Metrics** — native Cribl Metrics, or dataset rows with `datatype == "generic_metrics"`
+
+APM uses the engine's `metrics` dataset for native metrics and derived
+time series. The Metrics page can also read rows with
+`datatype == "generic_metrics"` from the telemetry dataset. New installations
+need a ready lakehouse engine serving `metrics`.
 
 No OTel data flowing yet? The companion repo
 [`criblio/otel-demo-criblcloud`](https://github.com/criblio/otel-demo-criblcloud)
@@ -84,13 +90,14 @@ Open the app, go to the **Configuration** tab, and:
 
 1. **Workspace → Dataset** — set to the dataset receiving your OTel data
    (default `otel`).
-2. **Setup → Scheduled searches** — click **Preview plan**, then
-   **Apply**. This creates the cached searches the pages read from.
-3. **Setup → Dataset acceleration** — click **Apply** to index the fields
-   the queries filter on.
-
-The **Setup status** card at the top of the page turns green once both
-provisioning steps are done.
+2. On first install, open **Setup → APM event storage**. Choose **Set up event
+   storage** and review the destination before confirming. APM verifies
+   `apm_events` before saving it. Existing installations keep their history
+   in place. An upgrade does not copy events or switch writers.
+3. In **Setup → Provisioning**, choose **Preview plan**. Review the searches
+   and choose **Apply**.
+4. Check **Setup → Dataset acceleration**. The built-in acceleration rule
+   applies only to the default `otel` Search dataset. APM leaves Lake alone.
 
 ### 4. Open it
 

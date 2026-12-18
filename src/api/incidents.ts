@@ -12,7 +12,8 @@
  * the list + lookup) updates on the next fold cadence (≤5 min).
  * Callers should update local state optimistically and say so.
  */
-import { getCurrentDataset } from '@criblio/app-utils/dataset';
+import { settingsReady } from './appSettings';
+import { getEventDataset } from './eventDataset';
 import { runQuery } from './cribl';
 import {
   INCIDENT_APP_PRODUCER,
@@ -39,6 +40,7 @@ export async function commitHumanIncidentAction(
   action: HumanIncidentAction,
   author: 'human' | 'agent' = 'human',
 ): Promise<void> {
+  if (!settingsReady.get()) throw Error('Reload APM to verify event storage before recording incident updates.');
   if (!incidentId) throw new Error('incidentId required');
   // Human events need uniqueness, not idempotent determinism — a
   // person adding two identical notes wants two notes.
@@ -57,7 +59,7 @@ export async function commitHumanIncidentAction(
       if (!note) throw new Error('note is empty');
       kql = incidentEventCommitQuery(
         { ...base, event_id: `${incidentId}:note:${nonce}`, event_type: 'note', note },
-        getCurrentDataset(),
+        getEventDataset(),
       );
       break;
     }
@@ -69,7 +71,7 @@ export async function commitHumanIncidentAction(
           event_type: 'status_change',
           status: action.status,
         },
-        getCurrentDataset(),
+        getEventDataset(),
       );
       break;
     case 'severity':
@@ -80,7 +82,7 @@ export async function commitHumanIncidentAction(
           event_type: 'severity_change',
           severity: action.severity,
         },
-        getCurrentDataset(),
+        getEventDataset(),
       );
       break;
     case 'close':
@@ -91,7 +93,7 @@ export async function commitHumanIncidentAction(
           event_type: 'closed',
           status: 'closed',
         },
-        getCurrentDataset(),
+        getEventDataset(),
       );
       break;
     case 'reopen':
@@ -102,7 +104,7 @@ export async function commitHumanIncidentAction(
           event_type: 'status_change',
           status: 'open',
         },
-        getCurrentDataset(),
+        getEventDataset(),
       );
       break;
   }
@@ -119,6 +121,7 @@ export async function commitInvestigationLink(
   incidentId: string,
   investigationId: string,
 ): Promise<void> {
+  if (!settingsReady.get()) throw Error('Reload APM to verify event storage before recording incident updates.');
   if (!incidentId || !investigationId) throw new Error('incidentId and investigationId required');
   const kql = incidentEventCommitQuery(
     {
@@ -131,7 +134,7 @@ export async function commitInvestigationLink(
       event_type: 'investigation_linked',
       investigation_id: investigationId,
     },
-    getCurrentDataset(),
+    getEventDataset(),
   );
   await runQuery(kql, '-1m', 'now', 5);
 }

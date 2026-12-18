@@ -104,6 +104,68 @@ installs the archive and reconciles searches. Confirm the intended
 workspace before running it. Preview reconciliation with
 `npm run provision -- --dry`. Keep CLI credentials out of the iframe.
 
+## APM event storage
+
+| Data | Destination |
+| --- | --- |
+| OTel spans and logs | The Search dataset in `settings/app.dataset`, default `otel`. It can point at Cribl Lake through federated Search. |
+| Cribl Metrics and span-derived time series | The engine-managed `metrics` dataset. |
+| Alert observations, transitions, incident actions, investigation links, deployments and validation events | A Search log dataset, `settings/app.eventDataset`. First installs use `apm_events`. |
+| Scheduled result snapshots and membership projections | Existing `$vt_results` and Search lookups. |
+| Settings and preferences | App-scoped KV. Agent sessions stay with the agent runtime. |
+
+### First install
+
+Choose the telemetry dataset in **Configuration → Workspace → Dataset**.
+In **Setup → APM event storage**, review the target and confirm creation or
+reuse. Then preview and apply the scheduled searches. Creating a dataset
+can incur charges. Check access for operators and readers, and review retention
+in Search before writing events. Keep at least seven days for incident
+recovery, plus the history you want to query. APM leaves retention at the
+platform default. See [Search datasets](https://docs.cribl.io/search/create-search-datasets/)
+and the [Search API](https://docs.cribl.io/cribl-as-code/api-reference/control-plane/cribl-search/).
+
+The equivalent CLI preview is `npm run provision -- --dry`. A normal
+`npm run provision` (also run by deploy) creates storage for an empty
+installation with no saved settings. If a new installation already has
+settings or a previous setup created the dataset, check that there are no
+existing APM searches or history to preserve. Preview with
+`npm run provision -- --dry --first-install` and explicitly apply with
+`npm run provision -- --first-install`. This also provisions searches and
+runs the usual canaries and metrics backfill. Never use that flag to migrate
+an existing installation.
+
+The signed-in operator or CLI identity needs Search metadata access,
+including GET on `/m/default_search/search/local_search/engines`, and POST
+on `/m/default_search/search/datasets` to create storage. These are not
+new app-wide grants. Use the operator CLI if Strict mode blocks setup.
+No hook, scheduled function or page load creates a dataset.
+
+Setup checks the complete visible inventory and probes the three writer
+IDs before creation or reuse. Automatic creation requires one visible,
+ready engine serving `metrics`. The documented dataset request selects a
+provider. APM reads back the resulting engine, provider, log type, ID and
+description before saving the binding. Never repurpose another team's
+dataset. If creation is ambiguous, check Search before retrying. An existing
+dataset must have the expected APM description and placement for first-install
+reuse. A missing configured dataset stops provisioning. Recover it before
+continuing. Removing APM or its searches does not remove the event dataset.
+
+### Upgrades and migration boundary
+
+A missing `eventDataset` preserves existing query text and the original event
+destination. When moving telemetry from a compatible Search log dataset to
+Lake in Configuration, APM pins history to that original dataset. Reconcile
+the searches after the edit. Review the source and destination in the dry
+run. The active backend takes both from the exact app-owned alert definition,
+so changing shared KV alone cannot redirect its exports.
+
+Upgrading does not move history. A legacy installation already pointing at
+Lake with no writable history needs separate operator review. Do not edit
+KV to switch destinations. A future migration must preserve logical event
+IDs, timestamps, debounce state and incident membership, prove replay and
+rollback, and avoid overlapping writers. See the [rollout notes](sessions/2026-12-18-event-storage.md).
+
 ## Review saved-search ownership
 
 Run `npm run provision:ownership` using the same credentials as the provisioning

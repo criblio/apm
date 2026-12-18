@@ -15,7 +15,7 @@
  * mandatory, and the waiver expires in code.
  */
 import { criblCredentialsFromEnv, loadTestEnv } from '@criblio/app-tooling/playwright';
-import { readSettings } from './readSettings.js';
+import { bindEventStorage, readSettings } from './readSettings.js';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -31,6 +31,9 @@ import {
   apply as applyDatasetProvisioning,
   getStatus as getDatasetStatus,
 } from '../src/api/datasetProvisioner.js';
+import { getCurrentDataset } from '@criblio/app-utils/backend-state';
+import { eventDatasetStore, getEventDataset } from '../src/api/eventDataset.js';
+import { inspectEventStorage, provisionEventStorage } from '../src/api/eventStorage.js';
 import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { getMetricsEmit } from '../src/api/metricsEmit.js';
 import { getMetricEmitters } from '../src/api/provisionedSearches.js';
@@ -57,7 +60,31 @@ async function main(): Promise<void> {
   const firstInstall = process.argv.includes('--first-install');
   const http = await createNodeHttpClient(credentials);
 
-  configureProvisioning(await readSettings(credentials));
+  const settings = await readSettings(credentials);
+  configureProvisioning(settings);
+  const telemetry = getCurrentDataset();
+  const initial = await planOnly(http);
+  const configured = eventDatasetStore.get();
+  if (configured) {
+    await inspectEventStorage(http, telemetry, configured);
+  } else if (!initial.current.length) {
+    if (!firstInstall && !dryRun && Object.keys(settings).length) {
+      throw Error('APM settings exist without scheduled searches. Review storage in Settings or use --first-install for a new installation.');
+    }
+    const storage = await inspectEventStorage(http, telemetry);
+    console.log('First install:', storage.action, storage.id, 'on the metrics engine and bind settings/app.');
+    if (storage.action === 'reuse' && !firstInstall && !dryRun) {
+      throw Error('Review the existing APM dataset. Use --first-install to explicitly reuse it.');
+    }
+    if (!dryRun) {
+      const id = await provisionEventStorage(http, telemetry, storage);
+      await bindEventStorage(credentials, settings, id);
+    }
+    configureProvisioning({ ...settings, eventDataset: storage.id });
+  } else if (firstInstall) {
+    throw Error('Existing searches found. First install cannot replace their event history.');
+  }
+  console.log('Telemetry:', telemetry, 'APM events:', getEventDataset());
 
   // P0.1 tripwire: the framework's plan guard runs inside planOnly() and
   // reconcile() and throws ProvisionPlanError before anything is written
@@ -126,7 +153,7 @@ async function main(): Promise<void> {
   // guard catches statically (dataset="" wipeouts, unjoinable
   // lookup CSVs from the June (?i)-export bug).
   console.log('▶ Post-reconcile canary …');
-  const canary = await runCanary(http, { firstInstall });
+  const canary = await runCanary(http, { firstInstall: firstInstall || initial.current.length === 0 });
   for (const p of canary.probes) {
     console.log(`${p.ok ? '✓' : '✗'}   ${p.name}${p.tolerated ? ' (tolerated)' : ''}: ${p.message}`);
   }

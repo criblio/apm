@@ -1,6 +1,6 @@
 /**
  * Setup status card — shown at the top of the Settings page so
- * first-time installers immediately see whether the two required
+ * first-time installers immediately see whether the required
  * provisioning steps have run.
  *
  * Reuses the same checks the global ProvisioningBanners component
@@ -10,6 +10,8 @@
  */
 import { useEffect, useState } from 'react';
 import { createBrowserHttpClient } from '@criblio/app-utils/provisioner';
+import { getEventDataset } from '../api/eventDataset';
+import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { planOnly, type PlanAction } from '../api/provisioner';
 import { getStatus as getDatasetStatus } from '../api/datasetProvisioner';
 import { retiringAlert } from '../api/legacyAlert';
@@ -22,7 +24,7 @@ interface CheckState {
   detail: string;
 }
 
-export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boolean, backend: boolean) => void }) {
+export default function SettingsSetupStatus({ onPlan, storageReady }: { storageReady: boolean; onPlan: (legacy: boolean, backend: boolean, fresh: boolean) => void }) {
   const [searches, setSearches] = useState<CheckState>({
     loading: true,
     ok: false,
@@ -39,10 +41,10 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
     const http = createBrowserHttpClient();
 
     void planOnly(http)
-      .then(({ actions, backend }) => {
+      .then(({ actions, backend, current }) => {
         if (cancelled) return;
         const legacy = retiringAlert(actions);
-        onPlan(legacy, backend);
+        onPlan(legacy, backend, current.length === 0);
         const missing = actions.filter(
           (a: PlanAction) => a.kind === 'create' || a.kind === 'update',
         );
@@ -68,7 +70,7 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
       .then((status) => {
         if (cancelled) return;
         if (status.kind !== 'managed') {
-          setDataset({ loading: false, ok: status.kind === 'manual', detail: status.detail });
+          setDataset({ loading: false, ok: status.kind === 'manual' || getEventDataset() !== getCurrentDataset(), detail: status.detail });
           return;
         }
         if (status.ruleset.reason === 'fetch-failed') {
@@ -101,7 +103,7 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
     };
   }, [onPlan]);
 
-  const allOk = searches.ok && dataset.ok && !searches.loading && !dataset.loading;
+  const allOk = storageReady && searches.ok && dataset.ok && !searches.loading && !dataset.loading;
 
   return (
     <section className={`${s.card} ${allOk ? s.cardOk : ''}`} aria-labelledby="setup-status-heading">
@@ -116,6 +118,10 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
 
       <ul className={s.checks}>
         <LifecycleStatus />
+        {!storageReady && <CheckRow
+          state={{ loading: false, ok: false, detail: 'Verify the log dataset for alerts, incidents and deployments.' }}
+          label="Event storage" anchor="event-storage" anchorLabel="APM event storage"
+        />}
         <CheckRow
           state={searches}
           label="Scheduled searches"

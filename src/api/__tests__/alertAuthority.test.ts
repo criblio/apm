@@ -173,6 +173,19 @@ function runtime() {
 }
 
 describe('backend execution', () => {
+  it('takes both datasets from the verified native view even on a reused worker', async () => {
+    const { state, submitted, invoke, http } = runtime();
+    state.current = { ...alertView({ ...policy, eventDataset: 'history' }), appOwner: context };
+    configureProvisioning({ dataset: 'unrelated', eventDataset: 'untrusted' });
+    expect(await invoke()).toMatchObject({ state: 'exported' });
+    expect(submitted[0]).toContain('dataset="test_inputs"');
+    expect(submitted[0]).toContain('dataset="history"');
+    expect(submitted[1]).toContain('| export tee=true to search "history"');
+    expect(submitted[1]).not.toContain('test_inputs');
+    expect(submitted.join(' ')).not.toContain('untrusted');
+    expect(http.mock.calls.some(([url]) => url.includes('/kvstore/'))).toBe(false);
+  });
+
   it('never writes in legacy mode and supports pre-cutover preview', async () => {
     const { state, legacy, invoke, submitted } = runtime();
     state.current = legacy;
