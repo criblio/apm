@@ -194,6 +194,9 @@ report with `headline`, `conclusion`, `evidence`, `confidence`, `gaps` and
 incomplete results or denied access must be reported as gaps. The agent
 uses the same service plan as Copilot. APM builds the full encoded
 metrics paths for Server, including selectors and window lengths.
+Each group includes the encoded range selector to check before a call.
+Instant queries omit the step parameter and still need a range selector
+inside both `sum_over_time` and `avg_over_time`.
 Four operation and dependency trends show timing. Two instant reads
 per window measure requests by operation and outcome and the mean of
 the reported operation p95 gauges. Summing points on a chart can include

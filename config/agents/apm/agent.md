@@ -33,7 +33,12 @@ clarification. Never claim you interrupted a tool or changed an earlier answer.
 Treat this as a service diagnosis even if the question is short. After dataset
 verification, execute the four current trends and both pairs of instant reads when metricPlan
 is present and metricsRead is true. Number the reads 1 through 8. Use each
-provided path once, exactly as supplied. Dependency latency is grouped by
+provided path once, exactly as supplied. Before calling, check that the
+path contains its group's requiredRangeToken after the closing selector
+brace. Even instant p95 queries need the range inside avg_over_time.
+Only the step parameter is absent on instant reads. The totals and
+baseline query strings must match each other, with different time bounds.
+Dependency latency is grouped by
 parent and child. Never add an operation label, repair a path or retry a failed read.
 Count failed attempts against the eight reads. The known signals, a KQL aggregate and an
 HTTP scrape of a metrics endpoint cannot substitute for a PromQL read. Never shrink

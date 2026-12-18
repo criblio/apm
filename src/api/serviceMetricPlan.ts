@@ -25,12 +25,12 @@ export function serviceMetricPlan(service: string, earliest: string, latest: str
   // Read both windows at their actual endpoints with identical dimensions.
   const totals = [promOpReqErr(span + 's', service), promOpLatencyGauge(95, span + 's', service)];
   return {
-    current: { earliest, latest, step, queries: [
+    current: { earliest, latest, step, range: bucket, queries: [
       promOpReqErr(bucket, service), promOpLatencyGauge(95, bucket, service),
       promEdgeReqErr(bucket, service), promEdgeLatencyGauge(95, bucket, service),
     ] },
-    totals: { earliest, latest, queries: legacy ? [] : totals },
-    baseline: { earliest: previous, latest: earliest, queries: legacy ? [
+    totals: { earliest, latest, range: span + 's', queries: legacy ? [] : totals },
+    baseline: { earliest: previous, latest: earliest, range: span + 's', queries: legacy ? [
       promServiceReqErr(span + 's', service), promServiceLatencyGauge(95, span + 's', service),
     ] : totals },
   };
@@ -49,15 +49,17 @@ export function metricReads(plan: NonNullable<ReturnType<typeof serviceMetricPla
 // Use only the agent's documented parameters. The browser metrics transport
 // also includes a datasetId, which isn't part of the agent's contract.
 export function metricPaths(plan: NonNullable<ReturnType<typeof serviceMetricPlan>>) {
-  function group({ earliest, latest, queries, step }: {
-    earliest: string; latest: string; queries: string[]; step?: number;
+  function group({ earliest, latest, queries, step, range }: {
+    earliest: string; latest: string; queries: string[]; step?: number; range: string;
   }) {
     const paths = queries.map(query => {
       const params = new URLSearchParams({ searchJobSource: 'metrics', query, earliest, latest });
       if (step) params.set('step', String(step));
       return '/m/default_search/search/query?' + params;
     });
-    return { earliest, latest, step, paths };
+    // An instant PromQL evaluation still needs a range vector inside
+    // *_over_time. Show the exact token next to each group for ARE.
+    return { earliest, latest, step, requiredRangeToken: encodeURIComponent('[' + range + ']'), paths };
   }
   return { current: group(plan.current), totals: group(plan.totals), baseline: group(plan.baseline) };
 }

@@ -90,7 +90,10 @@ describe('manual APM server sessions', () => {
     expect(buildSeedPrompt(seed)).toContain(JSON.stringify(plan));
     for (const key of ['current', 'totals', 'baseline'] as const) {
       const group = plan[key];
+      const token = key === 'current' ? '%5B60s%5D' : '%5B900s%5D';
+      expect(sent[key].requiredRangeToken).toBe(token);
       const decoded = sent[key].paths.map((path: string) => {
+        expect(path).toContain('%7D' + token + '%29');
         const [base, search] = path.split('?');
         expect(base).toBe('/m/default_search/search/query');
         const params = new URLSearchParams(search);
@@ -102,6 +105,7 @@ describe('manual APM server sessions', () => {
       });
       expect(decoded).toEqual(group.queries);
     }
+    expect(plan.baseline.queries).toEqual(plan.totals.queries);
     expect(new URLSearchParams(sent.baseline.paths[1].split('?')[1]).get('query')).toContain('[900s]');
     setMetricsRead(false);
     try { expect(buildSeedPrompt(seed)).not.toContain(JSON.stringify(plan)); } finally { setMetricsRead(true); }
@@ -115,7 +119,7 @@ describe('manual APM server sessions', () => {
     expect(plan.current.queries[1]).toContain('criblapm_op_latency_ms{svc="store",quantile="p95"}');
     expect(plan.current.queries[2]).toContain('criblapm_edge_calls_total{parent="store"}');
     expect(plan.current.queries[3]).toContain('criblapm_edge_latency_ms{parent="store",quantile="p95"}');
-    expect(plan.totals).toEqual({ earliest: '-6h', latest: 'now', queries: plan.baseline.queries });
+    expect(plan.totals).toEqual({ earliest: '-6h', latest: 'now', range: '21600s', queries: plan.baseline.queries });
     expect(plan.totals.queries[0]).toContain('[21600s])) by (operation, outcome)');
     expect(plan.totals.queries[1]).toContain('[21600s])) by (operation)');
     expect(serviceMetricPlan('store', '1700000000', '1700000300')?.baseline.earliest).toBe('1699999700');

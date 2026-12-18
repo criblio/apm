@@ -22,7 +22,8 @@ export function metricAudit(turns: unknown, planned: string[]) {
       }
     }
   }
-  return { attempted, unexpected, missing: pending.size };
+  return { attempted, unexpected, missing: pending.size,
+    missingReads: [...pending].map(p => planned.indexOf(p) + 1) };
 }
 
 // An operation-specific benchmark. This must not add demo identifiers to

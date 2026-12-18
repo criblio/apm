@@ -99,9 +99,9 @@ describe('paired Investigator scoring', () => {
     const turns = (...calls: string[]) => [{ transcript: [{ role: 'assistant', tool_calls: calls.map(p => ({
       function: { name: 'cribl_api', arguments: JSON.stringify({ method: 'GET', path: p }) },
     })) }] }];
-    expect(metricAudit(turns(path, other), [path, other])).toEqual({ attempted: 2, unexpected: 0, missing: 0 });
+    expect(metricAudit(turns(path, other), [path, other])).toEqual({ attempted: 2, unexpected: 0, missing: 0, missingReads: [] });
     expect(metricAudit(turns(path, path, '/m/default_search/search/jobs/id'), [path, other]))
-      .toEqual({ attempted: 2, unexpected: 1, missing: 1 });
+      .toEqual({ attempted: 2, unexpected: 1, missing: 1, missingReads: [2] });
     expect(metricAudit(undefined, [path])).toBeUndefined();
   });
   const metrics = ['requests_total', 'op_latency_ms'].map(name => ({

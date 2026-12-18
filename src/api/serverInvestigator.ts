@@ -191,7 +191,7 @@ export async function startSession(dataset: string, input: string, signal: Abort
       'Investigate this service for the entire selected window compared with the prior equal window.',
       ...(metricPlan ? [
         'After validating the dataset, execute all eight PromQL reads in metricPlan via GET /m/default_search/search/query with searchJobSource=metrics BEFORE any KQL.',
-        'Copy each path exactly once. Current reads 1-4 are operation counts, operation p95, edge counts by (parent, child, outcome), edge p95 by (parent, child). Reads 5-6 are totals, 7-8 baseline. No retries or extra selectors. Only use instant values for failure / request counts and rates per business operation.',
+        'Copy each path once, including requiredRangeToken inside every sum_over_time and avg_over_time. Reads 1-4 show operation and dependency trends. Reads 5-6 are totals, 7-8 baseline. Instant reads omit step but still require the range token in both queries. No retries. Use instant totals for counts and rates per business operation.',
       ] : []),
       'Use only two sequential KQL jobs for request verification. First sample up to five slow or failed inbound application requests in the final 15 minutes of the window or a shorter selected range.',
       'Prefer preferredOperation when present. Exclude metrics scrapes and health probes. Return _time, name, duration_ms, status_code, trace_id, span_id and parent_span_id.',
