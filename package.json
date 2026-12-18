@@ -16,6 +16,7 @@
     "inspect:pack": "cribl-app-inspect --require-empty-proxies --only-grants 'GET+POST:/m/default_search/search/saved,GET:/m/default_search/search/saved/*,GET:/m/default_search/search/datasets/*,GET:/m/default_search/search/query,GET:/m/default_search/search/srr/exportToSearchEngine,GET:/m/default_search/search/srr/exportToLookup,POST:/m/default_search/search/jobs'",
     "deploy": "cribl-app-deploy --require-empty-proxies --only-grants 'GET+POST:/m/default_search/search/saved,GET:/m/default_search/search/saved/*,GET:/m/default_search/search/datasets/*,GET:/m/default_search/search/query,GET:/m/default_search/search/srr/exportToSearchEngine,GET:/m/default_search/search/srr/exportToLookup,POST:/m/default_search/search/jobs'",
     "provision": "tsx scripts/provision.ts",
+    "search:load": "node --env-file-if-exists=.env --import tsx scripts/searchLoad.ts",
     "provision:ownership": "node --env-file-if-exists=.env --import tsx scripts/reviewOwnership.ts",
     "provision:migrate": "node --env-file-if-exists=.env --import tsx scripts/migrateSearch.ts",
     "provision:events": "node --env-file-if-exists=.env --import tsx scripts/eventStorage.ts",
