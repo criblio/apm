@@ -43,7 +43,30 @@ describe('historical alert replay', () => {
     });
   });
 
-  it('never awards credit for duplicate, nonintegral, missing, latency or discontinuous observations', () => {
+  it('scores recorded service and sparse operation latency even on the first observation', () => {
+    const first = { ...observation(0), curr_p95_us: '350000', prev_p95_us: '100000',
+      prior_ref_n: '0', prior_ref_errors: '0', curr_errors: '0', prev_errors: '0', low_volume: 'false',
+      prev_status: 'ok', prev_bad: '0', prev_good: '0', prev_fire_count: '0',
+      is_bad: 'true', signal_type: 'latency', consecutive_good: '0', consecutive_bad: '1', alert_status: 'pending' };
+    const alert_id = 'auto:latency:service:request';
+    const op = { ...first, alert_id, event_id: 'criblapm:alert:' + first.evaluation_id + ':' + alert_id };
+    expect(replayHistory([first, op], true, 'service')).toMatchObject({
+      completeInputs: 2, matched: 2, operations: 1, signals: { latency: 2 }, skipped: { seeds: 0, latency: 0 },
+    });
+    const recovered = { ...op, ...observation(1), alert_id, event_id: 'criblapm:alert:' + observation(1).evaluation_id + ':' + alert_id,
+      prev_status: 'pending', prev_bad: '1', curr_p95_us: '0', consecutive_good: '1', signal_type: 'latency' };
+    const later = { ...op, _time: t + 1260, evaluation_id: observation(4).evaluation_id,
+      event_id: 'criblapm:alert:' + observation(4).evaluation_id + ':' + alert_id };
+    expect(replayHistory([op, recovered, later], false, 'service')).toMatchObject({ matched: 3, skipped: { gaps: 0 } });
+    expect(replayHistory([op, later], false, 'service').skipped.gaps).toBe(1);
+    expect(replayHistory([op, { ...recovered, prev_bad: '0' }], false, 'service'))
+      .toMatchObject({ matched: 1, different: 1, fields: { prior: 1 } });
+    for (const patch of [{ low_volume: 'unknown' }, { curr_p95_us: undefined }, { prev_errors: '-1' }]) {
+      expect(replayHistory([{ ...first, ...patch }], false, 'service').skipped.invalid).toBe(1);
+    }
+  });
+
+  it('never awards credit for duplicate, nonintegral, missing, legacy latency or discontinuous observations', () => {
     for (const [field, value] of [['curr_error_rate', '0.0005'], ['curr_requests', ''], ['_time', 0]]) {
       const history = [observation(0), { ...observation(1), [field]: value }];
       expect(replayHistory(history, false, 'service')).toMatchObject({ matched: 0, skipped: { invalid: 1 } });

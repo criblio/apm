@@ -75,7 +75,9 @@ async function main() {
          or (record_kind == "incident" and producer == "${INCIDENT_GROUPER_PRODUCER}" and event_type == "attached")
     | project _time, record_kind, evaluation_id, alert_id, event_id, alert_event_id, incident_id, svc,
         signal_type, alert_status, is_bad, curr_requests, prev_requests, curr_error_rate, prev_error_rate,
-        error_ref_n, error_ref_errors, fire_count, consecutive_bad, consecutive_good, event_type
+        error_ref_n, error_ref_errors, fire_count, consecutive_bad, consecutive_good, event_type,
+        curr_errors, prev_errors, curr_p95_us, prev_p95_us, prev_status, prev_bad, prev_good,
+        prev_fire_count, prior_ref_n, prior_ref_errors, low_volume
     | limit 2001`, String(start), String(end), 2001);
   if (rows.length >= 2001) throw new UsageError('Result capped. Shorten the window.');
   const report = replayHistory(rows, settings.lowVolumeMode === true, focus);
