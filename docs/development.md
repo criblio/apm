@@ -129,8 +129,9 @@ tick. This does not lock the scheduler. Wait for actual completion, as
 Verify unique evaluation events in the dataset after moving the evaluator.
 If they are missing, restore the original writer under the operator before
 continuing. Never run a second writer alongside it. Confirm a fresh
-comparison includes the new alert IDs. Keep the grouper, incident state
-and lookup exports with the operator. Private incident rows can be absent
+comparison includes the new alert IDs. Leave incident searches with
+the operator until [private recovery](#recover-private-incident-state).
+Private incident rows can be absent
 in an app-owned comparison even when alerts match. Treat this as partial.
 
 1. Pause concurrent CLI deploys, provisioning and Unprovision. Review only
@@ -169,6 +170,60 @@ returned the same aggregate report and evaluation time. Missing coverage
 or a decision mismatch still exits nonzero. If a new cache arrives between
 reads, repeat the check once the schedule settles. Count each evaluation
 only once. Confirm the writer's event IDs in the dataset independently.
+
+### Recover private incident state
+
+For an installation that passed the alert checks above, use the operator CLI
+for the incident phase. Keep Settings, other provisioning and CI idle. Each
+command that transfers an ID requires specific approval. Recreating a search
+can permanently lose cached output, creator identity and history. Verify the
+operator can restore the exact original definition, including PATCH, and
+that the private output will be accessible to the intended readers.
+
+1. Review `criblapm__incident_grouper` and use the individual
+   `--delete-and-recreate` command above. Verify its next private run.
+   A quiet cycle can have zero attachments. Confirm the regular evaluator
+   and dependency searches remain current.
+2. Review `criblapm__incidents_state`. Running the ordinary incremental
+   definition against an empty cache loses all members that last fired
+   before its one-hour window. Test the recovery read while the original
+   search is intact.
+
+   ```sh
+   npm run provision:migrate -- --prove-recovery criblapm__incidents_state
+   ```
+
+   The trial reads retained events back to the oldest active or archived
+   member with a 30-minute margin. It requires a five-minute or slower
+   cadence, up to seven days of history and 1–1,000 complete member rows.
+   Stop if the full result differs, a job is unfinished or the operator
+   cannot see private output. Wait for the next completed cycle if the
+   transfer window closes.
+3. With explicit approval, run the command below early in a quiet interval.
+   It repeats the proof before deletion. APM recreates the same ID with
+   the temporary recovery query. Keep the process open. After a matching
+   private run the operator restores the original one-hour definition by
+   PATCH. No app-wide PATCH grant is needed.
+
+   ```sh
+   npm run provision:migrate -- --recover-and-restore criblapm__incidents_state
+   ```
+
+   **If interrupted**, inspect the definition, owner and latest job before
+   another action. The temporary query is expensive and continues to run
+   until restored. If the ID is missing, recover under the original operator.
+   For an existing verified recovery definition, compare the completed
+   private output with the retained state before restoring the normal
+   definition. Check for edits and bindings again. Preview provisioning
+   and obtain approval for the exact restoration. Never blindly retry a
+   timed-out write. If access is denied, stop and restore under the operator.
+4. Check the next normal run for membership, severity, override and count
+   continuity. Verify the existing export can read the new private results.
+   Review and independently transfer `criblapm__incidents_export` only
+   after confirming the live lookup matches the non-closed members.
+   Verify the next export and compare the latest decision inputs under
+   both identities. A missing service health row can still prevent scoring
+   an archived incident.
 
 ## App lifecycle
 

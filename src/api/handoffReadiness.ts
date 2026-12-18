@@ -59,7 +59,10 @@ export async function checkReadiness(http: HttpClient, target: ProvisionedSearch
     const data = await http.get(jobsPath + '/' + encodeURIComponent(job.id) + '/results?offset=0&limit=1');
     const [header, row] = typeof data === 'string' ? data.trim().split('\n').map(line => JSON.parse(line)) : [data];
     // A service without dependencies can legitimately produce no edges.
-    const usable = want.id === sources.edges ? header?.totalEventCount === 0 || (row?.parent && row?.child)
+    const usable = want.id === sources.attachments ? header?.totalEventCount === 0 ||
+        (row?.record_kind === 'incident' && row?.incident_id && row?.event_id)
+      : want.id === sources.members ? header?.totalEventCount > 0 && row?.incident_id && row?.svc && row?.status
+      : want.id === sources.edges ? header?.totalEventCount === 0 || (row?.parent && row?.child)
       : header?.totalEventCount > 0 && row?.svc &&
         (want.id !== sources.alerts || (row.record_kind === 'evaluation' && row.event_id && row.evaluation_id));
     if (!usable || header?.job?.id !== job.id || header.isFinished !== true || header.offset !== 0) {

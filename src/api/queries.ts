@@ -1114,7 +1114,7 @@ export const INCIDENT_FOLD_RETENTION_DAYS = 7;
  * stays complete). A slow daily reconciliation search can land with
  * P4.4 Phase 3 if this bites.
  */
-export function incidentStateFold(): string {
+export function incidentStateFold(mode: 'incremental' | 'recovery' = 'incremental'): string {
   const debounceSec = INCIDENT_RESOLVE_DEBOUNCE_MIN * 60;
   const closeSec = INCIDENT_CLOSE_AFTER_HOURS * 3600;
   const pruneSec = INCIDENT_FOLD_RETENTION_DAYS * 86400;
@@ -1122,7 +1122,16 @@ export function incidentStateFold(): string {
   // latest-jobId self-join keeps a keepLastN=2 retention from mixing
   // two runs (jobId's fixed-width epoch-millis prefix makes the
   // string max the newest run).
-  const prevMembers = `dataset="$vt_results"
+  // For one private recovery run, rebuild the complete member set first.
+  // Starting the incremental query with an empty cache gives every member
+  // a one-service severity until the *next* run, even in a large incident.
+  const prevMembers = mode === 'recovery' ? `${incidentEventsBase()}
+        | where event_type == "attached"
+        | extend svc=tostring(services)
+        | summarize _time=max(_time) by event_id=tostring(event_id), incident_id, svc
+        | summarize first_seen=min(_time), last_fire_at=max(_time), fire_n=count() by incident_id, svc
+        | extend opened_at=toreal(0), title="", root_service="",
+                 o_status="", o_status_time=toreal(0), o_severity=""` : `dataset="$vt_results"
         | where jobName == "criblapm__incidents_state"
         | join kind=inner (
             dataset="$vt_results"
@@ -1161,7 +1170,9 @@ export function incidentStateFold(): string {
           ) on jobId
         | extend svc=tostring(svc)
         | summarize live_bad=countif(tostring(alert_status) in ("pending", "firing", "resolving")) by svc`;
-  return `${prevMembers}
+  // The historical seed already includes every attachment in the window.
+  // Avoid scanning the full dataset again for empty incremental deltas.
+  const members = mode === 'recovery' ? prevMembers : `${prevMembers}
     | join kind=leftouter (
         ${attachDelta}
       ) on incident_id, svc
@@ -1179,7 +1190,8 @@ export function incidentStateFold(): string {
                   last_fire_at=toreal(d_last), fire_n=tolong(d_n),
                   opened_at=toreal(0), title="", root_service="",
                   o_status="", o_status_time=toreal(0), o_severity=""
-      )
+      )`;
+  return `${members}
     | join kind=leftouter (
         ${incidentEventsBase()}
         | where event_type == "opened"
@@ -1259,12 +1271,12 @@ export function incidentStateFold(): string {
     // live 2026-08-19 — the page then windowed the timeline from the
     // newest member and hid older warroom notes). The carried rows are
     // authoritative for incident-level fields: prev wins.
-    | extend title=iff(isnotnull(prev_title) and isnotempty(tostring(prev_title))
+    ${mode === 'recovery' ? '' : `| extend title=iff(isnotnull(prev_title) and isnotempty(tostring(prev_title))
                        and not(tostring(prev_title) == strcat("Incident ", incident_id)),
                        tostring(prev_title), title),
              root_service=iff(isnotnull(prev_root) and isnotempty(tostring(prev_root)),
                               tostring(prev_root), root_service),
-             opened_at=iff(isnotnull(prev_opened) and prev_opened > 0, toreal(prev_opened), opened_at)
+             opened_at=iff(isnotnull(prev_opened) and prev_opened > 0, toreal(prev_opened), opened_at)`}
     | extend inc_last_fire=iff(isnotnull(prev_inc_last) and prev_inc_last > last_fire_at,
                                toreal(prev_inc_last), last_fire_at),
              inc_bad_n=iff(isnotnull(inc_bad), tolong(inc_bad), tolong(0)),

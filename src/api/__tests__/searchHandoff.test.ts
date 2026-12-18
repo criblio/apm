@@ -181,12 +181,12 @@ describe('operator-led private saved search migration', () => {
     expect(writes).not.toContain('criblapm__incidents_export');
   });
   it.each(['criblapm__home_alerts_prev', 'criblapm__incidents_export', sources.attachments, sources.members])(
-    'blocks %s at both boundaries before an operator can delete it', async blocked => {
+    'excludes %s from browser migration and rejects a mismatched creation', async blocked => {
       const { options, writes } = workspace();
       await expect(reviewHandoff(options, blocked)).rejects.toThrow(/outside/);
       const response = await request({ action: 'create', version, installationId: 'current', id: blocked,
         expected: JSON.stringify(savedSearchBody(target)) });
-      expect(response.status).toBe(400);
+      expect(response.status).toBe(blocked.endsWith('_prev') ? 400 : 409);
       expect(writes).toEqual([]);
     });
   it('never retries a denied submission or deletes when absent', async () => {
