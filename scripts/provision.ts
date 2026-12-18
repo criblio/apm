@@ -25,7 +25,7 @@ import {
 } from '@criblio/app-utils/provisioner';
 import { ProvisionPlanError } from '@criblio/app-utils/provision-guard';
 import { inspectLegacyAlert } from '../src/api/legacyAlert.js';
-import { reconcile, planOnly } from '../src/api/provisioner.js';
+import { reconcile, planOnly, verifySavedSearches } from '../src/api/provisioner.js';
 import { runCanary, EVENT_CONTRACT_PROBE_NAME } from '../src/api/postReconcileCanary.js';
 import {
   apply as applyDatasetProvisioning,
@@ -78,6 +78,10 @@ async function main(): Promise<void> {
     // Dataset acceleration dry-run
     const status = await getDatasetStatus(http);
     console.log('▶ Dataset acceleration:');
+    if (status.kind !== 'managed') {
+      console.log(`   ${status.detail}`);
+      return;
+    }
     console.log(`   ruleset: ${status.ruleset.ok ? 'configured' : 'NOT configured'}`);
     console.log(
       `   acceleratedFields: ${status.acceleratedFields.ok ? 'all present' : `missing ${status.acceleratedFields.missing.join(', ')}`}`,
@@ -104,27 +108,17 @@ async function main(): Promise<void> {
     }
   }
 
-  // Reconcile dataset acceleration (ruleset + acceleratedFields).
-  // Independent of saved-search reconcile — runs even when the
-  // search reconcile was all noops.
+  const [verification] = await verifySavedSearches(http);
+  if (!verification.ok) throw new Error(verification.detail);
+
   const dsResult = await applyDatasetProvisioning(http);
-  const rulesetIcon =
-    dsResult.ruleset.action === 'noop'
-      ? '·'
-      : dsResult.ruleset.action === 'create'
-      ? '+'
-      : '~';
-  const fieldsIcon =
-    dsResult.acceleratedFields.action === 'noop'
-      ? '·'
-      : dsResult.acceleratedFields.action === 'create'
-      ? '+'
-      : '~';
   console.log('▶ Dataset acceleration:');
-  console.log(`✓  ${rulesetIcon} ${dsResult.ruleset.action.padEnd(6)} dataset-ruleset.opentelemetry_demo`);
-  console.log(
-    `✓  ${fieldsIcon} ${dsResult.acceleratedFields.action.padEnd(6)} dataset.acceleratedFields${dsResult.acceleratedFields.added.length > 0 ? ` (added: ${dsResult.acceleratedFields.added.join(', ')})` : ''}`,
-  );
+  if ('detail' in dsResult) {
+    console.log(`   ${dsResult.detail}`);
+  } else {
+    console.log(`   ${dsResult.ruleset.action} dataset-ruleset.opentelemetry_demo`);
+    console.log(`   ${dsResult.acceleratedFields.action} dataset.acceleratedFields`, dsResult.acceleratedFields.added);
+  }
 
   // P0.2 post-reconcile canary: verify a sentinel saved search
   // produces $vt_results rows and a workspace lookup is still

@@ -13,13 +13,11 @@
  * reading as "uncovered": re-emitting a covered family doubles it.
  */
 import type { OAuthConfig } from '@criblio/app-utils/auth';
-import {
-  createMetricsCoverageProbe,
-  runMetricsExport,
-} from '@criblio/app-utils/metrics-backfill';
+import { createMetricsCoverageProbe } from '@criblio/app-utils/metrics-backfill';
 import { createNodeMetricsTransport, type HttpClient } from '@criblio/app-utils/provisioner';
 import {
   makeApmPlanWindows,
+  makeApmRunExport,
   type ApmBackfillDeps,
   type BackfillEmitter,
 } from '../src/api/metricsBackfill.js';
@@ -32,7 +30,7 @@ export function makeNodeBackfillDeps(
 ): ApmBackfillDeps {
   return {
     log,
-    runExport: (query, earliestMs, latestMs) => runMetricsExport(http, query, earliestMs, latestMs),
+    runExport: makeApmRunExport(http),
     earliestCoveredSec: createMetricsCoverageProbe<BackfillEmitter>({
       transport: createNodeMetricsTransport(oauth),
     }),

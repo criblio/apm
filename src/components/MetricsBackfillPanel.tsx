@@ -2,13 +2,11 @@
  * Settings UI for the metrics backfill. Runs the SAME core
  * (framework runMetricsBackfill via src/api/metricsBackfill.ts) that
  * `npm run deploy` runs — only the deps
- * (transport) differ (src/api/metricsBackfillBrowser.ts). Per-metric
- * idempotent: re-running only backfills families that aren't yet covered,
- * so it's safe to click repeatedly and adding a new metric backfills only
- * the new one.
+ * (transport) differ (src/api/metricsBackfillBrowser.ts).
  */
 import { useCallback, useRef, useState } from 'react';
 import { Button } from '@capra/core';
+import { useDataset } from '@criblio/app-utils/dataset';
 import {
   emitterFamilyLabel,
   runMetricsBackfill,
@@ -46,6 +44,8 @@ function statusText(e: EmitterBackfillResult): string {
 }
 
 export default function MetricsBackfillPanel() {
+  const dataset = useDataset();
+  const [confirmDataset, setConfirmDataset] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [lines, setLines] = useState<string[]>([]);
   const [result, setResult] = useState<MetricsBackfillResult | null>(null);
@@ -53,6 +53,7 @@ export default function MetricsBackfillPanel() {
   const logRef = useRef<string[]>([]);
 
   const run = useCallback(async () => {
+    setConfirmDataset(null);
     setRunning(true);
     setError(null);
     setResult(null);
@@ -82,11 +83,8 @@ export default function MetricsBackfillPanel() {
   return (
     <div className={s.panel}>
       <p className={s.subtitle}>
-        Populate the fast metrics store with the last 24h of history from raw
-        spans, so the RED panels work across all time ranges immediately (not
-        just from when emitting started). Runs newest→oldest and is per-metric
-        idempotent — safe to re-run, and adding a new metric only backfills
-        the new one. Histograms are sampled for speed (percentiles preserved).
+        Read spans from <code>{dataset}</code> to fill the last 24 hours before
+        each metric’s earliest available sample. Gaps between samples remain.
       </p>
       {!emitOn && (
         <p className={s.error}>
@@ -94,10 +92,17 @@ export default function MetricsBackfillPanel() {
           backfilling into them).
         </p>
       )}
+      {confirmDataset === dataset && <p className={s.subtitle} role="status">
+        Write up to 24 hours of APM metrics from <code>{dataset}</code> to <code>metrics</code>?
+        These writes can’t be undone. Overlapping runs can double counts.
+      </p>}
       <div className={s.actions}>
-        <Button variant="primary" onClick={() => void run()} disabled={running || !emitOn}>
+        {confirmDataset === dataset ? <>
+          <Button variant="secondary" onClick={() => setConfirmDataset(null)}>Cancel</Button>
+          <Button variant="primary" onClick={() => void run()} disabled={running || !emitOn}>Write metrics</Button>
+        </> : <Button variant="primary" onClick={() => setConfirmDataset(dataset)} disabled={running || !emitOn}>
           {running ? 'Backfilling…' : 'Backfill last 24h'}
-        </Button>
+        </Button>}
       </div>
 
       {error && <p className={s.error}>Backfill failed: {error}</p>}

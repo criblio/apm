@@ -11,10 +11,7 @@
 import { useEffect, useState } from 'react';
 import { createBrowserHttpClient } from '@criblio/app-utils/provisioner';
 import { planOnly, type PlanAction } from '../api/provisioner';
-import {
-  getStatus as getDatasetStatus,
-  type DatasetProvisioningStatus,
-} from '../api/datasetProvisioner';
+import { getStatus as getDatasetStatus } from '../api/datasetProvisioner';
 import { retiringAlert } from '../api/legacyAlert';
 import LifecycleStatus from './LifecycleStatus';
 import s from './SettingsSetupStatus.module.css';
@@ -68,8 +65,16 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
       });
 
     void getDatasetStatus(http)
-      .then((status: DatasetProvisioningStatus) => {
+      .then((status) => {
         if (cancelled) return;
+        if (status.kind !== 'managed') {
+          setDataset({ loading: false, ok: status.kind === 'manual', detail: status.detail });
+          return;
+        }
+        if (status.ruleset.reason === 'fetch-failed') {
+          setDataset({ loading: false, ok: false, detail: 'Could not read the dataset ruleset. Check App Settings → Permissions.' });
+          return;
+        }
         const ok = status.ruleset.ok && status.acceleratedFields.ok;
         const issues: string[] = [];
         if (!status.ruleset.ok) issues.push('dataset ruleset');
@@ -105,8 +110,7 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
           Setup status
         </h2>
         <p className={s.subtitle}>
-          The app backend checks its own KV record. Scheduled searches and
-          dataset acceleration are provisioned separately for cached results.
+          Check the backend, scheduled searches and storage for the selected dataset.
         </p>
       </header>
 
@@ -120,7 +124,7 @@ export default function SettingsSetupStatus({ onPlan }: { onPlan: (legacy: boole
         />
         <CheckRow
           state={dataset}
-          label="Dataset acceleration"
+          label="Dataset compatibility"
           anchor="dataset-acceleration"
           anchorLabel="Dataset acceleration"
         />

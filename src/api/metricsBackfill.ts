@@ -26,6 +26,7 @@ import {
   planDensityWindows,
   planFixedWindows,
   promSelector,
+  readExportStats,
   type BackfillWindow,
   type MetricsBackfillDeps,
   type MetricsBackfillEmitter,
@@ -59,6 +60,27 @@ export interface BackfillEmitter extends MetricsBackfillEmitter {
 
 export type ApmBackfillDeps = MetricsBackfillDeps<BackfillEmitter>;
 
+// The planner passes milliseconds. Search jobs parse numeric strings as
+// Unix seconds, unlike the PromQL coverage probe which accepts milliseconds.
+function searchWindow(earliestMs: number, latestMs: number) {
+  return { earliest: String(earliestMs / 1000), latest: String(latestMs / 1000) };
+}
+
+/** The framework's runMetricsExport currently sends milliseconds verbatim.
+ * Keep its stats and completion semantics while adapting the Search bounds. */
+export function makeApmRunExport(http: SearchHttpClient): ApmBackfillDeps['runExport'] {
+  return async (query, earliestMs, latestMs) => {
+    const rows = await runSearchJob(http, query, {
+      ...searchWindow(earliestMs, latestMs),
+      limit: 50,
+      pageSize: 50,
+      timeoutMs: 600_000,
+      pollIntervalMs: 1000,
+    });
+    return readExportStats(rows) ?? { eventsOut: 0, eventsDropped: 0, dropReasons: {}, reported: false };
+  };
+}
+
 /**
  * APM's `planWindows` dep. Counters/gauges: contiguous fixed windows over
  * the gap (6h unless the emitter sets `windowSeconds`). Histograms: count
@@ -72,8 +94,7 @@ export function makeApmPlanWindows(
   countSpans: (earliestMs: number, latestMs: number) => Promise<SpanCountBin[]> = async (earliestMs, latestMs) =>
     spanCountBins(
       await runSearchJob(http, backfillSpanCounts(COUNT_BIN_SECONDS), {
-        earliest: String(earliestMs),
-        latest: String(latestMs),
+        ...searchWindow(earliestMs, latestMs),
         limit: 20_000,
         pageSize: 1_000,
         timeoutMs: 600_000,
