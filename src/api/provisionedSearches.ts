@@ -758,6 +758,11 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
 
     // Preserve the p95 IDs so upgrades keep existing references. Backfill
     // still operates separately on each metric + quantile coverage key.
+    // Let the final minute finish ingesting. Move BOTH the cron and the
+    // two bounds so the emitted timestamps stay identical and disjoint.
+    // Keep legacy fast schedules on their original phase.
+    const cadence = getSearchCadence();
+    const settle = cadence === '5m' || cadence === '10m';
     for (const byOperation of [false, true]) {
       const family = byOperation ? 'operation' : 'request';
       plan.push({
@@ -765,8 +770,9 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
         name: `Cribl APM - ${family} latency percentile gauges`,
         description: `Cribl APM: emits ${byOperation ? METRIC_OP_LATENCY_MS : METRIC_REQUEST_LATENCY_MS} for p50, p95 and p99 per minute from one entry-span aggregation.`,
         query: Q.metricLatencyPercentileExport('all', { byOperation }),
-        earliest: metricEmitEarliest, latest: '@m', sampleRate: 1,
-        schedule: { ...panelCadence },
+        earliest: settle ? '-' + (parseInt(cadence, 10) + 1) + 'm@m' : metricEmitEarliest,
+        latest: settle ? '-1m@m' : '@m', sampleRate: 1,
+        schedule: { ...panelCadence, cronSchedule: settle ? evalCronSchedule : cronSchedule },
       });
     }
   }

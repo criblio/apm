@@ -36,6 +36,23 @@ missing, zero, negative and long durations matched all three original
 aggregations. These tests cover one staging engine and do not establish
 behavior at arbitrary cardinality.
 
+## Late arrivals
+
+One early staging run started at +8.8 seconds. Nineteen of 606 operation
+values differed from a later read, all in the last minute. The same grouped
+and separate queries agreed on the closed data. The next service run at
++3.1 seconds differed on four values. We sampled the same closed minute
+again and found 1,608 spans at +2 seconds, rising to 1,668 at +12 seconds
+and stable through +72 seconds. Nine operation percentile values changed.
+
+At five and ten minutes the grouped schedules now run one minute later.
+Both time bounds shift by the same minute. For example the 12:06 UTC
+five-minute run covers 12:00 through the end of 12:04 with
+`earliest=-6m@m` and `latest=-1m@m`. Relative bounds use scheduled time.
+The tradeoff is one minute of additional chart delay. Telemetry reaching
+Search even later may still change a later comparison. The evaluator,
+one- and two-minute schedules, split writers and backfill stay unchanged.
+
 ## Upgrade contract
 
 - New installations keep the p95 IDs and create only two latency writers.

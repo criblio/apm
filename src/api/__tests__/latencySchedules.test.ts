@@ -64,6 +64,22 @@ function workspace() {
   return { client, rows, jobs, bindings, writes };
 }
 
+it.each([
+  ['5m', '1-59/5 * * * *', '-6m@m', '-1m@m'],
+  ['10m', '1-59/10 * * * *', '-11m@m', '-1m@m'],
+  ['1m', '* * * * *', '-1m@m', '@m'],
+  ['2m', '*/2 * * * *', '-2m@m', '@m'],
+])('keeps the original disjoint measurement windows for grouped %s exports', (cadence, cron, earliest, latest) => {
+  configureProvisioning({ dataset: 'events', metricsEmit: true, searchCadence: cadence });
+  const plan = getProvisioningPlan();
+  for (const prefix of latencyFamilies) {
+    expect(plan.find(s => s.id === prefix + 'p95')).toMatchObject({ earliest, latest, schedule: { cronSchedule: cron } });
+    expect(splitLatencySchedules().filter(s => s.id.startsWith(prefix)).every(s =>
+      s.earliest === '-' + cadence + '@m' && s.latest === '@m')).toBe(true);
+  }
+  expect(plan.find(s => s.id === 'criblapm__metric_requests')?.latest).toBe('@m');
+});
+
 it('uses two one-pass scheduled queries for new workspaces but probes six backfill labels', async () => {
   const { rows, client } = workspace();
   rows.length = 0;

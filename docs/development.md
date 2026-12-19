@@ -390,7 +390,9 @@ evaluator, its debounce thresholds or any destination.
 ## Group latency schedules
 
 New installations use one scan for each of service latency and operation
-latency. Existing split installations retain the original six schedules
+latency. At five- and ten-minute cadence these gauges arrive one minute
+later to allow late spans into the same closed measurement interval.
+Alert evaluation keeps its own schedule. Existing split installations retain the original six schedules
 until an operator runs the [migration](sessions/2026-12-19-grouped-latency.md).
 The CLI requires the deployed app version for any change.
 
