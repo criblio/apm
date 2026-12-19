@@ -2543,6 +2543,10 @@ export function metricDurationExport(opts?: { sampleRate?: number }): string {
  * child, outcome); read for the System Architecture graph. The self-join
  * is the heaviest emitter, but runs over the incremental window only.
  */
+// Keep countif on the nonempty parent key already required by the filter.
+// With count() after this join, export to metrics emitted repeated partial
+// counts on staging, even with suppressPreviews. Check stored minute values
+// against an independent count() read with npm run search:edges.
 export function metricEdgeCallsExport(): string {
   return `${spansBase()}
     | extend _time=bin(_time, 1m), svc=tostring(resource.attributes['service.name']),
@@ -2559,7 +2563,7 @@ export function metricEdgeCallsExport(): string {
         | project trace_id, psid, psvc
       ) on trace_id, $left.parent_sid == $right.psid
     | where svc != psvc
-    | summarize value=count() by _time, parent=psvc, child=svc, outcome
+    | summarize value=countif(isnotempty(parent_sid)) by _time, parent=psvc, child=svc, outcome
     | extend name="${METRIC_EDGE_CALLS_TOTAL}"
     | export to metrics type=counter timeField=_time nameField=name valueField=value labelFields=[parent, child, outcome]`;
 }

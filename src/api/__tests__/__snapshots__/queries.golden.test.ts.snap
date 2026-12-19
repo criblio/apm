@@ -1380,7 +1380,7 @@ exports[`queries.ts — golden snapshots + invariants > metricEdgeCallsExport > 
         | project trace_id, psid, psvc
       ) on trace_id, $left.parent_sid == $right.psid
     | where svc != psvc
-    | summarize value=count() by _time, parent=psvc, child=svc, outcome
+    | summarize value=countif(isnotempty(parent_sid)) by _time, parent=psvc, child=svc, outcome
     | extend name="criblapm_edge_calls_total"
     | export to metrics type=counter timeField=_time nameField=name valueField=value labelFields=[parent, child, outcome]"
 `;
