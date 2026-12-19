@@ -118,10 +118,22 @@ workspace before running it. Preview reconciliation with
 
 On a fresh install open **Configuration → Setup → Telemetry dataset**.
 Enter the existing source even if the suggested `otel` dataset is missing.
+**Check last 15 minutes** or **Check last hour** runs one bounded Search
+against the draft, plus one event check if the span query returns no rows.
+**Preview trace** looks up at most 100 projected spans within 90 seconds
+of the chosen span on either side. Preview runs need Search job access.
+They never change the shared source or provision anything. Only the active
+source has service and time-pinned trace links. Review the access summary
+and scheduled workload before confirming storage.
+
 In **APM event storage**, confirm both names. APM creates the event dataset
 through Search and verifies its placement before saving both names together
 in `settings/app`. Review reuse if an interrupted attempt already created
-the dataset. Then preview and apply the scheduled searches.
+the dataset. Then preview and apply the scheduled searches. After two
+cycles use **Check recent runs** to compare the current definitions to
+visible history. The [setup checks](sessions/2026-12-19-guided-setup.md)
+describe what job completion can establish. Verify data in Services and
+confirm alert delivery independently.
 [First-run verification](sessions/2026-12-18-event-migration.md#first-run-setup)
 covers an empty workspace and a lost response. Creating a dataset
 can incur charges. Check access for operators and readers, and review retention
