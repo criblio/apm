@@ -538,7 +538,7 @@ exports[`queries.ts — golden snapshots + invariants > alertObservations > snap
     | extend pinned=(persisted_status in ("pending", "firing", "resolving")
                       and persisted_ref_n > 0 and isnotnull(persisted_ref_errors) and persisted_ref_errors >= 0
                       and persisted_ref_errors <= persisted_ref_n)
-    | project svc, alert_id, evaluation_id, is_retry, prev_status, prev_bad, prev_good, prev_fire_count, curr_requests, curr_errors, curr_p95_us=curr_p95,
+    | project svc, alert_id, evaluation_id, is_retry, prev_status, prev_bad, prev_good, prev_fire_count, curr_requests, curr_errors, curr_p95_us=curr_p95, reference_at=toreal(baseline_at),
               prev_requests, prev_errors, prev_p95_us=prev_p95,
               prior_ref_n=iff(pinned, persisted_ref_n, 0.0),
               prior_ref_errors=iff(pinned, persisted_ref_errors, 0.0)

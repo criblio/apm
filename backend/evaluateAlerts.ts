@@ -7,7 +7,7 @@ import { getHandoffPlan, ownership, prerequisites, type SearchRow } from '../src
 import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { alertObservations } from '../src/api/queries.js';
 import { decideBatch, PreviousCycleError } from './alertBatch.js';
-import { evaluationBucket } from '../src/api/decisionPolicy.js';
+import { EARLY_MEASURE_SECONDS, evaluationBucket } from '../src/api/decisionPolicy.js';
 import { batchQuery, checkBatch } from './alertTransport.js';
 
 const root = '/api/v1/m/default_search/search/';
@@ -53,10 +53,12 @@ async function run(query: string, signal?: AbortSignal) {
 
 function inSlot(now: number, bucket: number, policy: AlertPolicy) {
   const age = now - bucket * 1000;
-  return bucket % (parseInt(policy.cadence, 10) * 60) === 0 && age >= 60_000 && age < 110_000;
+  const minimum = policy.early ? EARLY_MEASURE_SECONDS * 1000 : 60_000;
+  return bucket % (parseInt(policy.cadence, 10) * 60) === 0 && age >= minimum && age < 110_000;
 }
 
-async function evaluate(installationId: string, preview: boolean, progress: Progress, signal?: AbortSignal) {
+async function evaluate(installationId: string, action: 'preview' | 'evaluate' | 'early', progress: Progress, signal?: AbortSignal) {
+  const preview = action === 'preview';
   const client = createBackendHttpClient({ signal });
   const saved = async (id: string) => {
     const page = await client.get(savedSearchesPath(id)) as { count: number; items: SearchRow[] };
@@ -81,7 +83,18 @@ async function evaluate(installationId: string, preview: boolean, progress: Prog
   if (!policy) return { state: 'inactive' };
   const start = Date.now();
   const bucket = evaluationBucket(start);
-  if (!preview && !inSlot(start, bucket, policy)) return { state: 'outside-slot' };
+  if (!preview) {
+    // Timing is selected by the exact installed native view, never by the caller.
+    // The regular tick must not race or repeat a slow early export.
+    if (!!policy.early !== (action === 'early')) return { state: 'outside-slot' };
+    if (policy.early) {
+      const elapsed = start - bucket * 1000;
+      if (elapsed >= 60_000) return { state: 'outside-slot' };
+      const wait = EARLY_MEASURE_SECONDS * 1000 - elapsed;
+      if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    }
+    if (signal?.aborted || !inSlot(Date.now(), bucket, policy)) return { state: 'outside-slot' };
+  }
 
   // Snapshot all generated KQL synchronously. Another invocation can change
   // module stores across awaits. No app settings or request fields select KQL.
@@ -102,9 +115,11 @@ async function evaluate(installationId: string, preview: boolean, progress: Prog
   const { events, ...counts } = await measure().catch(async error => {
     // Only a completed, validated read of a previous cycle warrants a
     // second measurement. Leave time for the authority check and export.
+    const now = Date.now();
+    const wait = policy.early ? Math.max(5_000, bucket * 1000 + 60_000 - now) : 5_000;
     if (!(error instanceof PreviousCycleError) || preview || typeof setTimeout !== 'function' ||
-        Date.now() - start > 20_000 || !inSlot(Date.now() + 20_000, bucket, policy)) throw error;
-    await new Promise(resolve => setTimeout(resolve, 5_000));
+        (!policy.early && now - start > 20_000) || !inSlot(now + wait + 15_000, bucket, policy)) throw error;
+    await new Promise(resolve => setTimeout(resolve, wait));
     if (signal?.aborted || !inSlot(Date.now(), bucket, policy)) throw error;
     return measure();
   });
@@ -114,7 +129,7 @@ async function evaluate(installationId: string, preview: boolean, progress: Prog
   if (!preview) {
     progress.stage = 'recheck';
     const latest = await saved(sources.alerts);
-    if (!installedPolicy(latest, installationId) || latest.query !== current.query ||
+    if (!installedPolicy(latest, installationId) || latest.name !== current.name || latest.query !== current.query ||
         latest.description !== current.description || !inSlot(Date.now(), bucket, policy)) {
       throw Error('Authority or window changed');
     }
@@ -124,6 +139,7 @@ async function evaluate(installationId: string, preview: boolean, progress: Prog
   progress.stage = 'receipt';
   checkBatch(events, receipt);
   return { state: preview ? 'preview' : 'exported', bucket, ...counts, snapshots: events.length,
+    ...(preview && { earlySupported: typeof setTimeout === 'function' }),
     firing: events.filter(e => e.event_type === 'firing').length,
     resolved: events.filter(e => e.event_type === 'resolved').length };
 }
@@ -136,7 +152,7 @@ export async function onRequest(request: Request, { appId, installationId }: Con
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   if (appId !== 'apm' || !installationId?.trim()) return Response.json({ state: 'inactive' }, { status: 409 });
   const body = await request.json().catch(() => null);
-  if (!body || Object.keys(body).length !== 1 || !['preview', 'evaluate'].includes(body.action)) {
+  if (!body || Object.keys(body).length !== 1 || !['preview', 'evaluate', 'early'].includes(body.action)) {
     return Response.json({ state: 'invalid' }, { status: 400 });
   }
   if (busy.has(installationId)) return Response.json({ state: 'busy' }, { status: 409 });
@@ -144,8 +160,8 @@ export async function onRequest(request: Request, { appId, installationId }: Con
   const progress: Progress = { stage: 'authority' };
   try {
     const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-      ? AbortSignal.timeout(49_000) : undefined;
-    const report = await evaluate(installationId, body.action === 'preview', progress, signal);
+      ? AbortSignal.timeout(body.action === 'early' ? 104_000 : 49_000) : undefined;
+    const report = await evaluate(installationId, body.action, progress, signal);
     console.info('APM alert evaluation', JSON.stringify(report));
     return Response.json(report);
   } catch (e) {

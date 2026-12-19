@@ -817,7 +817,7 @@ export function alertObservations(): string {
   return `${serviceMeasurements()}
     ${prior}
     ${pinnedReferenceKql}
-    | project ${fields}, curr_requests, curr_errors, curr_p95_us=curr_p95,
+    | project ${fields}, curr_requests, curr_errors, curr_p95_us=curr_p95, reference_at=toreal(baseline_at),
               prev_requests, prev_errors, prev_p95_us=prev_p95,
               prior_ref_n=iff(pinned, persisted_ref_n, 0.0),
               prior_ref_errors=iff(pinned, persisted_ref_errors, 0.0)

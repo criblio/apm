@@ -1,5 +1,6 @@
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { createNodeHttpClient, isSameAsPlan, savedSearchBody, savedSearchesPath } from '@criblio/app-utils/provisioner';
+import { changeTiming, timingChanges, TimingError } from './earlyAlerts.js';
 import { alertView, desiredPolicy, verifyPublication } from '../src/api/alertAuthority.js';
 import { getHandoffPlan, ownership, type SearchRow } from '../src/api/handoffPlan.js';
 import { recentScheduledJobs } from '../src/api/handoffReadiness.js';
@@ -14,14 +15,15 @@ import { runQuery } from '../tests/helpers/apmApp.js';
 class HandoffError extends Error {}
 
 const [action, id, ...extra] = process.argv.slice(2);
-if (id !== sources.alerts || extra.length || !['--preview', '--verify', '--enable-backend', '--restore-search', '--align-publication', '--restore-jitter'].includes(action)) {
-  console.error('Specify --preview, --verify, --enable-backend, --restore-search, --align-publication or --restore-jitter and ' + sources.alerts);
+if (id !== sources.alerts || extra.length || !['--preview', '--verify', '--enable-backend', '--restore-search', '--align-publication', '--restore-jitter', '--early', '--standard'].includes(action)) {
+  console.error('Specify --preview, --verify, --enable-backend, --restore-search, --align-publication, --restore-jitter, --early or --standard and ' + sources.alerts);
   process.exit(1);
 }
 const credentials = criblCredentialsFromEnv();
 const http = await createNodeHttpClient(credentials);
 const restore = action === '--restore-search';
-const timing = action === '--align-publication' || action === '--restore-jitter';
+const detection = action === '--early' || action === '--standard';
+const timing = detection || action === '--align-publication' || action === '--restore-jitter';
 
 async function installation() {
   const app = await http.get('/apps/apm') as { items: {version: string}[] };
@@ -34,11 +36,12 @@ async function installation() {
 async function main() {
   const installationId = await installation();
   configureProvisioning(await readSettings(credentials));
-  const { backend, actions } = await planOnly(http);
+  const { backend, actions, current, plan } = await planOnly(http);
   if (actions.some(a => a.kind !== 'noop')) throw new HandoffError('Review provisioning drift before switching.');
   const policy = desiredPolicy();
   const legacy = getHandoffPlan().find(row => row.id === id)!;
-  const view = alertView(policy);
+  const view = backend ? plan.find(s => s.id === id)! : alertView(policy);
+  if (restore && backend && view.name !== alertView(policy).name) throw new HandoffError('Restore standard timing first.');
   const path = savedSearchesPath(id);
   async function verify(expectBackend: boolean) {
     const definition = expectBackend ? view : legacy;
@@ -51,7 +54,7 @@ async function main() {
   await verify(backend);
   console.log('Current authority', backend ? 'backend' : 'Search', policy.cadence);
   if (timing && (!backend || policy.cadence !== '5m')) throw new HandoffError('Require the five-minute backend publication.');
-  if (action === '--verify' || timing) {
+  if (action === '--verify' || (timing && action !== '--standard')) {
     const interval = parseInt(policy.cadence, 10) * 60_000;
     const bucket = Math.floor(Date.now() / interval) * interval;
     const last = (await recentScheduledJobs(http)).find(job => job.id.startsWith(id + '.'));
@@ -70,12 +73,12 @@ async function main() {
     console.log('Verified scheduled and durable snapshots', published.length);
     if (!timing) return;
   }
-  if (!restore && !timing) {
+  if ((!restore && !timing) || action === '--early') {
     const report = await http.post('/a/apm/endpoints/evaluateAlerts', { action: 'preview' }) as {
-      state: string; snapshots: number; services: number; operations: number; unknown: number;
+      earlySupported?: boolean; state: string; snapshots: number; services: number; operations: number; unknown: number;
     };
     if (report?.state !== 'preview' || !(report.services > 0 && report.snapshots >= report.services) ||
-        report.unknown !== 0) throw new HandoffError('Backend preview incomplete. Keep current writer.');
+        report.unknown !== 0 || (action === '--early' && !report.earlySupported)) throw new HandoffError('Backend preview incomplete. Keep current writer.');
     console.log('Preview verified', { services: report.services, operations: report.operations, snapshots: report.snapshots });
   }
   if (!timing && (action === '--preview' || backend === !restore)) return;
@@ -96,6 +99,14 @@ async function main() {
   }
   // The Leader expects a complete replacement. Retain the native owner and
   // all inventory fields. An ambiguous PATCH must be read back, never replayed.
+  if (detection) {
+    const changes = timingChanges(plan, current, policy, installationId, action === '--early');
+    await changeTiming(http, changes, installationId, bucket);
+    const after = await planOnly(http);
+    if (!after.backend || after.actions.some(a => a.kind !== 'noop')) throw new HandoffError('Check the timing change.');
+    console.log('Verified new timing. Check the next two publications.');
+    return;
+  }
   if (timing) {
     const schedule = original.schedule as Record<string, unknown>;
     const jitter = action === '--align-publication' ? 0 : undefined;
@@ -119,6 +130,6 @@ async function main() {
 }
 main().catch(error => {
   console.error('Alert handoff stopped. Verify the current definition before retrying.',
-    error instanceof HandoffError ? error.message : 'Check access and Search history.');
+    error instanceof HandoffError || error instanceof TimingError ? error.message : 'Check access and Search history.');
   process.exitCode = 1;
 });

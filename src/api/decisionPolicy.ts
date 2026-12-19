@@ -5,6 +5,9 @@ export function evaluationBucket(ms: number) {
   return Math.floor(ms / 300_000) * 300;
 }
 
+// Allow a short interval for ingestion and the three aligned input schedules.
+export const EARLY_MEASURE_SECONDS = 18;
+
 // Shared by the KQL writer and the independent TypeScript evaluation.
 export const health = {
   trafficFloor: 50, trafficRatio: 0.5, latencyRatio: 3,

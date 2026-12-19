@@ -1,6 +1,7 @@
 import { createStore } from '@criblio/app-utils/backend-state';
 import { latencyInventory } from './latencySchedules.js';
-import { decisionInputs } from './decisionInputs.js';
+import { earlyMarker } from './alertAuthority.js';
+import { decisionInputs, sources } from './decisionInputs.js';
 
 export const groups = {
   messaging: ['criblapm__sysarch_messaging_deps', 'criblapm__metric_messaging', 'criblapm__metric_msg_lat_p95'],
@@ -13,9 +14,10 @@ export function scheduleOptions(settings?: { omitMessaging?: unknown; omitCompar
 
 export const optionsStore = createStore(scheduleOptions());
 
-export function installedGroups(rows: { id: string }[]) {
+export function installedGroups(rows: { id: string; name?: string }[]) {
   const exists = (ids: string[]) => rows.some(row => ids.includes(row.id));
-  return { latency: latencyInventory(rows), messaging: exists(groups.messaging), comparison: exists(groups.comparison) };
+  const early = rows.some(row => row.id === sources.alerts && row.name === earlyMarker);
+  return { early, latency: latencyInventory(rows), messaging: exists(groups.messaging), comparison: exists(groups.comparison) };
 }
 
 // Skipping a group only affects creation. A partially installed group must

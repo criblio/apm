@@ -72,7 +72,9 @@ as regression fixtures alongside the new application.
 ### 3. Keep the alert signal credible
 
 [Earlier access to complete backend decisions](docs/sessions/2026-12-19-alert-freshness.md)
-shortens the wait in APM. Measure fault onset, decision, visibility,
+shortens the wait in APM. The [early evaluation option](docs/development.md#start-five-minute-alert-evaluation-earlier)
+moves the five-minute measurement forward when the inputs are ready.
+Measure fault onset, decision, visibility,
 notification delivery and recovery separately. Verify late inputs and
 publication timing on a ten-minute schedule before tightening that path.
 

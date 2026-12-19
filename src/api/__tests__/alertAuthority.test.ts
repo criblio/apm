@@ -9,7 +9,8 @@ import { alertObservations } from '../queries';
 import { decideBatch } from '../../../backend/alertBatch';
 import { batchQuery, checkBatch } from '../../../backend/alertTransport';
 import { onRequest } from '../../../backend/evaluateAlerts';
-import { planOnly } from '../provisioner';
+import { installedGroups } from '../scheduleOptions';
+import { panelConfig, planOnly } from '../provisioner';
 
 const bucket = 1_800_000_000;
 const policy = { dataset: 'test_inputs', cadence: '5m', lowVolume: false } as const;
@@ -122,8 +123,16 @@ describe('single-writer handoff', () => {
       expect(installedPolicy({ ...view, ...patch }, context.installationId)).toBeUndefined();
     }
     expect(() => usesBackendAlerts([{ ...view, query: 'edited' }])).toThrow();
-    for (const backend of [true, false]) {
-      const items = getProvisioningPlan().map(s => backend && s.id === view.id ? view : s);
+    const early = { ...alertView({ ...policy, early: true }), appOwner: context };
+    expect(installedPolicy(early, context.installationId)).toEqual({ ...policy, early: true });
+    expect(installedPolicy({ ...early, query: early.query + ' ' }, context.installationId)).toBeUndefined();
+    expect(() => alertView({ ...policy, cadence: '10m', early: true })).toThrow(/cadence/);
+    for (const selected of [view, early, undefined]) {
+      const backend = !!selected;
+      const items = getProvisioningPlan().map(s => selected && s.id === view.id ? selected : s);
+      const { plan } = panelConfig(true, backend, installedGroups(items));
+      expect((typeof plan === 'function' ? plan() : plan).find(s => s.id === view.id)?.name)
+        .toBe(items.find(s => s.id === view.id)?.name);
       const http = { get: async () => ({ items, count: items.length, offset: 0, totalCount: items.length }),
         del: vi.fn(), patch: vi.fn(), post: vi.fn() };
       const result = await planOnly(http);
@@ -132,10 +141,12 @@ describe('single-writer handoff', () => {
     }
   });
 
-  it('schedules one evaluation at the original offset while retaining manual comparison', () => {
+  it('offers two exclusive slots for one evaluator and keeps comparison manual', () => {
     const schedules = parse(readFileSync('config/schedules.yml', 'utf8'));
     expect(schedules.apmAlerts).toEqual({ endpoint: 'evaluateAlerts', cronSchedule: '1-59/5 * * * *',
       bodyExpression: '{ action: "evaluate" }' });
+    expect(schedules.apmAlertsEarly).toEqual({ endpoint: 'evaluateAlerts', cronSchedule: '*/5 * * * *',
+      bodyExpression: '{ action: "early" }' });
     expect(JSON.stringify(schedules)).not.toContain('compareDecisions');
   });
 });
@@ -147,7 +158,7 @@ function runtime() {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   const plan = getProvisioningPlan().map(s => ({ ...s, appOwner: context }));
   const legacy = plan.find(s => s.id === view.id)!;
-  const state = { current: view, change: false, rows: observations, refreshed: undefined as typeof observations | undefined, deny: false, lose: false };
+  const state = { current: view, change: false, rows: observations as Record<string, unknown>[], refreshed: undefined as Record<string, unknown>[] | undefined, deny: false, lose: false };
   const submitted: string[] = [];
   const http = vi.fn(async (url: string, init: RequestInit) => {
     if (url === '/api/v1/kvstore/settings/app') return Response.json({ dataset: policy.dataset });
@@ -178,7 +189,60 @@ function runtime() {
   return { state, legacy, submitted, http, invoke };
 }
 
+const earlyView = { ...alertView({ ...policy, early: true }), appOwner: context };
+const earlyQuestion = { action: 'early' };
+const earlyMeasurements = [{ ...measurement, reference_at: bucket + 3 }, op, ...markers];
+
 describe('backend execution', () => {
+  it('only uses the installed timing mode and waits for ingestion before measuring', async () => {
+    const { state, submitted, invoke } = runtime();
+    vi.setSystemTime(bucket * 1000);
+    expect(await invoke(earlyQuestion)).toEqual({ state: 'outside-slot' });
+    state.current = earlyView;
+    state.rows = earlyMeasurements;
+    expect(await invoke()).toEqual({ state: 'outside-slot' });
+    expect(submitted).toEqual([]);
+    expect(await invoke(earlyQuestion)).toMatchObject({ state: 'exported', firing: 1 });
+    expect(Date.now() - bucket * 1000).toBe(19_000);
+    vi.setSystemTime((bucket + 60) * 1000);
+    expect(await invoke()).toEqual({ state: 'outside-slot' });
+    expect(await invoke(earlyQuestion)).toEqual({ state: 'outside-slot' });
+    expect(submitted).toHaveLength(2);
+    expect(submitted[0]).toContain('reference_at=toreal(baseline_at)');
+  });
+
+  it.each(['panel', 'reference'])('waits until the normal slot when a %s is late', async late => {
+    const { state, submitted, invoke } = runtime();
+    vi.setSystemTime(bucket * 1000);
+    state.current = earlyView;
+    state.rows = [{ ...measurement, reference_at: late === 'reference' ? bucket - 240 : bucket + 5 },
+      op, markers[0], { ...markers[1], source_run: ((late === 'panel' ? bucket - 300 : bucket) * 1000) + '.old' }];
+    state.refreshed = earlyMeasurements;
+    expect(await invoke(earlyQuestion)).toMatchObject({ state: 'exported', firing: 1 });
+    expect(Date.now() - bucket * 1000).toBe(61_000);
+    expect(submitted).toHaveLength(3);
+    expect(submitted.filter(q => q.includes('| export'))).toHaveLength(1);
+  });
+
+  it('never publishes old or unverified references, or repeats an ambiguous early write', async () => {
+    const { state, submitted, invoke } = runtime();
+    state.current = earlyView;
+    for (const reference_at of [undefined, 'invalid', bucket + 111, bucket - 299]) {
+      vi.setSystemTime(bucket * 1000);
+      state.rows = [{ ...measurement, reference_at }, op, ...markers];
+      expect(await invoke(earlyQuestion)).toEqual({ state: 'unverified', stage: 'decide' });
+    }
+    expect(submitted.join(' ')).not.toContain('| export');
+    vi.setSystemTime(bucket * 1000);
+    state.rows = earlyMeasurements;
+    state.lose = true;
+    submitted.length = 0;
+    expect(await invoke(earlyQuestion)).toEqual({ state: 'unverified', stage: 'export' });
+    vi.setSystemTime((bucket + 60) * 1000);
+    expect(await invoke()).toEqual({ state: 'outside-slot' });
+    expect(submitted).toHaveLength(2);
+  });
+
   it('takes both datasets from the verified native view even on a reused worker', async () => {
     const { state, submitted, invoke, http } = runtime();
     state.current = { ...alertView({ ...policy, eventDataset: 'history' }), appOwner: context };
