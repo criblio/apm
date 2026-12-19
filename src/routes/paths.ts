@@ -18,9 +18,13 @@ export function investigationPath(sessionId?: string) {
 }
 
 // The shell synchronizes path changes, but the iframe's /app-ui/ address
-// is not the public bookmark. Only carry the install ID and session ID.
+// is not the public bookmark. Use the installation mount and the minimal app route.
 export function investigationLink(sessionId: string, base: string, origin: string) {
+  return appLink(investigationPath(sessionId), base, origin);
+}
+
+export function appLink(path: string, base: string, origin: string) {
   const install = /^\/app-ui\/([a-zA-Z0-9_-]+)\/?$/.exec(base);
   const prefix = install ? '/apps/a/' + install[1] : base.replace(/\/$/, '');
-  return new URL(prefix + investigationPath(sessionId), origin).href;
+  return new URL(prefix + path, origin).href;
 }

@@ -104,6 +104,12 @@ Open the app, go to the **Configuration** tab, and:
 3. In **Setup → Provisioning**, choose **Preview plan**. Review the searches
    and choose **Apply**. With five-minute panels and all derived metrics
    enabled, new installations plan 34 searches and 7,638 starts per day.
+   Under **Review the workload → Optional schedules**, skip messaging if
+   your services use no brokers or queues, and skip comparison diagnostics
+   if you have no alert migration to check. Skipping both brings a fresh
+   plan to 30 searches and 6,486 starts per day. You can add either
+   group later. Review owners and bindings under **Review access and
+   workspace changes** before applying.
    Upgrades retain an existing time-series cache (35 searches and 7,926
    starts). Backend work is additional. Schedules run with the browser closed.
    Operators can check the installed plan with `npm run search:load`
@@ -114,11 +120,15 @@ Open the app, go to the **Configuration** tab, and:
 ### 4. Verify the first trace
 
 1. After two cycles, select **Check recent runs** in Setup. Review any
-   drift, private jobs and failures in Search History. Then open **Services**.
+   drift, private jobs and failures in Search History. Check request samples,
+   committed alert events and incident membership independently. Confirm
+   notification delivery at the destination. Then open **Services**.
    Pick an active service and a time range with recent traffic. Open **Traces** and select a request.
 2. Check that the waterfall has the expected service, operation, duration
    and caller. Compare the same period in **Service Map**. A single-service
-   trace may have no outgoing dependency.
+   trace may have no outgoing dependency. On the active dataset choose
+   **Copy trace link** in the preview to share a three-minute window
+   with another authorized responder.
 3. If Services is empty, check the source and time range in **Trace Search**.
    If recent spans exist, check **Configuration → Setup** and Search History
    for denied, delayed or failed jobs. A blank chart during warm-up cannot

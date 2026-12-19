@@ -6,7 +6,7 @@ We have exercised two applications. The next test is whether an operator
 unfamiliar with this project can set up a third, trust the results and
 hand the evidence to a colleague.
 
-**Next product investment — guided onboarding.** Run a backend cost and
+**Next product investment — field validation of guided onboarding.** Run a backend cost and
 release-confidence track alongside it. Treat false recoveries, missing
 alerts, unauthorized access and data loss as release blockers. Keep current
 UI responsiveness as a regression check.
@@ -24,23 +24,21 @@ UI responsiveness as a regression check.
 
 ### 1. Get to a real trace without a developer
 
-The [guided setup candidate](docs/sessions/2026-12-19-guided-setup.md)
-checks a draft dataset, previews an observed trace, explains access and
-scheduled volume and checks recent runs. The operator can use these
-checks without injecting a failure or creating demo events.
+[Guided setup](docs/sessions/2026-12-19-guided-setup.md) now includes a
+local example, a draft-source preview and a time-pinned link for authorized
+responders. [Setup verification](docs/sessions/2026-12-19-setup-verification.md)
+shows the planned volume, visible owners and notification bindings, latest
+jobs, request samples, alert commits and incident memberships. An operator
+can check these without creating a failure or demo events.
 
-1. **Prove onboarding with an unfamiliar operator.** Observe where they get
-   stuck from source selection to the first service, trace and dependency.
-   Verify recovery from denied access, a missing engine and an interrupted
-   setup. Make it easy to share a time-pinned link with a second responder.
-2. **Verify outcomes after Apply.** Match successful jobs to actual metric
-   samples, fresh evaluator commits, incident membership and delivery
-   receipts. Show the last good observation and a recovery action per stage.
-   Reconstruct from workspace state on reload. Never repeat an ambiguous
-   write or take ownership based on an absent search.
-3. **Make access review actionable.** Show affected owners and bindings
-   per change. Test a restricted installer and responder before widening
-   availability. Design an optional guided demo using synthetic evidence.
+1. **Observe an unfamiliar operator** on a third independent application.
+   Measure time to first trace and where they get stuck. Test handoff to
+   a second responder and recovery from a partial install and access denial.
+2. **Verify delivery at a real destination.** The documented notification
+   API exposes configuration. An actual receipt still requires independent
+   evidence. Avoid sending synthetic notifications during setup.
+3. **Exercise real restricted roles.** Repeat the installer and responder
+   fixtures in a separate pilot with private searches and revoked grants.
 
 Proposed acceptance target for a workspace with data already flowing is a
 first verified trace in under five minutes and a clear ready or blocked
@@ -100,14 +98,14 @@ an explicitly configured SLO.
 
 ## Engineering priorities alongside onboarding
 
-1. **Bound unattended load.** At five-minute cadence new installations
-   omit an unused series cache and schedule 7,638 starts/day. Preserve the
-   [35-search plan](docs/sessions/2026-12-18-search-load.md) for upgrades
-   where present. Compare actual CPU, export completeness, bytes and
-   interactive queue delay for at least 24 hours on each workload. Check
-   external readers before offering retirement. Test optional messaging
-   and diagnostics, then test percentile consolidation in isolation.
-   Require no dropped series or change in alert and incident decisions.
+1. **Validate lower-cost schedules.** New five-minute plans range from
+   6,486 to 7,638 starts/day with metric emission enabled. Existing groups
+   stay installed. The [read-only benchmark](docs/sessions/2026-12-19-setup-verification.md#aggregation-trial)
+   matched values over one window. Prove lossless labelled metric export
+   and backfill on an isolated engine before replacing the eight writers.
+   Collect 24-hour CPU, export volume, drops and start delay on both
+   workloads. Confirm external readers before retiring an existing cache.
+   Require no change in alert or incident decisions.
 2. **Make installation and recovery repeatable.** Run clean install,
    upgrade, rollback, lost-response and uninstall checks with the same
    artifact. Verify backend identity on same-version skips, binding
