@@ -6,7 +6,7 @@ import { maxRows, sources } from '../src/api/decisionInputs.js';
 import { getHandoffPlan, ownership, prerequisites, type SearchRow } from '../src/api/handoffPlan.js';
 import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { alertObservations } from '../src/api/queries.js';
-import { decideBatch } from './alertBatch.js';
+import { decideBatch, PreviousCycleError } from './alertBatch.js';
 import { evaluationBucket } from '../src/api/decisionPolicy.js';
 import { batchQuery, checkBatch } from './alertTransport.js';
 
@@ -93,10 +93,21 @@ async function evaluate(installationId: string, preview: boolean, progress: Prog
     const expected = plan.find(s => s.id === id)!;
     if (ownership(expected, await saved(id), installationId) !== 'owned') throw Error('Input drift');
   }
-  progress.stage = 'measure';
-  const rows = await run(inputs, signal);
-  progress.stage = 'decide';
-  const { events, ...counts } = decideBatch(rows, bucket, policy, preview);
+  const measure = async () => {
+    progress.stage = 'measure';
+    const rows = await run(inputs, signal);
+    progress.stage = 'decide';
+    return decideBatch(rows, bucket, policy, preview);
+  };
+  const { events, ...counts } = await measure().catch(async error => {
+    // Only a completed, validated read of a previous cycle warrants a
+    // second measurement. Leave time for the authority check and export.
+    if (!(error instanceof PreviousCycleError) || preview || typeof setTimeout !== 'function' ||
+        Date.now() - start > 20_000 || !inSlot(Date.now() + 20_000, bucket, policy)) throw error;
+    await new Promise(resolve => setTimeout(resolve, 5_000));
+    if (signal?.aborted || !inSlot(Date.now(), bucket, policy)) throw error;
+    return measure();
+  });
   if (!events.length) return { state: counts.retries ? 'already-evaluated' : 'no-baseline', ...counts };
   progress.stage = 'serialize';
   const query = batchQuery(policy.eventDataset ?? policy.dataset, events, !preview);

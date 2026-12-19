@@ -71,6 +71,11 @@ as regression fixtures alongside the new application.
 
 ### 3. Keep the alert signal credible
 
+[Earlier access to complete backend decisions](docs/sessions/2026-12-19-alert-freshness.md)
+shortens the wait in APM. Measure fault onset, decision, visibility,
+notification delivery and recovery separately. Verify late inputs and
+publication timing on a ten-minute schedule before tightening that path.
+
 A service steady at 8% errors should remain visible without a new page.
 A sustained jump to 15% at adequate volume should open one episode.
 Track reference age, sample size, change, threshold, reason and recovery.
@@ -100,7 +105,10 @@ an explicitly configured SLO.
 
 1. **Validate lower-cost schedules.** New five-minute plans range from
    6,486 to 7,638 starts/day with metric emission enabled. Existing groups
-   stay installed. The [read-only benchmark](docs/sessions/2026-12-19-setup-verification.md#aggregation-trial)
+   stay installed. [Edge call exports](docs/sessions/2026-12-19-edge-counters.md)
+   now use a verified conditional count. Compare new and old job costs
+   separately and run `npm run search:edges` on both workloads.
+   The [read-only benchmark](docs/sessions/2026-12-19-setup-verification.md#aggregation-trial)
    matched values over one window. Prove lossless labelled metric export
    and backfill on an isolated engine before replacing the eight writers.
    Collect 24-hour CPU, export volume, drops and start delay on both
