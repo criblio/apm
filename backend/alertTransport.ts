@@ -25,7 +25,10 @@ export function batchQuery(dataset: string, events: AlertSnapshot[], write: bool
     | mv-expand entry=batch
     | project _time=now(), dataset="${target}", ${projection}`;
   if (!write) return data;
+  // Count before the anti-join. Partial visibility or a suppressed retry
+  // must never yield a smaller batch that appears complete in the UI.
   return `${data}
+    | extend snapshot_size=${events.length}
     | join kind=leftanti (
         dataset="${target}"
         | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)} and record_kind == "evaluation"

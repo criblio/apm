@@ -46,6 +46,10 @@ function snapshot(row: Row, bucket: number) {
 
 export type AlertSnapshot = NonNullable<ReturnType<typeof snapshot>>;
 
+// A well-formed previous result can still be visible while its replacement
+// finishes. It is not an independent sample for the debounce counters.
+export class PreviousCycleError extends Error {}
+
 export function decideBatch(rows: Row[], bucket: number, { lowVolume, cadence }: AlertPolicy, preview = false) {
   if (!rows.length || rows.length > maxRows) throw Error('Missing or truncated observations');
   const required = ['criblapm__home_service_summary', 'criblapm__svc_operations'];
@@ -53,11 +57,13 @@ export function decideBatch(rows: Row[], bucket: number, { lowVolume, cadence }:
   const seen = new Set<unknown>();
   const events: AlertSnapshot[] = [];
   let services = 0, retries = 0, unknown = 0;
+  let previousCycle = false;
   for (const row of rows) {
     if (typeof row.source_job === 'string') {
       const run = typeof row.source_run === 'string' && runStartedMs(row.source_run);
       if (!inputs.delete(row.source_job) || !run || run > (bucket + 120) * 1000 ||
           run < (bucket - parseInt(cadence, 10) * 60) * 1000) throw Error('Stale upstream data');
+      if (run < bucket * 1000) previousCycle = true;
       continue;
     }
     if (row.evaluation_id !== 'criblapm-eval:' + bucket || row.low_volume !== lowVolume ||
@@ -72,6 +78,10 @@ export function decideBatch(rows: Row[], bucket: number, { lowVolume, cadence }:
     if (event && (!row.is_retry || preview)) events.push(event);
   }
   if (!services || inputs.size) throw Error('Missing upstream measurements');
+  // The 10m schedule may legitimately start its inputs two minutes late,
+  // beyond the writer slot. Retain its original age bound until that
+  // schedule has a separate, validated timing contract.
+  if (cadence === '5m' && previousCycle && !preview && !retries) throw new PreviousCycleError('Waiting for current measurements');
   // Never publish a second, disjoint fragment of a partially visible commit.
   return { services, operations: rows.length - services - required.length, retries, unknown, events: retries && !preview ? [] : events };
 }

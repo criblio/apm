@@ -80,11 +80,15 @@ describe('alert decisions before persistence', () => {
         .map(fields => [{ ...measurement, ...fields }, ...markers])]) {
       expect(() => decideBatch(rows, bucket, policy)).toThrow();
     }
+    const delayed = [measurement, { ...markers[0], source_run: (bucket - 280) * 1000 + '.last' }, markers[1]];
+    expect(decideBatch(delayed, bucket, policy, true).events).toHaveLength(1);
+    expect(decideBatch(delayed, bucket, { ...policy, cadence: '10m' }).events).toHaveLength(1);
     expect(decideBatch([measurement, { ...op, is_retry: true }, ...markers], bucket, policy).events).toEqual([]);
   });
 
   it('requires a full, typed receipt and bounds all telemetry in a single data literal', () => {
     const query = batchQuery(policy.dataset, batch.events, true);
+    expect(query).toContain('extend snapshot_size=1');
     expect(query).toContain('join kind=leftanti');
     expect(query).toContain('| export tee=true to search "test_inputs"');
     expect(batchQuery(policy.dataset, batch.events, false)).not.toContain('export');
@@ -141,7 +145,7 @@ function runtime() {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   const plan = getProvisioningPlan().map(s => ({ ...s, appOwner: context }));
   const legacy = plan.find(s => s.id === view.id)!;
-  const state = { current: view, change: false, rows: observations, deny: false, lose: false };
+  const state = { current: view, change: false, rows: observations, refreshed: undefined as typeof observations | undefined, deny: false, lose: false };
   const submitted: string[] = [];
   const http = vi.fn(async (url: string, init: RequestInit) => {
     if (url === '/api/v1/kvstore/settings/app') return Response.json({ dataset: policy.dataset });
@@ -158,7 +162,7 @@ function runtime() {
       return Response.json({ items: [{ id: '123.' + submitted.length }] });
     }
     if (!url.endsWith('/query?jobId=123.' + submitted.length + '&offset=0&limit=1001')) throw Error('Path');
-    const rows = submitted.at(-1)?.includes('source_run=') ? state.rows : batch.events;
+    const rows = submitted.at(-1)?.includes('source_run=') ? (submitted.length > 1 && state.refreshed || state.rows) : batch.events;
     return new Response([{ job: { id: '123.' + submitted.length, query: submitted.at(-1), status: 'completed' },
       offset: 0, isFinished: true, totalEventCount: rows.length, persistedEventCount: rows.length },
     ...rows].map(v => JSON.stringify(v)).join('\n'));
@@ -212,6 +216,27 @@ describe('backend execution', () => {
     state.rows = [{ ...measurement, is_retry: true }, ...markers];
     expect(await invoke()).toMatchObject({ state: 'already-evaluated' });
     expect(submitted.filter(q => q.includes('| export'))).toHaveLength(1);
+  });
+
+  it('waits once for a delayed panel and only commits the fresh sample', async () => {
+    const { state, submitted, invoke } = runtime();
+    state.rows = [{ ...measurement, curr_errors: 0 }, markers[0], { ...markers[1], source_run: (bucket - 280) * 1000 + '.last' }];
+    state.refreshed = observations;
+    expect(await invoke()).toMatchObject({ state: 'exported', firing: 1 });
+    expect(submitted).toHaveLength(3);
+    expect(submitted[0]).toBe(submitted[1]);
+    expect(submitted.filter(q => q.includes('| export'))).toHaveLength(1);
+  });
+
+  it('does not advance the debounce twice on the same sample or retry missing inputs', async () => {
+    const { state, submitted, invoke } = runtime();
+    state.rows = [measurement, { ...markers[0], source_run: (bucket - 281) * 1000 + '.last' }, markers[1]];
+    expect(await invoke()).toEqual({ state: 'unverified', stage: 'decide' });
+    expect(submitted).toHaveLength(2);
+    state.rows = state.rows.slice(0, 2);
+    expect(await invoke()).toEqual({ state: 'unverified', stage: 'decide' });
+    expect(submitted).toHaveLength(3);
+    expect(submitted.join(' ')).not.toContain('| export');
   });
 
   it('does not resubmit a denied or ambiguous job', async () => {

@@ -1,6 +1,7 @@
 import { latestRunRows, readVtResults, runStartedMs } from '@criblio/app-utils/vt-results';
 import { getSearchCadence } from '@criblio/app-utils/cadence';
-import { kqlStringLiteral } from './kqlSafety';
+import { alertReadPlan, newestAlertRows } from './alertFreshness';
+import { eventDatasetStore } from './eventDataset';
 import { runQuery } from './cribl';
 import { groupSlowTraceClasses, groupErrorClasses } from './search';
 import { applyFilterRulesToRaw, DEFAULT_FILTER_RULES } from './errorFilter';
@@ -76,12 +77,20 @@ function newestSample(groups: Iterable<Record<string, unknown>[]>) {
 
 // A dashboard's selected lookback must not replace the scheduled alert's
 // pinned baseline. Read just the latest evaluator run on every time range.
-async function latestAlerts(filter = '') {
+async function latestAlerts(service?: string) {
   const cap = 10_000;
-  const rows = await runQuery('dataset="$vt_results" | where jobName == "criblapm__home_alerts"' + filter,
-    '-1h', 'now', cap);
+  const plan = alertReadPlan(Date.now(), parseInt(getSearchCadence(), 10), eventDatasetStore.get(), service);
+  let rows;
+  try {
+    rows = await runQuery(plan.query, '-1h', 'now', cap);
+  } catch (error) {
+    // Readers with only cached-result access can still see the scheduled
+    // snapshot. Never retry a canceled, timed-out or ambiguous request.
+    if (plan.query === plan.cache || !(error instanceof Error) || !/\b403\b|forbidden|access denied/i.test(error.message)) throw error;
+    rows = await runQuery(plan.cache, '-1h', 'now', cap);
+  }
   if (rows.length >= cap) throw Error('The alert snapshot reached the row limit. Check the saved search.');
-  const latest = latestRunRows(rows);
+  const latest = newestAlertRows(rows, plan.bucket, service);
   const at = runStartedMs(latest[0]?.jobId);
   // Faster schedules still commit at most one event per five-minute bucket.
   const cadenceMinutes = Math.max(5, parseInt(getSearchCadence(), 10));
@@ -96,7 +105,7 @@ export async function listCurrentAlerts() {
 }
 
 export async function serviceAlertStatus(service: string) {
-  const rows = await latestAlerts(' and svc == ' + kqlStringLiteral(service) + ' | project alert_status, jobId');
+  const rows = await latestAlerts(service);
   // All operations and the service share an evaluation timestamp. A limit
   // of one arbitrarily hid a firing operation behind a healthy service.
   const priority = ['firing', 'pending', 'resolving', 'ok'] as const;
