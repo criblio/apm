@@ -1366,7 +1366,7 @@ exports[`queries.ts — golden snapshots + invariants > metricDurationExportSamp
 
 exports[`queries.ts — golden snapshots + invariants > metricEdgeCallsExport > snapshot stable 1`] = `
 "dataset="otel" | where isnotnull(end_time_unix_nano)
-    | extend svc=tostring(resource.attributes['service.name']),
+    | extend _time=bin(_time, 1m), svc=tostring(resource.attributes['service.name']),
             parent_sid=tostring(parent_span_id),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             outcome=iff(tostring(status.code)=="2", "error", "ok")
@@ -1380,8 +1380,7 @@ exports[`queries.ts — golden snapshots + invariants > metricEdgeCallsExport > 
         | project trace_id, psid, psvc
       ) on trace_id, $left.parent_sid == $right.psid
     | where svc != psvc
-    | summarize value=count() by bin(_time, 1m), parent=psvc, child=svc, outcome
-    | project-rename _time=bin_time_1m
+    | summarize value=count() by _time, parent=psvc, child=svc, outcome
     | extend name="criblapm_edge_calls_total"
     | export to metrics type=counter timeField=_time nameField=name valueField=value labelFields=[parent, child, outcome]"
 `;
@@ -1710,6 +1709,17 @@ exports[`queries.ts — golden snapshots + invariants > prevWindowSummary > snap
     | export mode=overwrite
              description="Cribl APM - previous window service summary"
              to lookup criblapm_alert_prev"
+`;
+
+exports[`queries.ts — golden snapshots + invariants > previewActivity > snapshot stable 1`] = `"dataset="sample" | project _time | limit 1"`;
+
+exports[`queries.ts — golden snapshots + invariants > previewSpans > snapshot stable 1`] = `
+"dataset="sample"
+    | where isnotnull(start_time_unix_nano) or isnotnull(end_time_unix_nano)
+    | project _time, trace_id, span_id, parent_span_id, name, kind,
+              start_time_unix_nano, end_time_unix_nano,
+              status_code=tostring(status.code), service_name=tostring(resource.attributes['service.name'])
+    | sort by _time desc | limit 100"
 `;
 
 exports[`queries.ts — golden snapshots + invariants > rawRecentErrorSpans > snapshot stable 1`] = `

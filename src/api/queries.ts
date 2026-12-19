@@ -403,6 +403,20 @@ const waterfallFields = (opts?: QueryOpts) => `trace_id, span_id, parent_span_id
               start_time_unix_nano, end_time_unix_nano,
               status_code=${statusCodeExpr(opts)}, service_name=${svcExpr(opts)}`;
 
+// Setup can inspect an unsaved source. Never change the active dataset
+// or project arbitrary resource attributes into the preview.
+export const previewLimit = 100;
+export function previewSpans(dataset: string) {
+  return `dataset="${kqlDatasetId(dataset)}"
+    | where isnotnull(start_time_unix_nano) or isnotnull(end_time_unix_nano)
+    | project _time, ${waterfallFields()}
+    | sort by _time desc | limit ${previewLimit}`;
+}
+
+export function previewActivity(dataset: string) {
+  return `dataset="${kqlDatasetId(dataset)}" | project _time | limit 1`;
+}
+
 /** This one fixed template is the only larger job the service review can
  * request. The reviewer binds both placeholders from completed Search rows. */
 export function reviewTraceTemplate(dataset: string) {
@@ -2531,7 +2545,7 @@ export function metricDurationExport(opts?: { sampleRate?: number }): string {
  */
 export function metricEdgeCallsExport(): string {
   return `${spansBase()}
-    | extend svc=tostring(resource.attributes['service.name']),
+    | extend _time=bin(_time, 1m), svc=tostring(resource.attributes['service.name']),
             parent_sid=tostring(parent_span_id),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             outcome=iff(tostring(status.code)=="2", "error", "ok")
@@ -2545,8 +2559,7 @@ export function metricEdgeCallsExport(): string {
         | project trace_id, psid, psvc
       ) on trace_id, $left.parent_sid == $right.psid
     | where svc != psvc
-    | summarize value=count() by bin(_time, 1m), parent=psvc, child=svc, outcome
-    | project-rename _time=bin_time_1m
+    | summarize value=count() by _time, parent=psvc, child=svc, outcome
     | extend name="${METRIC_EDGE_CALLS_TOTAL}"
     | export to metrics type=counter timeField=_time nameField=name valueField=value labelFields=[parent, child, outcome]`;
 }
