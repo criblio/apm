@@ -50,7 +50,7 @@ export type AlertSnapshot = NonNullable<ReturnType<typeof snapshot>>;
 // finishes. It is not an independent sample for the debounce counters.
 export class PreviousCycleError extends Error {}
 
-export function decideBatch(rows: Row[], bucket: number, { lowVolume, cadence }: AlertPolicy, preview = false) {
+export function decideBatch(rows: Row[], bucket: number, { lowVolume, cadence, early }: AlertPolicy, preview = false) {
   if (!rows.length || rows.length > maxRows) throw Error('Missing or truncated observations');
   const required = ['criblapm__home_service_summary', 'criblapm__svc_operations'];
   const inputs = new Set(required);
@@ -72,6 +72,13 @@ export function decideBatch(rows: Row[], bucket: number, { lowVolume, cadence }:
     const event = snapshot(row, bucket);
     if (row.alert_id === 'auto:health:' + row.svc) {
       services++;
+      // The lookup can still contain the previous run after both panels
+      // finish. A pinned reference does not certify a fresh lookup.
+      if (early && !preview && Number(row.prev_requests) > 0) {
+        const stamp = Number(row.reference_at);
+        if (!Number.isFinite(stamp) || stamp <= 0 || stamp > bucket + 110) throw Error('Invalid reference time');
+        if (stamp < bucket) previousCycle = true;
+      }
       if (!event || event.signal_type === 'unknown') unknown++;
     }
     if (row.is_retry) retries++;

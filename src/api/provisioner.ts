@@ -55,7 +55,7 @@ export const legacySeries = 'criblapm__home_service_time_series';
 export function planForInventory(definitions: ReturnType<typeof getProvisioningPlan>, keepSeries: boolean,
   policy?: ReturnType<typeof desiredPolicy>, installed = installedGroups([]), split = splitLatencySchedules()) {
   return selectLatencySchedules(definitions, split, installed.latency).filter(row => (keepSeries || row.id !== legacySeries) && includeSchedule(row.id, installed))
-    .map(row => policy && row.id === sources.alerts ? alertView(policy) : row);
+    .map(row => policy && row.id === sources.alerts ? alertView(installed.early ? { ...policy, early: true } : policy) : row);
 }
 
 export function panelConfig(keepSeries: boolean, backend: boolean, installed = installedGroups([])): ProvisionerConfig {

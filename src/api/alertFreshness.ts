@@ -1,13 +1,13 @@
 import { latestRunRows, runStartedMs } from '@criblio/app-utils/vt-results';
 import { publicationQuery } from './alertAuthority';
-import { evaluationBucket } from './decisionPolicy';
+import { EARLY_MEASURE_SECONDS, evaluationBucket } from './decisionPolicy';
 import { maxRows } from './decisionInputs';
 import { kqlStringLiteral } from './kqlSafety';
 
 type Row = Record<string, unknown>;
 const fields = 'alert_status, svc, alert_id, curr_requests, curr_errors, curr_error_rate, prev_requests, prev_errors, prev_error_rate, signal_type, is_bad, is_persistent, consecutive_bad, consecutive_good, fire_count, transitioned_to, event_type, evaluation_id, event_id, snapshot_size';
 
-// Only bridge the interval between a backend commit at +1 and the
+// Only bridge the interval between a possible early commit and the
 // scheduled publication at +2 (plus the scheduler's usual jitter).
 // No polling, extra job or raw telemetry scan on the normal path.
 export function alertReadPlan(now: number, cadence: number, events?: string, service?: string) {
@@ -19,7 +19,7 @@ export function alertReadPlan(now: number, cadence: number, events?: string, ser
     (scoped ? ' | project alert_status, jobId' : '');
   // Allow the scheduled read its regular 20% jitter plus one refresh.
   const cutoff = 120 + 0.2 * cadence * 60 + 30;
-  if (!events || ![5, 10].includes(cadence) || bucket % (60 * cadence) || age < 60 || age >= cutoff) {
+  if (!events || ![5, 10].includes(cadence) || bucket % (60 * cadence) || age < (cadence === 5 ? EARLY_MEASURE_SECONDS : 60) || age >= cutoff) {
     return { query: cache, cache };
   }
   // Keep the entire candidate batch even for a single badge. Filtering by

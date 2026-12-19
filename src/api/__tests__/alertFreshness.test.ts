@@ -36,9 +36,10 @@ describe('alert visibility before publication', () => {
     expect(plan.query).toContain('evaluation_id == "' + evaluation + '"');
     expect(plan.query).toContain('isnull(is_canary)');
     expect(plan.query).not.toMatch(/\|\s*export/);
+    expect(alertReadPlan(at(18), 5, 'history').bucket).toBe(bucket);
     expect(alertReadPlan(at(179), 10, 'history').bucket).toBe(bucket);
     for (const cached of [
-      alertReadPlan(at(59), 5, 'history'), alertReadPlan(at(210), 5, 'history'), alertReadPlan(at(270), 10, 'history'),
+      alertReadPlan(at(17), 5, 'history'), alertReadPlan(at(59), 10, 'history'), alertReadPlan(at(210), 5, 'history'), alertReadPlan(at(270), 10, 'history'),
       alertReadPlan(at(65), 5), alertReadPlan(at(65), 1, 'history'),
       alertReadPlan(at(365), 10, 'history'),
     ]) expect(cached.query).toBe(cached.cache);

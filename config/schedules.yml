@@ -4,6 +4,12 @@ apmLifecycle:
   cronSchedule: '*/15 * * * *'
 # The exact app-owned read-only view gates evaluation. Legacy installations
 # keep the scheduled Search writer. compareDecisions stays manual.
+# Only the installed view's exact timing mode can select one of these slots.
+# The other invocation returns after the authority read, before starting any job.
+apmAlertsEarly:
+  endpoint: evaluateAlerts
+  cronSchedule: '*/5 * * * *'
+  bodyExpression: '{ action: "early" }'
 apmAlerts:
   endpoint: evaluateAlerts
   cronSchedule: '1-59/5 * * * *'

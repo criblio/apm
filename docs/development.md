@@ -387,6 +387,60 @@ Use `--restore-jitter` with the same ID to return to workspace defaults.
 Recheck jitter after replacing the view. Neither action changes the
 evaluator, its debounce thresholds or any destination.
 
+### Start five-minute alert evaluation earlier
+
+After transferring authority, operators can advance the backend measurement
+from second 60 to second 18. The five-minute cadence, rolling 15-minute
+window, two bad samples to fire, three good samples to clear, minute-two
+publication and minute-three incident grouping stay in place. A fault near
+the end of the old window can first appear in the next measurement.
+Measure decision time separately from time to notify.
+
+1. Use the installed version of the CLI. Require a clean provisioning
+   preview and no notification bindings on any of the four searches
+   below. Record their current definitions. The three inputs must use
+   workspace jitter. Check available Search capacity near the boundary.
+2. With operator approval, run between seconds 150 and 270 of a settled
+   five-minute interval. Avoid simultaneous deployments and configuration
+   changes.
+
+   ```sh
+   npm run provision:alerts -- --early criblapm__home_alerts
+   ```
+
+   The CLI verifies the publication, runs a backend preview and sets
+   `schedule.jitterPercent` to 4 on `criblapm__home_service_summary`,
+   `criblapm__svc_operations` and `criblapm__home_alerts_prev`. This spreads
+   starts over 12 seconds. It then updates the name of the app-owned
+   `criblapm__home_alerts` view to select the earlier slot. All four
+   queries and owners stay unchanged. A normal upgrade preserves timing.
+3. Verify each of the next two completed publications.
+
+   ```sh
+   npm run provision:alerts -- --verify criblapm__home_alerts
+   ```
+
+   The evaluator receives two scheduled calls per five minutes. The
+   unselected call reads the native view and exits without submitting a
+   job. One measurement and one batch job remain the normal workload.
+   If an early read sees a prior input or reference it waits until at
+   least second 60 for one more measurement. Stale results, incomplete
+   jobs and an uncertain export cannot trigger another write. Check for
+   missing cycles and inspect the backend log if a check fails.
+4. Restore standard timing before changing cadence, switching back to
+   Search or downgrading. Use the same quiet interval.
+
+   ```sh
+   npm run provision:alerts -- --standard criblapm__home_alerts
+   ```
+
+   Restoration changes the view name first, then restores workspace
+   jitter on the three inputs. If either operation stops partway through,
+   check the actual definitions and owners before taking another action.
+   Never replay an uncertain PATCH. With a standard view and only some
+   inputs changed, restore only those inputs to their recorded defaults
+   under operator approval. Recheck provisioning and the next publication.
+
 ## Group latency schedules
 
 New installations use one scan for each of service latency and operation

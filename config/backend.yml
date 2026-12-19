@@ -8,7 +8,7 @@ endpoints:
     description: Compare scheduled alert and incident decisions with TypeScript, reporting counts only.
   - name: evaluateAlerts
     script: backend/evaluateAlerts.ts
-    timeout: 55
+    timeout: 110
     description: Evaluate service and operation alerts after the operator transfers authority.
   - name: searchHandoff
     script: backend/searchHandoff.ts

@@ -8,10 +8,11 @@ import { getEventDataset } from './eventDataset.js';
 import { getLowVolumeMode } from './lowVolumeMode.js';
 
 const marker = 'Cribl APM - backend alert results';
+export const earlyMarker = marker + ' - early evaluation';
 type Definition = SavedSearchRow & {
   appOwner?: { appId: string; installationId: string }; isPrivate?: boolean;
 };
-export type AlertPolicy = { dataset: string; eventDataset?: string; cadence: '5m' | '10m'; lowVolume: boolean };
+export type AlertPolicy = { dataset: string; eventDataset?: string; cadence: '5m' | '10m'; lowVolume: boolean; early?: true };
 
 export function desiredPolicy(): AlertPolicy {
   const cadence = getSearchCadence();
@@ -34,10 +35,11 @@ export function publicationQuery(dataset: string, bucket?: number) {
 
 /** The old writer ID is also the UI and incident pipeline's public result
  * contract. One minute after evaluation, expose only this bucket's commits. */
-export function alertView({ dataset, eventDataset, cadence, lowVolume }: AlertPolicy): ProvisionedSearch {
+export function alertView({ dataset, eventDataset, cadence, lowVolume, early }: AlertPolicy): ProvisionedSearch {
+  if (early && cadence !== '5m') throw Error('Restore standard evaluation before changing the alert cadence.');
   const source = eventDataset ? ', telemetry=' + kqlDatasetId(dataset) : '';
   return {
-    id: sources.alerts, name: marker,
+    id: sources.alerts, name: early ? earlyMarker : marker,
     description: 'Cribl APM: read-only backend alert snapshots (' + cadence + ', lowVolume=' + lowVolume + source + ').',
     query: publicationQuery(eventDataset ?? dataset),
     earliest: '-5m', latest: 'now', sampleRate: 1,
@@ -54,9 +56,11 @@ export function installedPolicy(row: Definition, installationId: string): AlertP
   if (!target || telemetry === target || row.id !== sources.alerts || !installationId?.trim() ||
       (row.isPrivate !== undefined && row.isPrivate !== true) ||
       row.appOwner?.appId !== 'apm' || row.appOwner.installationId !== installationId) return;
+  const early = row.name === earlyMarker;
   for (const cadence of ['5m', '10m'] as const) {
+    if (early && cadence !== '5m') continue;
     for (const lowVolume of [true, false]) {
-      const policy = { dataset: telemetry ?? target, ...(telemetry && { eventDataset: target }), cadence, lowVolume };
+      const policy: AlertPolicy = { ...(early && { early: true }), dataset: telemetry ?? target, ...(telemetry && { eventDataset: target }), cadence, lowVolume };
       if (isSameAsPlan(alertView(policy), row)) return policy;
     }
   }
@@ -66,7 +70,7 @@ export function installedPolicy(row: Definition, installationId: string): AlertP
  * A drifted view requires operator review, never an automatic rollback. */
 export function usesBackendAlerts(rows: Definition[]) {
   const row = rows.find(s => s.id === sources.alerts);
-  if (!row || (row.name !== marker && !row.description?.startsWith('Cribl APM: read-only backend alert'))) return false;
+  if (!row || (row.name !== marker && row.name !== earlyMarker && !row.description?.startsWith('Cribl APM: read-only backend alert'))) return false;
   if (!installedPolicy(row, row.appOwner?.installationId ?? '')) {
     throw Error('Review the backend alert results search and its owner before provisioning.');
   }
