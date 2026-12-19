@@ -20,7 +20,7 @@ function client(items: unknown[]) {
 it('reduces only the requested groups, preserves partially installed groups and resets between installations', async () => {
   configureProvisioning({ omitMessaging: true, omitComparison: true });
   const preview = await planOnly(client([]));
-  expect(workload(preview)).toMatchObject({ starts: 6486, count: 30, metrics: 10 });
+  expect(workload(preview)).toMatchObject({ starts: 5334, count: 26, metrics: 6 });
   const full = getProvisioningPlan().filter(row => row.id !== legacySeries);
   expect(preview.plan).toEqual(full.filter(row => !Object.values(groups).flat().includes(row.id)));
   expect(await plannedEmitters(client([]))).toHaveLength(10);

@@ -1,4 +1,5 @@
 import { createStore } from '@criblio/app-utils/backend-state';
+import { latencyInventory } from './latencySchedules.js';
 import { decisionInputs } from './decisionInputs.js';
 
 export const groups = {
@@ -14,7 +15,7 @@ export const optionsStore = createStore(scheduleOptions());
 
 export function installedGroups(rows: { id: string }[]) {
   const exists = (ids: string[]) => rows.some(row => ids.includes(row.id));
-  return { messaging: exists(groups.messaging), comparison: exists(groups.comparison) };
+  return { latency: latencyInventory(rows), messaging: exists(groups.messaging), comparison: exists(groups.comparison) };
 }
 
 // Skipping a group only affects creation. A partially installed group must

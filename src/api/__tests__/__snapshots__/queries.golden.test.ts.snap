@@ -1443,6 +1443,41 @@ exports[`queries.ts — golden snapshots + invariants > metricLatencyPercentileE
     | export to metrics type=gauge timeField=_time nameField=name valueField=value labelFields=[svc, quantile]"
 `;
 
+exports[`queries.ts — golden snapshots + invariants > metricLatencyPercentileExport grouped > snapshot stable 1`] = `
+"dataset="otel" | where isnotnull(end_time_unix_nano)
+    | extend svc=tostring(resource.attributes['service.name']),
+            dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
+            dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0
+    | where isnotempty(svc) and dur_ms >= 0
+    | where tolower(tostring(kind)) in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")
+    | where dur_us < 30000000
+    | summarize p50=percentile(dur_ms, 50), p95=percentile(dur_ms, 95), p99=percentile(dur_ms, 99) by bin(_time, 1m), svc
+    | project-rename _time=bin_time_1m
+    | extend name="criblapm_request_latency_ms"
+    | extend quantile=parse_json('["p50","p95","p99"]')
+    | mv-expand quantile
+    | extend value=iff(quantile=="p50", p50, iff(quantile=="p95", p95, p99))
+    | export to metrics type=gauge timeField=_time nameField=name valueField=value labelFields=[svc, quantile]"
+`;
+
+exports[`queries.ts — golden snapshots + invariants > metricLatencyPercentileExport grouped op > snapshot stable 1`] = `
+"dataset="otel" | where isnotnull(end_time_unix_nano)
+    | extend svc=tostring(resource.attributes['service.name']),
+            operation=tostring(name),
+            dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
+            dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0
+    | where isnotempty(svc) and dur_ms >= 0
+    | where tolower(tostring(kind)) in ("2", "5", "server", "consumer", "span_kind_server", "span_kind_consumer")
+    | where dur_us < 30000000
+    | summarize p50=percentile(dur_ms, 50), p95=percentile(dur_ms, 95), p99=percentile(dur_ms, 99) by bin(_time, 1m), svc, operation
+    | project-rename _time=bin_time_1m
+    | extend name="criblapm_op_latency_ms"
+    | extend quantile=parse_json('["p50","p95","p99"]')
+    | mv-expand quantile
+    | extend value=iff(quantile=="p50", p50, iff(quantile=="p95", p95, p99))
+    | export to metrics type=gauge timeField=_time nameField=name valueField=value labelFields=[svc, operation, quantile]"
+`;
+
 exports[`queries.ts — golden snapshots + invariants > metricLatencyPercentileExport op > snapshot stable 1`] = `
 "dataset="otel" | where isnotnull(end_time_unix_nano)
     | extend svc=tostring(resource.attributes['service.name']),

@@ -80,6 +80,10 @@ type Row = Record<string, unknown>;
 export function verifyPublication(published: Row[], durable: Row[], bucket: number) {
   const evaluation = 'criblapm-eval:' + bucket;
   const stored = new Map(durable.map(row => [row.event_id, row]));
+  if (durable.some(r => r.snapshot_size != null) &&
+      (durable.some(r => Number(r.snapshot_size) !== stored.size) || published.some(r => Number(r.snapshot_size) !== stored.size))) {
+    throw Error('Incomplete sized alert publication.');
+  }
   if (!published.length || published.length > maxRows || stored.size !== durable.length ||
       published.length !== stored.size) throw Error('Empty, incomplete or duplicate alert publication.');
   for (const row of published) {

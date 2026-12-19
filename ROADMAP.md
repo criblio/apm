@@ -104,13 +104,14 @@ an explicitly configured SLO.
 ## Engineering priorities alongside onboarding
 
 1. **Validate lower-cost schedules.** New five-minute plans range from
-   6,486 to 7,638 starts/day with metric emission enabled. Existing groups
+   5,334 to 6,486 starts/day with metric emission enabled. Existing groups
    stay installed. [Edge call exports](docs/sessions/2026-12-19-edge-counters.md)
    now use a verified conditional count. Compare new and old job costs
    separately and run `npm run search:edges` on both workloads.
-   The [read-only benchmark](docs/sessions/2026-12-19-setup-verification.md#aggregation-trial)
-   matched values over one window. Prove lossless labelled metric export
-   and backfill on an isolated engine before replacing the eight writers.
+   [Grouped latency schedules](docs/development.md#group-latency-schedules)
+   reduce six schedules to two. Verify selective repair and high-cardinality
+   workloads on a second engine. Keep the two edge writers separate until
+   one pass can preserve both count and latency semantics.
    Collect 24-hour CPU, export volume, drops and start delay on both
    workloads. Confirm external readers before retiring an existing cache.
    Require no change in alert or incident decisions.

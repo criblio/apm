@@ -14,8 +14,8 @@ describe('scheduled load audit', () => {
     configureProvisioning({ searchCadence: '5m', metricsEmit: true });
     const plan = getProvisioningPlan();
     const report = searchLoadReport(plan, []);
-    expect(report.scheduledStartsPerDay).toBe(7926);
-    expect(report.rows.filter(row => row.startsPerDay === 288)).toHaveLength(27);
+    expect(report.scheduledStartsPerDay).toBe(6774);
+    expect(report.rows.filter(row => row.startsPerDay === 288)).toHaveLength(23);
     expect(report.rows.every(row => row.medianCpuSec === null)).toBe(true);
   });
 

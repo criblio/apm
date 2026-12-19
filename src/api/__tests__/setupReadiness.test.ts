@@ -19,7 +19,7 @@ it.each([true, false])('preserves existing caches while omitting the old produce
   const next = await planOnly(inventory([]));
   expect(next.plan).toEqual(full.filter(row => row.id !== legacySeries));
   expect(next.actions.every(action => action.kind === 'create')).toBe(true);
-  if (metricsEmit) expect(searchLoadReport(next.plan, []).scheduledStartsPerDay).toBe(7638);
+  if (metricsEmit) expect(searchLoadReport(next.plan, []).scheduledStartsPerDay).toBe(6486);
   for (const rows of [full, next.plan]) {
     const http = inventory(rows);
     const plan = await planOnly(http);
@@ -42,7 +42,7 @@ it('never treats an old, failing, ambiguous, stale or unverified job as readines
   const job = { id: want.id + '.job', status: 'completed', query: want.query, timeCreated: now - 30000, timeCompleted: now - 100 };
   const latest = (jobs: typeof job[]) => runChecks(preview, jobs, now).find(row => row.id === want.id);
   expect(latest([job])?.ok).toBe(true);
-  expect(runChecks(preview, [job], now)).toHaveLength(19);
+  expect(runChecks(preview, [job], now)).toHaveLength(15);
   expect(latest([job, job])?.ok).toBe(false);
   for (const update of [{ query: 'old' }, { id: want.id + '_other.job' }, { timeCreated: now - 600001 },
     { timeCompleted: now + 70000 }, { status: 'running' }, { status: 'canceled' }, { status: 'failed' }]) {

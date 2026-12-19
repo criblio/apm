@@ -35,7 +35,7 @@ for (const theme of ['light', 'dark'] as const) {
     });
     await page.goto('/services');
     if (theme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
-    const banner = page.getByText(/Review 5 scheduled searches/);
+    const banner = page.getByText(/Review 3 scheduled searches/);
     for (const text of ['otel_lake', 'service latency', 'service dependencies', 'status mix']) {
       await expect(banner).toContainText(text);
     }

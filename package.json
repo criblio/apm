@@ -1,7 +1,7 @@
 {
   "name": "apm",
   "private": true,
-  "version": "0.22.4",
+  "version": "0.22.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,11 +16,13 @@
     "inspect:pack": "cribl-app-inspect --require-empty-proxies --only-grants 'GET+POST:/m/default_search/search/saved,GET:/m/default_search/search/saved/*,GET:/m/default_search/search/datasets/*,GET:/m/default_search/search/query,GET:/m/default_search/search/srr/exportToSearchEngine,GET:/m/default_search/search/srr/exportToLookup,POST:/m/default_search/search/jobs'",
     "deploy": "cribl-app-deploy --require-empty-proxies --only-grants 'GET+POST:/m/default_search/search/saved,GET:/m/default_search/search/saved/*,GET:/m/default_search/search/datasets/*,GET:/m/default_search/search/query,GET:/m/default_search/search/srr/exportToSearchEngine,GET:/m/default_search/search/srr/exportToLookup,POST:/m/default_search/search/jobs'",
     "provision": "tsx scripts/provision.ts",
+    "search:latency": "node --env-file-if-exists=.env --import tsx scripts/checkLatency.ts",
     "search:edges": "node --env-file-if-exists=.env --import tsx scripts/checkEdgeCounters.ts",
     "search:load": "node --env-file-if-exists=.env --import tsx scripts/searchLoad.ts",
     "provision:ownership": "node --env-file-if-exists=.env --import tsx scripts/reviewOwnership.ts",
     "provision:migrate": "node --env-file-if-exists=.env --import tsx scripts/migrateSearch.ts",
     "provision:events": "node --env-file-if-exists=.env --import tsx scripts/eventStorage.ts",
+    "provision:latency": "node --env-file-if-exists=.env --import tsx scripts/groupLatency.ts",
     "provision:alerts": "node --env-file-if-exists=.env --import tsx scripts/alertAuthority.ts",
     "browser:smoke": "node scripts/browser-smoke.js",
     "test": "vitest run",

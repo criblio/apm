@@ -27,7 +27,7 @@ async function setup(page: Page, installed = false) {
     const { pathname: path } = new URL(request.url());
     const list = (items: unknown[]) => route.fulfill({ json: { items, count: items.length, totalCount: items.length, offset: 0 } });
     if (path.endsWith('/endpoints/lifecycleStatus')) return route.fulfill({ json: {
-      state: 'ready', schema: 1, version: manifest.version, preview: { state: 'preview', unchanged: plan.length, missing: 34 - plan.length,
+      state: 'ready', schema: 1, version: manifest.version, preview: { state: 'preview', unchanged: plan.length, missing: 30 - plan.length,
         changed: 0, obsolete: 0, review: plan.length },
     } });
     if (path.endsWith('/search/jobs')) {
@@ -71,7 +71,7 @@ async function setup(page: Page, installed = false) {
     return list([]);
   });
   await page.goto('/configuration');
-  await expect(page.getByRole('heading', { name: 'Review the workload' }).locator('..')).toContainText('7,638');
+  await expect(page.getByRole('heading', { name: 'Review the workload' }).locator('..')).toContainText('6,486');
   return { state, jobs, writes };
 }
 
@@ -134,7 +134,7 @@ test('verify installed jobs, keep stale results on denial, then open a time-pinn
   const { state, jobs, writes } = await setup(page, true);
   const runs = page.getByRole('button', { name: 'Check recent runs' });
   await runs.press('Enter');
-  await expect(page.getByText('19 of 19 scheduled runs verified at last check.')).toBeVisible();
+  await expect(page.getByText('15 of 15 scheduled runs verified at last check.')).toBeVisible();
   state.denied = true;
   await runs.press('Enter');
   await expect(page.getByText(/Previous results are stale/)).toBeVisible();
@@ -182,7 +182,7 @@ test('schedule choices are confirmed separately and survive reload without creat
   expect(writes).toEqual([]);
   await card.getByRole('button', { name: 'Cancel' }).press('Enter');
   expect(writes).toEqual([]);
-  for (const [name, count] of [['Messaging dependencies', '6,774'], ['Alert comparison diagnostics', '6,486']]) {
+  for (const [name, count] of [['Messaging dependencies', '5,622'], ['Alert comparison diagnostics', '5,334']]) {
     const choice = card.getByLabel(name);
     if (!await choice.isVisible()) await card.getByText('Optional schedules', { exact: true }).press('Enter');
     await choice.press('Space');
@@ -191,7 +191,7 @@ test('schedule choices are confirmed separately and survive reload without creat
   }
   expect(writes).toEqual(['PUT /api/v1/kvstore/settings/app', 'PUT /api/v1/kvstore/settings/app']);
   await page.reload();
-  await expect(card).toContainText('6,486');
+  await expect(card).toContainText('5,334');
   await card.getByText('Review access and workspace changes').press('Enter');
   await card.getByRole('button', { name: 'Review owners and bindings' }).click();
   await expect(card).toContainText('No visible APM notification bindings');

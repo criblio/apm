@@ -14,13 +14,14 @@ import { runQuery } from '../tests/helpers/apmApp.js';
 class HandoffError extends Error {}
 
 const [action, id, ...extra] = process.argv.slice(2);
-if (id !== sources.alerts || extra.length || !['--preview', '--verify', '--enable-backend', '--restore-search'].includes(action)) {
-  console.error('Specify --preview, --verify, --enable-backend or --restore-search and ' + sources.alerts);
+if (id !== sources.alerts || extra.length || !['--preview', '--verify', '--enable-backend', '--restore-search', '--align-publication', '--restore-jitter'].includes(action)) {
+  console.error('Specify --preview, --verify, --enable-backend, --restore-search, --align-publication or --restore-jitter and ' + sources.alerts);
   process.exit(1);
 }
 const credentials = criblCredentialsFromEnv();
 const http = await createNodeHttpClient(credentials);
 const restore = action === '--restore-search';
+const timing = action === '--align-publication' || action === '--restore-jitter';
 
 async function installation() {
   const app = await http.get('/apps/apm') as { items: {version: string}[] };
@@ -49,7 +50,8 @@ async function main() {
   }
   await verify(backend);
   console.log('Current authority', backend ? 'backend' : 'Search', policy.cadence);
-  if (action === '--verify') {
+  if (timing && (!backend || policy.cadence !== '5m')) throw new HandoffError('Require the five-minute backend publication.');
+  if (action === '--verify' || timing) {
     const interval = parseInt(policy.cadence, 10) * 60_000;
     const bucket = Math.floor(Date.now() / interval) * interval;
     const last = (await recentScheduledJobs(http)).find(job => job.id.startsWith(id + '.'));
@@ -66,9 +68,9 @@ async function main() {
     const durable = await runQuery(view.query + ' | limit ' + (maxRows + 1), view.earliest, 'now', maxRows + 1);
     verifyPublication(published, durable, bucket / 1000);
     console.log('Verified scheduled and durable snapshots', published.length);
-    return;
+    if (!timing) return;
   }
-  if (!restore) {
+  if (!restore && !timing) {
     const report = await http.post('/a/apm/endpoints/evaluateAlerts', { action: 'preview' }) as {
       state: string; snapshots: number; services: number; operations: number; unknown: number;
     };
@@ -76,7 +78,7 @@ async function main() {
         report.unknown !== 0) throw new HandoffError('Backend preview incomplete. Keep current writer.');
     console.log('Preview verified', { services: report.services, operations: report.operations, snapshots: report.snapshots });
   }
-  if (action === '--preview' || backend === !restore) return;
+  if (!timing && (action === '--preview' || backend === !restore)) return;
   await checkBindings(http, id);
   const runs = (await recentScheduledJobs(http)).filter(job => job.id.startsWith(id + '.'));
   const last = runs[0];
@@ -94,6 +96,21 @@ async function main() {
   }
   // The Leader expects a complete replacement. Retain the native owner and
   // all inventory fields. An ambiguous PATCH must be read back, never replayed.
+  if (timing) {
+    const schedule = original.schedule as Record<string, unknown>;
+    const jitter = action === '--align-publication' ? 0 : undefined;
+    if (schedule.jitterPercent === jitter) return;
+    if (schedule.jitterPercent !== undefined && schedule.jitterPercent !== 0) {
+      throw new HandoffError('Preserve the custom jitter setting.');
+    }
+    const adjusted = { ...schedule, jitterPercent: jitter };
+    console.log('Adjusting only', id, 'publication jitter to', jitter ?? 'workspace default');
+    await http.patch(path, { ...original, schedule: adjusted });
+    const updated = await verify(true);
+    if ((updated.schedule as Record<string, unknown>).jitterPercent !== jitter) throw new HandoffError('Check publication jitter.');
+    console.log('Verified definition, ownership and jitter. Check the next publication.');
+    return;
+  }
   const next = restore ? legacy : view;
   console.log('Replacing', id, 'with', next.name);
   await http.patch(path, { ...original, ...savedSearchBody(next) });
