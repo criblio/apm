@@ -14,6 +14,7 @@ import {
   type MetricsBackfillResult,
 } from '../api/metricsBackfill';
 import { makeBrowserBackfillDeps } from '../api/metricsBackfillBrowser';
+import { createBrowserHttpClient, plannedEmitters } from '../api/provisioner';
 import { getMetricEmitters } from '../api/provisionedSearches';
 import { getMetricsEmit } from '../api/metricsEmit';
 import s from './DatasetProvisioningPanel.module.css';
@@ -66,7 +67,8 @@ export default function MetricsBackfillPanel() {
     try {
       const deps = makeBrowserBackfillDeps(log);
       const nowSec = Math.floor(Date.now() / 1000);
-      const res = await runMetricsBackfill(getMetricEmitters(), deps, {
+      const emitters = await plannedEmitters(createBrowserHttpClient());
+      const res = await runMetricsBackfill(emitters, deps, {
         horizonSec: HORIZON_SEC,
         nowSec,
       });

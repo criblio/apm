@@ -131,9 +131,24 @@ through Search and verifies its placement before saving both names together
 in `settings/app`. Review reuse if an interrupted attempt already created
 the dataset. Then preview and apply the scheduled searches. After two
 cycles use **Check recent runs** to compare the current definitions to
-visible history. The [setup checks](sessions/2026-12-19-guided-setup.md)
-describe what job completion can establish. Verify data in Services and
-confirm alert delivery independently.
+visible history. The [outcome checks](sessions/2026-12-19-setup-verification.md)
+also verify metric output, alert commits and incident membership. Verify
+delivery independently at the destination.
+
+Before provisioning, **Optional schedules** can omit the messaging
+and manual decision comparison groups from new plans. The flags
+`omitMessaging` and `omitComparison` in `settings/app` affect the CLI,
+browser, backfill and lifecycle preview. Default is false. Any visible
+member keeps its entire group in the plan. To restore, include the group,
+save and reapply. Do this before a comparison handoff. Never use these
+preferences to remove installed searches.
+
+Run `npm run search:load` for a point-in-time report. To measure a full
+day from now, run `npm run --silent search:load -- --observe-minutes 1440`
+from a matching checkout with operator access. Each line is a cumulative
+aggregate. Use the final line, never sum successive reports. See the
+[outcome checks](sessions/2026-12-19-setup-verification.md#measure-unattended-work)
+for coverage limits and expected overhead.
 [First-run verification](sessions/2026-12-18-event-migration.md#first-run-setup)
 covers an empty workspace and a lost response. Creating a dataset
 can incur charges. Check access for operators and readers, and review retention

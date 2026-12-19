@@ -5,6 +5,7 @@ import { datasetPath } from '@criblio/app-utils/dataset-provisioner';
 import { DEFAULT_EVENT_DATASET } from '../src/api/eventDataset.js';
 import { inspectEventStorage, prepareEventDataset } from '../src/api/eventStorage.js';
 import { configureProvisioning } from '../src/api/provisioningSettings.js';
+import { installedGroups } from '../src/api/scheduleOptions.js';
 import { legacySeries, planForInventory, planOnly } from '../src/api/provisioner.js';
 import { getProvisioningPlan } from '../src/api/provisionedSearches.js';
 import { desiredPolicy } from '../src/api/alertAuthority.js';
@@ -53,7 +54,7 @@ async function main() {
   const { installed, plan } = await review();
   configureProvisioning({ ...initial, eventDataset: target });
   const candidate = planForInventory(getProvisioningPlan(), installed.current.some(row => row.id === legacySeries),
-    installed.backend ? desiredPolicy() : undefined);
+    installed.backend ? desiredPolicy() : undefined, installedGroups(installed.current));
   const changed = candidate.filter(row => {
       const current = installed.current.find(s => s.id === row.id);
       return !current || !isSameAsPlan(row, current);

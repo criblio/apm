@@ -11,6 +11,11 @@ type Receipt = { state: 'legacy' | 'owned'; id: string; installationId: string; 
 type Notification = { id?: string; conf?: { savedQueryId?: string } };
 
 export async function checkBindings(http: HttpClient, id: string) {
+  await notificationCounts(http, [id], true);
+}
+
+export async function notificationCounts(http: HttpClient, ids: string[], stopOnMatch = false) {
+  const counts = new Map(ids.map(id => [id, 0]));
   const seen = new Set<string>();
   let total: number | undefined;
   for (let i = 0; i < 50; i++) {
@@ -22,11 +27,16 @@ export async function checkBindings(http: HttpClient, id: string) {
         !Array.isArray(page.items) || page.items.length !== page.count || page.count + seen.size > total) break;
     for (const row of page.items) {
       if (!row.id || seen.has(row.id)) throw Error('Inconsistent notification list.');
-      if (row.conf?.savedQueryId === id || row.id === savedSearchNotificationId(id) ||
-          JSON.stringify(row).includes(id)) throw Error('A notification is attached. Preserve the current search.');
+      const serialized = stopOnMatch ? JSON.stringify(row) : '';
+      for (const id of ids) {
+        if (row.conf?.savedQueryId === id || row.id === savedSearchNotificationId(id) || serialized.includes(id)) {
+          if (stopOnMatch) throw Error('A notification is attached. Preserve the current search.');
+          counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
+      }
       seen.add(row.id);
     }
-    if (seen.size === total) return;
+    if (seen.size === total) return counts;
     if (!page.count) break;
   }
   throw Error('Incomplete notification inventory.');

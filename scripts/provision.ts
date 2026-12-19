@@ -26,7 +26,7 @@ import {
 } from '@criblio/app-utils/provisioner';
 import { ProvisionPlanError } from '@criblio/app-utils/provision-guard';
 import { inspectLegacyAlert } from '../src/api/legacyAlert.js';
-import { reconcile, planOnly, verifySavedSearches } from '../src/api/provisioner.js';
+import { reconcile, plannedEmitters, planOnly, verifySavedSearches } from '../src/api/provisioner.js';
 import { runCanary, EVENT_CONTRACT_PROBE_NAME } from '../src/api/postReconcileCanary.js';
 import {
   apply as applyDatasetProvisioning,
@@ -37,7 +37,6 @@ import { eventDatasetStore, getEventDataset } from '../src/api/eventDataset.js';
 import { inspectEventStorage, provisionEventStorage } from '../src/api/eventStorage.js';
 import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { getMetricsEmit } from '../src/api/metricsEmit.js';
-import { getMetricEmitters } from '../src/api/provisionedSearches.js';
 import { runMetricsBackfill } from '../src/api/metricsBackfill.js';
 import { makeNodeBackfillDeps } from './metricsBackfillDeps.js';
 import type { OAuthConfig } from '@criblio/app-utils/auth';
@@ -211,7 +210,8 @@ async function maybeBackfillMetrics(http: HttpClient, oauth: OAuthConfig): Promi
 
   console.log(`▶ Metrics backfill (horizon ${Math.round(horizonSec / 3600)}h, per-metric idempotent, reverse) …`);
   const deps = makeNodeBackfillDeps(http, oauth, (m) => console.log(`  ${m}`));
-  const res = await runMetricsBackfill(getMetricEmitters(), deps, { horizonSec, nowSec });
+  const emitters = await plannedEmitters(http);
+  const res = await runMetricsBackfill(emitters, deps, { horizonSec, nowSec });
 
   let failed = 0;
   let unreported = 0;

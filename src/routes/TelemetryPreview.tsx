@@ -1,14 +1,56 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Button } from '@capra/core';
+import { Button, TextArea } from '@capra/core';
+import { apiUrl } from '../api/cribl';
+import { appLink } from './paths';
+import { toJaegerTraces } from '../api/transform';
 import { previewError, previewSource, previewTrace } from '../api/setupPreview';
 import SpanTree from '../components/SpanTree';
 import { formatDurationUs } from '../utils/spans';
 import s from './SetupGuide.module.css';
 
+function ExampleTrace() {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [trace] = toJaegerTraces([
+    { service_name: 'reservations', name: 'POST /reserve', kind: 2, span_id: '1'.repeat(16),
+      start_time_unix_nano: '1700000000000000000', end_time_unix_nano: '1700000000140000000' },
+    { service_name: 'inventory', name: 'Check stock', kind: 2, span_id: '2'.repeat(16),
+      parent_span_id: '1'.repeat(16), start_time_unix_nano: '1700000000010000000', end_time_unix_nano: '1700000000130000000' },
+  ].map(row => ({ ...row, trace_id: 'a'.repeat(32) })));
+  const span = trace.spans.find(row => row.spanID === selected);
+  return <details>
+    <summary>Try an example without connecting data</summary>
+    <p><strong>Synthetic trace</strong> · This local example never contacts Search or counts toward readiness.
+      Reservations spent 120 of 140 ms waiting for inventory. Select either span to inspect its duration.</p>
+    <div className={s.waterfall} tabIndex={0} role="region" aria-label="Synthetic example">
+      <SpanTree trace={trace} selectedSpanId={selected} onSelect={setSelected} />
+    </div>
+    {span && <p>{span.operationName} · {formatDurationUs(span.duration)}</p>}
+  </details>;
+}
+
+function TraceActions({ path }: { path: string }) {
+  const [message, setMessage] = useState('');
+  async function copy() {
+    const url = appLink(path, window.CRIBL_BASE_PATH ?? '/', new URL(apiUrl(), location.origin).origin);
+    try {
+      await navigator.clipboard.writeText(url);
+      setMessage('Copied');
+    } catch { setMessage(url); }
+  }
+  return <>
+    <Link to={path}>Open trace</Link>
+    <Button size="sm" variant="secondary" onClick={copy}>Copy trace link</Button>
+    {message === 'Copied' ? <span role="status">Copied · Requires access to this app and dataset</span>
+      : message && <TextArea label="Trace link to copy" readOnly value={message} rows={2} />}
+  </>;
+}
+
 // Remount on a source change. A previous sample must never become the
 // evidence for another dataset or link into the wrong active workspace.
 export default function TelemetryPreview({ dataset, active }: { dataset: string; active: boolean }) {
+  const [started] = useState(() => Date.now());
+  const [elapsed, setElapsed] = useState(0);
   const current = useRef<AbortController | null>(null);
   const [sample, setSample] = useState<Awaited<ReturnType<typeof previewSource>>>();
   const [path, setPath] = useState<Awaited<ReturnType<typeof previewTrace>>>();
@@ -33,6 +75,7 @@ export default function TelemetryPreview({ dataset, active }: { dataset: string;
           return;
         }
         setSelected(sample.focus.span);
+        setElapsed(Math.max(1, Math.ceil((Date.now() - started) / 1000)));
         setPath(result);
       } else {
         const result = await previewSource(dataset, action, controller.signal);
@@ -75,19 +118,20 @@ export default function TelemetryPreview({ dataset, active }: { dataset: string;
           {!path && <Button size="sm" variant="secondary" disabled={!!pending} onClick={() => void check('trace')}>Preview trace</Button>}
           {active && <>
             <Link to={'/service/' + encodeURIComponent(focus.service)}>Open service</Link>
-            <Link to={'/trace/' + focus.trace + '?at=' + Math.floor(focus.time)}>Open trace</Link>
+            <TraceActions key={focus.trace} path={'/trace/' + focus.trace + '?at=' + Math.floor(focus.time)} />
           </>}
         </div>
       </>}
     </div>}
     {path && <>
-      <p>{path.trace.spans.length} spans in a three-minute window around the sample.
+      <p>{path.trace.spans.length} spans in a three-minute window around the sample. Preview ready {elapsed}s after selecting this source.
         {path.incomplete && ' Some spans may be missing or invalid.'} {path.trace.warnings?.join(' ')}</p>
       <div className={s.waterfall} tabIndex={0} role="region" aria-label="Sample trace">
         <SpanTree trace={path.trace} selectedSpanId={selected} onSelect={setSelected} />
       </div>
       {span && <p>{path.trace.processes[span.processID]?.serviceName} · {span.operationName} · {formatDurationUs(span.duration)}</p>}
     </>}
+    <ExampleTrace />
     <details><summary>Which fields matter?</summary>
       <p>APM needs a service name, span kind, operation, trace and span IDs, and start and end times in nanoseconds.
       Child spans need a parent ID. Logs, session IDs and infrastructure labels add context when available.</p>

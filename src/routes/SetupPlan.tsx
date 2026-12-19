@@ -1,12 +1,23 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@capra/core';
 import { createBrowserHttpClient } from '../api/provisioner';
-import { checkRecentRuns } from '../api/setupReadiness';
+import { inspectSetup, reviewAccess, type Outcome } from '../api/setupOutcomes';
 import type { Inventory } from './SettingsSetupStatus';
 import s from './SetupGuide.module.css';
 
 export function SetupPlan({ owners, volume }: Pick<Inventory, 'owners' | 'volume'>) {
   const { count, starts, metrics, backendStarts } = volume;
+  const [review, setReview] = useState<Awaited<ReturnType<typeof reviewAccess>>>();
+  const [checking, setChecking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function checkAccess() {
+    setChecking(true);
+    try {
+      setReview(await reviewAccess(createBrowserHttpClient()));
+      setFailed(false);
+    } catch { setFailed(true); }
+    finally { setChecking(false); }
+  }
   return <div className={s.plan}>
     <dl className={s.stats}>
       <div><dt>Saved searches</dt><dd>{count}</dd></div>
@@ -25,38 +36,68 @@ export function SetupPlan({ owners, volume }: Pick<Inventory, 'owners' | 'volume
         <li>App grants extend beyond this dataset. Members can read other datasets and saved searches, submit jobs and queries, create saved searches and export to Search or replace lookup data.</li>
         <li>Check App Settings → Permissions with an administrator. Ownership transfers and server investigations are separate choices.</li>
       </ul>
+      <Button size="sm" variant="secondary" disabled={checking} onClick={checkAccess}>
+        {checking ? 'Checking access…' : 'Review owners and bindings'}
+      </Button>
+      {failed && <p className={s.problem} role="alert">Check saved search permissions. Any previous review is stale.</p>}
+      {review && <>
+        <p role="status">{review.bindings === undefined ? 'Binding visibility unknown. Check notification read access.'
+          : review.bindings ? review.bindings + ' visible notification bindings. Confirm receipt at the destination.'
+          : 'No visible APM notification bindings.'} Delivery unverified.</p>
+        {!review.changes.length && <p>No pending search changes.</p>}
+        <ul>{review.changes.map(change => <li key={change.id}>
+          <strong>{change.id}</strong> · {change.action} · {change.owner} · {change.bindings ?? 'Unknown'} bindings
+        </li>)}</ul>
+      </>}
     </details>
   </div>;
 }
 
 export function RecentRuns({ onCheck }: { onCheck: (ok: boolean) => void }) {
-  const [results, setResults] = useState<Awaited<ReturnType<typeof checkRecentRuns>>>();
+  const [results, setResults] = useState<Awaited<ReturnType<typeof inspectSetup>>['runs']>();
+  const [outcomes, setOutcomes] = useState<Outcome[]>([]);
+  const [lastGood, setLastGood] = useState<Record<string, Outcome>>({});
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   async function check() {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
     setPending(true);
     setError('');
     onCheck(false);
     try {
-      const rows = await checkRecentRuns(createBrowserHttpClient());
-      setResults(rows);
-      onCheck(rows.length > 0 && rows.every(row => row.ok));
+      const { runs, outcomes: observed } = await inspectSetup(createBrowserHttpClient(), controller.signal);
+      if (controller.signal.aborted) return;
+      setResults(runs);
+      setOutcomes(observed);
+      setLastGood(previous => ({ ...previous, ...Object.fromEntries(observed.filter(o => o.ok).map(o => [o.label, o])) }));
+      onCheck(runs.length > 0 && runs.every(row => row.ok) && observed.every(row => row.ok));
     } catch (err) {
+      if (controller.signal.aborted) return;
       setError(err instanceof Error && /\b403\b/.test(err.message)
         ? 'Access denied. Ask an administrator for read access to saved searches and scheduled jobs in Search History.'
         : 'Could not verify the plan and latest runs. Check Search History and refresh.');
-    } finally { setPending(false); }
+    } finally { request.current = null; if (!controller.signal.aborted) setPending(false); }
   }
   return <div className={s.plan}>
     <h3>Verify scheduled runs</h3>
     <p>Allow two cycles after Apply. This checks the latest visible runs for key inputs, metric exports, alerts and incidents.
-      Completion alone cannot confirm data quality or notification delivery.</p>
+      It reads metric samples and runs up to one bounded Search to compare alert history. Verify delivery at the notification destination separately.</p>
     <Button size="sm" variant="secondary" disabled={pending} onClick={check}>
       {pending ? 'Checking…' : 'Check recent runs'}
     </Button>
     {error && <p className={s.problem} role="alert">{error} {results && 'Previous results are stale.'}</p>}
     {results && <>
       <p role="status">{results.filter(row => row.ok).length} of {results.length} scheduled runs verified at last check.</p>
+      {outcomes.map(row => <div className={s.result} key={row.label}>
+        <strong>{row.label} · <span className={row.ok ? undefined : s.problem}>{row.ok ? 'Verified' : 'Needs review'}</span></strong>
+        <p>{row.detail}</p>
+        <small>Checked {new Date(row.observed).toLocaleString()}</small>
+        {!row.ok && lastGood[row.label] && <p>Last verified {new Date(lastGood[row.label].observed).toLocaleString()} · {lastGood[row.label].detail}</p>}
+      </div>)}
       <ul>{results.filter(row => !row.ok).map(row =>
         <li key={row.id}><strong>{row.label}</strong> · {row.detail}</li>)}</ul>
       {results.some(row => row.ok) && <details>

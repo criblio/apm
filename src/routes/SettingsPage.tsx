@@ -13,6 +13,7 @@ import DatasetProvisioningPanel from '../components/DatasetProvisioningPanel';
 import MetricsBackfillPanel from '../components/MetricsBackfillPanel';
 import SettingsSetupStatus, { type Inventory } from './SettingsSetupStatus';
 import TelemetryPreview from './TelemetryPreview';
+import { OptionalSchedules } from './OptionalSchedules';
 import { RecentRuns, SetupPlan } from './SetupPlan';
 import SearchOwnership from './SearchOwnership';
 import SettingsNav, { type NavGroup } from './SettingsNav';
@@ -108,6 +109,7 @@ export default function SettingsPage() {
   const [draft, setDraft] = useState<string>(currentDataset);
   const [inventory, setInventory] = useState<Inventory>();
   const [revision, setRevision] = useState(0);
+  const [scheduleUncertain, setScheduleUncertain] = useState(false);
   const [verifiedPlan, setVerifiedPlan] = useState('');
   const { legacyAlert = null, backendAlerts = false, keepSeries = false, fresh = false } = inventory ?? {};
   const configuredEvents = useStore(eventDatasetStore);
@@ -378,7 +380,9 @@ export default function SettingsPage() {
           </div>}
           {inventory && <section className={s.card} aria-labelledby="workload-heading">
             <h2 className={s.sectionTitle} id="workload-heading">Review the workload</h2>
-            <SetupPlan volume={inventory.volume} owners={inventory.owners} />
+            <SetupPlan key={planKey} volume={inventory.volume} owners={inventory.owners} />
+            {ready && <OptionalSchedules installed={inventory.installed} saving={saving} onSaving={setSaving}
+              onFailure={() => setScheduleUncertain(true)} onSaved={() => { setInventory(undefined); setRevision(n => n + 1); }} />}
           </section>}
           {ready && legacyAlert !== null && <EventStorage
             key={JSON.stringify([currentDataset, configuredEvents, fresh, firstRun && trimmed])}
@@ -396,9 +400,10 @@ export default function SettingsPage() {
               Choose a 5 or 10 minute cadence before provisioning backend alerts.
             </StatusBanner>}
             {!storageReady && <p>Verify APM event storage before provisioning scheduled searches.</p>}
-            {ready && storageReady && legacyAlert === false && !incompatibleCadence && <ProvisioningPanel
-              key={JSON.stringify([currentDataset, configuredEvents, currentCadence, currentStreamFilter, currentLowVolume, backendAlerts, keepSeries])}
-              config={panelConfig(keepSeries, backendAlerts)}
+            {scheduleUncertain && <p role="alert">Reload to confirm the shared schedule choices before applying.</p>}
+            {ready && !scheduleUncertain && storageReady && legacyAlert === false && !incompatibleCadence && <ProvisioningPanel
+              key={JSON.stringify([currentDataset, configuredEvents, currentCadence, currentStreamFilter, currentLowVolume, backendAlerts, keepSeries, inventory?.installed])}
+              config={panelConfig(keepSeries, backendAlerts, inventory?.installed)}
               afterReconcile={async http => {
                 const steps = await verifySavedSearches(http);
                 setRevision(n => n + 1);
@@ -436,7 +441,7 @@ export default function SettingsPage() {
 
           <div id="metrics-backfill" className={s.card}>
             <h2 className={s.sectionTitle}>Metrics backfill</h2>
-            {ready && <MetricsBackfillPanel />}
+            {ready && !scheduleUncertain && <MetricsBackfillPanel />}
           </div>
 
           {/* ── Workspace ────────────────────────────────────── */}

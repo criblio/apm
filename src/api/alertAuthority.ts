@@ -21,6 +21,17 @@ export function desiredPolicy(): AlertPolicy {
   return { dataset, ...(eventDataset !== dataset && { eventDataset }), cadence, lowVolume: getLowVolumeMode() };
 }
 
+export function publicationQuery(dataset: string, bucket?: number) {
+  if (bucket !== undefined && (!Number.isSafeInteger(bucket) || bucket <= 0 || bucket % 300)) throw Error('Invalid alert bucket');
+  const evaluation = bucket === undefined ? 'strcat("criblapm-eval:", tostring(bin(now(), 5m)))' : '"criblapm-eval:' + bucket + '"';
+  return `dataset="${kqlDatasetId(dataset)}"
+    | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
+    | where record_kind == "evaluation" and producer == "${sources.alerts}"
+    | where isnull(is_canary) or tostring(is_canary) != "true"
+    | where evaluation_id == ${evaluation}
+    | where isnotempty(event_id)`;
+}
+
 /** The old writer ID is also the UI and incident pipeline's public result
  * contract. One minute after evaluation, expose only this bucket's commits. */
 export function alertView({ dataset, eventDataset, cadence, lowVolume }: AlertPolicy): ProvisionedSearch {
@@ -28,12 +39,7 @@ export function alertView({ dataset, eventDataset, cadence, lowVolume }: AlertPo
   return {
     id: sources.alerts, name: marker,
     description: 'Cribl APM: read-only backend alert snapshots (' + cadence + ', lowVolume=' + lowVolume + source + ').',
-    query: `dataset="${kqlDatasetId(eventDataset ?? dataset)}"
-    | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
-    | where record_kind == "evaluation" and producer == "${sources.alerts}"
-    | where isnull(is_canary) or tostring(is_canary) != "true"
-    | where evaluation_id == strcat("criblapm-eval:", tostring(bin(now(), 5m)))
-    | where isnotempty(event_id)`,
+    query: publicationQuery(eventDataset ?? dataset),
     earliest: '-5m', latest: 'now', sampleRate: 1,
     schedule: { enabled: true, cronSchedule: offsetCron(cadenceToCron(cadence), 2), tz: 'UTC', keepLastN: 2 },
   };

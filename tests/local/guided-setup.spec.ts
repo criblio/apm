@@ -21,7 +21,7 @@ async function setup(page: Page, installed = false) {
   const plan = installed ? getProvisioningPlan().filter(s => s.id !== legacySeries) : [];
   const jobs: { query: string; earliest: string; latest: string }[] = [];
   const writes: string[] = [];
-  const state = { empty: false, denied: false, noSpans: false, history: 0 };
+  const state = { drop: false, empty: false, denied: false, noSpans: false, history: 0 };
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const { pathname: path } = new URL(request.url());
@@ -41,7 +41,16 @@ async function setup(page: Page, installed = false) {
       if (state.denied) return route.fulfill({ status: 403 });
       return list([{ id: String(jobs.length), status: 'completed' }]);
     }
+    if (path.endsWith('/search/query')) return route.fulfill({ contentType: 'application/x-ndjson',
+      body: '{"isFinished":true,"totalEventCount":1}\n{"_kind":"sample","_time":1790000000,"_value":500}\n' });
     if (path.includes('/jobs/') && path.endsWith('/results')) {
+      const id = path.split('/').at(-2)!;
+      if (id.endsWith('.run')) {
+        const rows = id.includes('metric_requests') ? [{ searchJobId: id, status: 'Exporting complete',
+          totalEventsOut: 6, totalEventsDropped: state.drop ? 1 : 0, totalBytesOut: 2048 }] : [];
+        return route.fulfill({ body: [{ job: { id }, isFinished: true, offset: 0, totalEventCount: rows.length,
+          persistedEventCount: rows.length }, ...rows].map(r => JSON.stringify(r)).join('\n') + '\n' });
+      }
       const { query } = jobs[Number(path.split('/').at(-2)) - 1];
       const rows = state.empty ? [] : state.noSpans ? (query.includes('project _time | limit 1') ? [{ _time: span._time }] : [])
         : query.includes('severity_text') ? []
@@ -50,7 +59,10 @@ async function setup(page: Page, installed = false) {
       return route.fulfill({ body: [JSON.stringify({ isFinished: true }), ...rows.map(r => JSON.stringify(r))].join('\n') + '\n' });
     }
     if (request.method() !== 'GET') writes.push(request.method() + ' ' + path);
-    if (path.endsWith('/kvstore/settings/app')) return route.fulfill({ json: settings });
+    if (path.endsWith('/kvstore/settings/app')) {
+      if (request.method() === 'PUT') Object.assign(settings, request.postDataJSON());
+      return route.fulfill({ json: settings });
+    }
     if (path.endsWith('/search/saved')) return list(plan);
     if (path.endsWith('/datasets/metrics')) return list([{ id: 'metrics', provider: 'local', type: 'cribl_search', engine: 'test', managedBy: 'lhe_metrics' }]);
     if (path.endsWith('/datasets/apm_events')) return list([{ id: 'apm_events', engine: 'test', type: 'cribl_search', provider: 'local',
@@ -76,6 +88,14 @@ for (const theme of ['light', 'dark'] as const) {
     await input.fill('warehouse');
     expect(jobs).toEqual([]);
     expect(state.history).toBe(0);
+    await card.getByText('Try an example without connecting data').press('Enter');
+    const example = card.getByRole('region', { name: 'Synthetic example' });
+    await expect(example.getByRole('button')).toHaveCount(2);
+    await example.getByRole('button').last().press('Enter');
+    await expect(example.getByRole('button').last()).toHaveAttribute('aria-pressed', 'true');
+    await card.getByText('Try an example without connecting data').press('Enter');
+    expect(jobs).toEqual([]);
+    expect(writes).toEqual([]);
     await check.press('Enter');
     await expect(card).toContainText('Sample from reservations');
     expect(jobs[0].query).toMatch(/^dataset="warehouse"/);
@@ -123,6 +143,9 @@ test('verify installed jobs, keep stale results on denial, then open a time-pinn
   await page.getByRole('button', { name: 'Check last 15 minutes' }).press('Enter');
   const open = page.getByRole('link', { name: 'Open trace' });
   await expect(open).toHaveAttribute('href', '/trace/' + span.trace_id + '?at=1790000000');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await page.getByRole('button', { name: 'Copy trace link' }).press('Enter');
+  await expect(page.getByLabel('Trace link to copy')).toHaveValue(page.url().split('/configuration')[0] + '/trace/' + span.trace_id + '?at=1790000000');
   await open.press('Enter');
   await expect(page.getByText(/Three-minute sample centered on/)).toBeVisible();
   for (const job of jobs.filter(j => j.query.includes(span.trace_id))) {
@@ -131,4 +154,47 @@ test('verify installed jobs, keep stale results on denial, then open a time-pinn
   expect(jobs.filter(j => j.query.includes(span.trace_id))).toHaveLength(2);
   expect(writes).toEqual([]);
   expect(await page.pageErrors()).toEqual([]);
+});
+
+test('verify data independently of job completion and preserve evidence after a dropped export', async ({ page }) => {
+  const { state, jobs, writes } = await setup(page, true);
+  const check = page.getByRole('button', { name: 'Check recent runs' });
+  await check.click();
+  await expect(page.getByText('Request metrics · Verified')).toBeVisible();
+  await expect(page.getByText('Alert history · Needs review')).toBeVisible();
+  await expect(page.getByText('Incident membership · Verified')).toBeVisible();
+  await expect(page.getByText(/Confirmed empty incident snapshot/)).toBeVisible();
+  if (process.env.APM_GUIDE_SHOTS) await check.locator('..').screenshot({ path: process.env.APM_GUIDE_SHOTS + '/data.png' });
+  state.drop = true;
+  await check.click();
+  await expect(page.getByText('Request metrics · Needs review')).toBeVisible();
+  await expect(page.getByText(/Last verified .*6 samples/)).toBeVisible();
+  expect(jobs).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test('schedule choices are confirmed separately and survive reload without creating searches', async ({ page }) => {
+  const { writes } = await setup(page);
+  const card = page.locator('#workload-heading').locator('..');
+  await card.getByText('Optional schedules', { exact: true }).press('Enter');
+  await card.getByLabel('Messaging dependencies').press('Space');
+  await expect(card).toContainText('criblapm__metric_messaging');
+  expect(writes).toEqual([]);
+  await card.getByRole('button', { name: 'Cancel' }).press('Enter');
+  expect(writes).toEqual([]);
+  for (const [name, count] of [['Messaging dependencies', '6,774'], ['Alert comparison diagnostics', '6,486']]) {
+    const choice = card.getByLabel(name);
+    if (!await choice.isVisible()) await card.getByText('Optional schedules', { exact: true }).press('Enter');
+    await choice.press('Space');
+    await card.getByRole('button', { name: 'Save schedule choice' }).press('Enter');
+    await expect(card).toContainText(count);
+  }
+  expect(writes).toEqual(['PUT /api/v1/kvstore/settings/app', 'PUT /api/v1/kvstore/settings/app']);
+  await page.reload();
+  await expect(card).toContainText('6,486');
+  await card.getByText('Review access and workspace changes').press('Enter');
+  await card.getByRole('button', { name: 'Review owners and bindings' }).click();
+  await expect(card).toContainText('No visible APM notification bindings');
+  await expect(card).not.toContainText('criblapm__metric_messaging');
+  expect(writes).toHaveLength(2);
 });
