@@ -6,6 +6,7 @@ import { alertView, installedPolicy } from './alertAuthority';
 
 const jobsPath = '/m/default_search/search/jobs';
 type ScheduledJob = {
+  earliestEpoch?: number; latestEpoch?: number;
   id: string; status: string; query: string; user?: string; isPrivate?: boolean;
   appOwner?: SearchRow['appOwner']; timeCreated: number; timeCompleted: number;
 };
