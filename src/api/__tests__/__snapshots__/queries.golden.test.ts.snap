@@ -709,7 +709,7 @@ exports[`queries.ts — golden snapshots + invariants > backfillSpanCounts > sna
 `;
 
 exports[`queries.ts — golden snapshots + invariants > databaseDependencies > snapshot stable 1`] = `
-"dataset="otel" | where isnotnull(end_time_unix_nano)
+"dataset="otel" | where isnotnull(end_time_unix_nano) and isnotnull(attributes)
     | where tolower(tostring(kind)) in ("3", "client", "span_kind_client")
     | where isnotempty(tostring(coalesce(attributes['db.system.name'], attributes['db.system'])))
     | extend parent=tostring(resource.attributes['service.name']), child=tostring(coalesce(attributes['server.service.name'], attributes['service.peer.name'], attributes['peer.service'], attributes['server.address'], attributes['net.peer.name'])),
@@ -1316,7 +1316,7 @@ exports[`queries.ts — golden snapshots + invariants > logServices > snapshot s
 `;
 
 exports[`queries.ts — golden snapshots + invariants > messagingDependencies > snapshot stable 1`] = `
-"dataset="otel" | where isnotnull(end_time_unix_nano)
+"dataset="otel" | where isnotnull(end_time_unix_nano) and isnotnull(attributes)
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(tostring(status.code)=="2"),
@@ -1460,7 +1460,7 @@ exports[`queries.ts — golden snapshots + invariants > metricLatencyPercentileE
 `;
 
 exports[`queries.ts — golden snapshots + invariants > metricMessagingDurationExport > snapshot stable 1`] = `
-"dataset="otel" | where isnotnull(end_time_unix_nano)
+"dataset="otel" | where isnotnull(end_time_unix_nano) and isnotnull(attributes)
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
@@ -1476,7 +1476,7 @@ exports[`queries.ts — golden snapshots + invariants > metricMessagingDurationE
 `;
 
 exports[`queries.ts — golden snapshots + invariants > metricMessagingExport > snapshot stable 1`] = `
-"dataset="otel" | where isnotnull(end_time_unix_nano)
+"dataset="otel" | where isnotnull(end_time_unix_nano) and isnotnull(attributes)
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             outcome=iff(tostring(status.code)=="2", "error", "ok"),
@@ -1492,7 +1492,7 @@ exports[`queries.ts — golden snapshots + invariants > metricMessagingExport > 
 `;
 
 exports[`queries.ts — golden snapshots + invariants > metricMessagingLatencyP95Export > snapshot stable 1`] = `
-"dataset="otel" | where isnotnull(end_time_unix_nano)
+"dataset="otel" | where isnotnull(end_time_unix_nano) and isnotnull(attributes)
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
