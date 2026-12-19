@@ -36,7 +36,7 @@ describe('every metric emitter in the provisioning plan', () => {
   setMetricsEmit(false);
 
   it('includes the whole emitter family', () => {
-    expect(emitters.length).toBeGreaterThanOrEqual(12);
+    expect(emitters).toHaveLength(8);
   });
 
   it.each(emitters.map((e) => [e.id, e.query] as const))(

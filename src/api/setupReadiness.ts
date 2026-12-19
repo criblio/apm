@@ -1,3 +1,4 @@
+import { groupedLatency } from './latencySchedules';
 import { sources } from './decisionInputs';
 import type { SearchRow } from './handoffPlan';
 import { recentScheduledJobs } from './handoffReadiness';
@@ -20,9 +21,9 @@ export function ownerSummary(current: SearchRow[]) {
 export function workload({ plan, backend }: Pick<Preview, 'plan' | 'backend'>) {
   const alerts = plan.find(row => row.id === sources.alerts);
   return {
-    count: plan.length,
+    count: plan.filter(row => row.schedule.enabled).length,
     starts: plan.reduce((n, row) => n + scheduleStartsPerDay(row.schedule), 0),
-    metrics: plan.filter(row => row.query.includes('| export to metrics')).length,
+    metrics: plan.filter(row => row.schedule.enabled && row.query.includes('| export to metrics')).length,
     backendStarts: backend && alerts ? 2 * scheduleStartsPerDay(alerts.schedule) : 0,
   };
 }
@@ -41,8 +42,10 @@ const stages: Record<string, string> = {
 // An older completion cannot hide a failed or pending run of the same ID.
 export function runChecks({ plan, actions }: Pick<Preview, 'plan' | 'actions'>, jobs: Run[], now: number) {
   const matched = new Set(actions.flatMap(a => a.kind === 'noop' ? [a.want.id] : []));
-  return plan.filter(row => stages[row.id] || row.query.includes('| export to metrics')).map(row => {
-    const label = stages[row.id] ?? row.id.replace('criblapm__metric_', 'Metrics · ').replaceAll('_', ' ');
+  return plan.filter(row => row.schedule.enabled && (stages[row.id] || row.query.includes('| export to metrics'))).map(row => {
+    const label = stages[row.id] ?? (groupedLatency(row)
+      ? 'Metrics · ' + (row.id.includes('_op_') ? 'operation' : 'service') + ' latency p50, p95, p99'
+      : row.id.replace('criblapm__metric_', 'Metrics · ').replaceAll('_', ' '));
     const runs = jobs.filter(job => job.id.startsWith(row.id + '.'));
     const job = runs[0]; // recentScheduledJobs checks newest-first ordering
     const starts = scheduleStartsPerDay(row.schedule);

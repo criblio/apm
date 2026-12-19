@@ -29,8 +29,10 @@ import {
   SEED_LOOKUPS,
   getProvisioningPlan,
   getMetricEmitters,
+  splitLatencySchedules,
 } from './provisionedSearches';
 
+import { groupedLatency, latencyFamilies, selectLatencySchedules } from './latencySchedules';
 import { detachLegacyAlert } from './legacyAlert';
 import { ProvisionPlanError } from '@criblio/app-utils/provision-guard';
 import { getSearchCadence } from '@criblio/app-utils/cadence';
@@ -51,8 +53,8 @@ export const APM_PROVISIONER_CONFIG: ProvisionerConfig = {
 // Use inventory on every preview so a reload needs no extra KV flag.
 export const legacySeries = 'criblapm__home_service_time_series';
 export function planForInventory(definitions: ReturnType<typeof getProvisioningPlan>, keepSeries: boolean,
-  policy?: ReturnType<typeof desiredPolicy>, installed = installedGroups([])) {
-  return definitions.filter(row => (keepSeries || row.id !== legacySeries) && includeSchedule(row.id, installed))
+  policy?: ReturnType<typeof desiredPolicy>, installed = installedGroups([]), split = splitLatencySchedules()) {
+  return selectLatencySchedules(definitions, split, installed.latency).filter(row => (keepSeries || row.id !== legacySeries) && includeSchedule(row.id, installed))
     .map(row => policy && row.id === sources.alerts ? alertView(policy) : row);
 }
 
@@ -68,6 +70,7 @@ export async function planOnly(http: HttpClient) {
   // definition determines which writer to preserve, never which to enable.
   const destination = getEventDataset();
   const definitions = getProvisioningPlan();
+  const split = splitLatencySchedules();
   const cadence = getSearchCadence();
   const policy = cadence === '5m' || cadence === '10m' ? desiredPolicy() : undefined;
   const current = await listProvisioned(http, CRIBLAPM_PREFIX, { requireComplete: true });
@@ -81,7 +84,7 @@ export async function planOnly(http: HttpClient) {
     if (target && target !== destination) throw Error('Event destination changed. Restore the installed binding before provisioning. Migrate event history separately.');
   }
   if (backend && !policy) throw Error('Backend alerts require a 5m or 10m cadence.');
-  const plan = planForInventory(definitions, current.some(row => row.id === legacySeries), backend ? policy : undefined, installedGroups(current));
+  const plan = planForInventory(definitions, current.some(row => row.id === legacySeries), backend ? policy : undefined, installedGroups(current), split);
   const validation = validateProvisionerPlan(APM_PROVISIONER_CONFIG, plan);
   if (!validation.ok) throw new ProvisionPlanError(validation.problems);
   return { plan, current, actions: diffProvisioned(plan, current), backend };
@@ -89,7 +92,12 @@ export async function planOnly(http: HttpClient) {
 
 export async function plannedEmitters(http: HttpClient) {
   const { plan } = await planOnly(http);
-  return getMetricEmitters().filter(e => plan.some(row => row.id === e.id));
+  return getMetricEmitters().filter(e => {
+    // A grouped p95 schedule supplies all three independent coverage keys.
+    const family = latencyFamilies.find(prefix => e.id.startsWith(prefix));
+    return plan.some(row => row.schedule.enabled && (row.id === e.id ||
+      (family && row.id === family + 'p95' && groupedLatency(row))));
+  });
 }
 
 export async function reconcile(http: HttpClient) {

@@ -366,6 +366,52 @@ on the writer and a settled schedule. Never run it alongside another
 deployment, configuration change or handoff. Verify the current owner and
 complete definition after an ambiguous response before doing anything else.
 
+### Reduce publication jitter
+
+An operator can opt in on a settled five-minute installation using the
+backend alert writer. Verify the current publication first. Run these after
+the minute-two job completes, between 150 and 270 seconds after the tick.
+
+```sh
+npm run provision:alerts -- --verify criblapm__home_alerts
+npm run provision:alerts -- --align-publication criblapm__home_alerts
+```
+
+The second command replaces just the app-owned alert view with the same
+definition and `schedule.jitterPercent` set to zero. It needs a matching
+installation, a verified full batch and no notification bindings. It
+preserves custom nonzero jitter by refusing the change. With less delay
+before the incident grouper, check the next two publications with
+`--verify`. A last-minute or late export may still miss the scheduled read.
+Use `--restore-jitter` with the same ID to return to workspace defaults.
+Recheck jitter after replacing the view. Neither action changes the
+evaluator, its debounce thresholds or any destination.
+
+## Group latency schedules
+
+New installations use one scan for each of service latency and operation
+latency. At five- and ten-minute cadence these gauges arrive one minute
+later to allow late spans into the same closed measurement interval.
+Alert evaluation keeps its own schedule. Existing split installations retain the original six schedules
+until an operator runs the [migration](sessions/2026-12-19-grouped-latency.md).
+The CLI requires the deployed app version for any change.
+
+```sh
+npm run provision:latency -- --group
+npm run provision:latency -- --group --apply
+# After a full scheduled interval and metrics ingestion
+npm run search:latency
+```
+
+Applying pauses four old schedules and replaces the two p95 definitions
+in place. A fixed first eligible minute prevents a cron change from
+re-exporting the preceding window. Check the six IDs in the preview. Stop concurrent deployments
+and configuration edits. Switching can briefly leave labels missing if
+interrupted. Review the preview before retrying. Roll back an upgraded
+installation with `npm run provision:latency -- --restore` followed by the
+same command with `--apply`. No definition is deleted or created by
+these commands.
+
 ## App lifecycle
 
 The CLI builds the UI and six backend bundles as part of `npm run package`.

@@ -103,15 +103,16 @@ Open the app, go to the **Configuration** tab, and:
    writers in place.
 3. In **Setup → Provisioning**, choose **Preview plan**. Review the searches
    and choose **Apply**. With five-minute panels and all derived metrics
-   enabled, new installations plan 34 searches and 7,638 starts per day.
+   enabled, new installations plan 30 searches and 6,486 starts per day.
    Under **Review the workload → Optional schedules**, skip messaging if
    your services use no brokers or queues, and skip comparison diagnostics
    if you have no alert migration to check. Skipping both brings a fresh
-   plan to 30 searches and 6,486 starts per day. You can add either
+   plan to 26 searches and 5,334 starts per day. You can add either
    group later. Review owners and bindings under **Review access and
    workspace changes** before applying.
-   Upgrades retain an existing time-series cache (35 searches and 7,926
-   starts). Backend work is additional. Schedules run with the browser closed.
+   Upgrades retain the time-series cache and separate percentiles if installed
+   (35 active searches and 7,926 starts). The [optional migration](docs/development.md#group-latency-schedules)
+   reduces that to 31 active searches and 6,774 starts. Backend work is additional. Schedules run with the browser closed.
    Operators can check the installed plan with `npm run search:load`
    from the matching repository checkout.
 4. Check **Setup → Dataset acceleration**. The built-in acceleration rule

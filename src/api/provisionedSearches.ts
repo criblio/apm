@@ -756,31 +756,23 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
       },
     );
 
-    // Precomputed latency-percentile GAUGES (p50/p95/p99), per service and
-    // per operation. These replace the histogram_quantile reads, which were
-    // slow AND wrong for bimodal latency. One search per (family, quantile).
-    for (const { q, label } of LATENCY_QUANTILES) {
+    // Preserve the p95 IDs so upgrades keep existing references. Backfill
+    // still operates separately on each metric + quantile coverage key.
+    // Let the final minute finish ingesting. Move BOTH the cron and the
+    // two bounds so the emitted timestamps stay identical and disjoint.
+    // Keep legacy fast schedules on their original phase.
+    const cadence = getSearchCadence();
+    const settle = cadence === '5m' || cadence === '10m';
+    for (const byOperation of [false, true]) {
+      const family = byOperation ? 'operation' : 'request';
       plan.push({
-        id: `criblapm__metric_req_lat_${label}`,
-        name: `Cribl APM - request latency ${label} gauge emitter`,
-        description:
-          `Cribl APM: emits ${METRIC_REQUEST_LATENCY_MS} (gauge, labels svc + quantile="${label}") = percentile(dur_ms, ${q}) of entry spans per svc per minute. Read as a gauge (fast + accurate) instead of histogram_quantile.`,
-        query: Q.metricLatencyPercentileExport(q),
-        earliest: metricEmitEarliest,
-        latest: '@m',
-        sampleRate: 1,
-        schedule: { ...panelCadence },
-      });
-      plan.push({
-        id: `criblapm__metric_op_lat_${label}`,
-        name: `Cribl APM - operation latency ${label} gauge emitter`,
-        description:
-          `Cribl APM: emits ${METRIC_OP_LATENCY_MS} (gauge, labels svc + operation + quantile="${label}") = percentile(dur_ms, ${q}) per (svc, operation) per minute. Powers the Top Operations table.`,
-        query: Q.metricLatencyPercentileExport(q, { byOperation: true }),
-        earliest: metricEmitEarliest,
-        latest: '@m',
-        sampleRate: 1,
-        schedule: { ...panelCadence },
+        id: byOperation ? 'criblapm__metric_op_lat_p95' : 'criblapm__metric_req_lat_p95',
+        name: `Cribl APM - ${family} latency percentile gauges`,
+        description: `Cribl APM: emits ${byOperation ? METRIC_OP_LATENCY_MS : METRIC_REQUEST_LATENCY_MS} for p50, p95 and p99 per minute from one entry-span aggregation.`,
+        query: Q.metricLatencyPercentileExport('all', { byOperation }),
+        earliest: settle ? '-' + (parseInt(cadence, 10) + 1) + 'm@m' : metricEmitEarliest,
+        latest: settle ? '-1m@m' : '@m', sampleRate: 1,
+        schedule: { ...panelCadence, cronSchedule: settle ? evalCronSchedule : cronSchedule },
       });
     }
   }
@@ -788,18 +780,42 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
   return plan;
 }
 
-/**
- * The metric emitter (id, query) pairs, in provisioning order. Shared by
- * the provisioning plan (above) and the backfill runner
- * (src/api/metricsBackfill.ts) so both emit the exact same KQL. Kept in
- * sync with the plan entries by a unit test.
- */
-/**
- * Emitter registry for BACKFILL — carries each metric's name (for the
- * coverage probe), aggregation kind (window strategy), and the query to run
- * (histograms use the SAMPLED variant; counters/joins run full). The live
- * scheduled searches are defined separately above and stay unsampled.
- */
+// Preserve the exact old definitions until the operator migrates. Keep
+// these builders available for restoration and per-quantile backfills.
+export function splitLatencySchedules(): ProvisionedSearch[] {
+  if (!getMetricsEmit()) return [];
+  const plan: ProvisionedSearch[] = [];
+  const metricEmitEarliest = `-${getSearchCadence()}@m`;
+  const panelCadence = { enabled: true, cronSchedule: getSearchCadenceCron(), tz: 'UTC', keepLastN: 2 } as const;
+  for (const { q, label } of LATENCY_QUANTILES) {
+    plan.push({
+      id: `criblapm__metric_req_lat_${label}`,
+      name: `Cribl APM - request latency ${label} gauge emitter`,
+      description:
+        `Cribl APM: emits ${METRIC_REQUEST_LATENCY_MS} (gauge, labels svc + quantile="${label}") = percentile(dur_ms, ${q}) of entry spans per svc per minute. Read as a gauge (fast + accurate) instead of histogram_quantile.`,
+      query: Q.metricLatencyPercentileExport(q),
+      earliest: metricEmitEarliest,
+      latest: '@m',
+      sampleRate: 1,
+      schedule: { ...panelCadence },
+    });
+    plan.push({
+      id: `criblapm__metric_op_lat_${label}`,
+      name: `Cribl APM - operation latency ${label} gauge emitter`,
+      description:
+        `Cribl APM: emits ${METRIC_OP_LATENCY_MS} (gauge, labels svc + operation + quantile="${label}") = percentile(dur_ms, ${q}) per (svc, operation) per minute. Powers the Top Operations table.`,
+      query: Q.metricLatencyPercentileExport(q, { byOperation: true }),
+      earliest: metricEmitEarliest,
+      latest: '@m',
+      sampleRate: 1,
+      schedule: { ...panelCadence },
+    });
+  }
+  return plan;
+}
+
+/** Selective backfills must only repair missing labels. A healthy p50
+ * must never mask a p99 gap or be exported again to repair that gap. */
 export function getMetricEmitters(): BackfillEmitter[] {
   // Duration histograms are no longer emitted/read — RED latency comes from
   // the precomputed percentile gauges below.

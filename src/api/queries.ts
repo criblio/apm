@@ -2478,17 +2478,12 @@ export function metricStatusClassExport(): string {
 const QUANTILE_LABEL: Record<number, string> = { 50: 'p50', 95: 'p95', 99: 'p99' };
 
 /**
- * PRECOMPUTED latency-percentile GAUGE emitter. Computes
- * `percentile(dur_ms, q)` from raw entry spans per (svc[, operation]) per
- * minute and emits it as a gauge labelled `quantile`. One search per
- * (family, quantile) — Cribl's `export to metrics` drops rows when 3
- * percentiles are unioned into one export, but a single-percentile export
- * is clean. These REPLACE the `histogram_quantile` reads, which were slow
- * and wrong for bimodal latency (the auto-bucketed histogram lost the slow
- * tail). Read with promServiceLatencyGauge / promOpLatencyGauge.
+ * Grouped schedules scan the entry population once and expand only the
+ * aggregated minutes. Never union three pipelines before a metrics export.
+ * Single-label writes are still needed for selective coverage repair.
  */
 export function metricLatencyPercentileExport(
-  q: 50 | 95 | 99,
+  q: 50 | 95 | 99 | 'all',
   opts?: { byOperation?: boolean },
 ): string {
   const byOp = !!opts?.byOperation;
@@ -2496,6 +2491,15 @@ export function metricLatencyPercentileExport(
   const groupBy = byOp ? 'bin(_time, 1m), svc, operation' : 'bin(_time, 1m), svc';
   const labels = byOp ? '[svc, operation, quantile]' : '[svc, quantile]';
   const opExtend = byOp ? '\n            operation=tostring(name),' : '';
+  const summary = q === 'all'
+    ? 'p50=percentile(dur_ms, 50), p95=percentile(dur_ms, 95), p99=percentile(dur_ms, 99)'
+    : `value=percentile(dur_ms, ${q})`;
+  const labelsAndValue = q === 'all'
+    ? `
+    | extend quantile=parse_json('["p50","p95","p99"]')
+    | mv-expand quantile
+    | extend value=iff(quantile=="p50", p50, iff(quantile=="p95", p95, p99))`
+    : `, quantile="${QUANTILE_LABEL[q]}"`;
   return `${spansBase()}
     | extend svc=tostring(resource.attributes['service.name']),${opExtend}
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
@@ -2503,9 +2507,9 @@ export function metricLatencyPercentileExport(
     | where isnotempty(svc) and dur_ms >= 0
     ${ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
-    | summarize value=percentile(dur_ms, ${q}) by ${groupBy}
+    | summarize ${summary} by ${groupBy}
     | project-rename _time=bin_time_1m
-    | extend name="${name}", quantile="${QUANTILE_LABEL[q]}"
+    | extend name="${name}"${labelsAndValue}
     | export to metrics type=gauge timeField=_time nameField=name valueField=value labelFields=${labels}`;
 }
 

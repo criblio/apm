@@ -123,6 +123,8 @@ const BUILDERS: Array<{ id: string; call: () => string }> = [
   { id: 'metricStatusClassExport',       call: () => Q.metricStatusClassExport() },
   { id: 'metricDurationExportSampled',   call: () => Q.metricDurationExport({ sampleRate: 0.25 }) },
   { id: 'metricLatencyPercentileExport',      call: () => Q.metricLatencyPercentileExport(95) },
+  { id: 'metricLatencyPercentileExport grouped', call: () => Q.metricLatencyPercentileExport('all') },
+  { id: 'metricLatencyPercentileExport grouped op', call: () => Q.metricLatencyPercentileExport('all', { byOperation: true }) },
   { id: 'metricLatencyPercentileExport op',   call: () => Q.metricLatencyPercentileExport(50, { byOperation: true }) },
   { id: 'metricEdgeLatencyP95Export',         call: () => Q.metricEdgeLatencyP95Export() },
   { id: 'metricMessagingLatencyP95Export',    call: () => Q.metricMessagingLatencyP95Export() },

@@ -57,7 +57,7 @@ describe('saved metric searches', () => {
     const previous = getProvisioningPlan();
     setCurrentDataset('otel_lake');
     const plan = getProvisioningPlan();
-    const oldIds = ['metric_req_lat_p50', 'metric_req_lat_p95', 'metric_req_lat_p99', 'metric_status_class', 'metric_edge_calls']
+    const oldIds = ['metric_req_lat_p95', 'metric_status_class', 'metric_edge_calls']
       .map(id => 'criblapm__' + id);
     const http = client(plan.map(row => oldIds.includes(row.id) ? previous.find(s => s.id === row.id) : row));
     const { actions } = await planOnly(http);
