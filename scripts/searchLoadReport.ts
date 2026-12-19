@@ -1,7 +1,8 @@
 import type { ProvisionedSearch } from '@criblio/app-utils/provisioner';
 import { scheduleStartsPerDay } from '../src/api/scheduleVolume.js';
 
-interface Job {
+export interface Job {
+  type?: string;
   id: string;
   query: string;
   status: string;
