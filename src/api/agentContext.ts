@@ -445,9 +445,10 @@ the user wants:
 store — get them with \`run_metrics_query\`, not \`$vt_results\`** (see the
 "Fast RED numbers" section above). The old \`$vt_results\` caches
 (\`criblapm__home_service_summary\`, \`__sysarch_dependencies\`,
-\`__sysarch_messaging_deps\`, \`__svc_operations\`) still exist but are
-slower and legacy — only fall back to them if a metrics read returns
-nothing. Concretely:
+\`__sysarch_messaging_deps\`, \`__svc_operations\`) can provide a slower fallback
+when a metrics read returns nothing. The messaging schedule and derived
+messaging metrics are optional. Missing data alone does not rule out a
+broker dependency. Check messaging spans before drawing that conclusion.
 
 - **"what does service X call, and how are those calls failing?"** →
   \`sum(sum_over_time(criblapm_edge_calls_total{parent="X"}[1h])) by (child, outcome)\`

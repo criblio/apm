@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { createBrowserHttpClient } from '@criblio/app-utils/provisioner';
 import { getEventDataset } from '../api/eventDataset';
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
+import { installedGroups } from '../api/scheduleOptions';
 import { ownerSummary, workload } from '../api/setupReadiness';
 import { planOnly, legacySeries } from '../api/provisioner';
 import { getStatus as getDatasetStatus } from '../api/datasetProvisioner';
@@ -31,6 +32,7 @@ export interface Inventory {
   fresh: boolean;
   provisioned: boolean;
   keepSeries: boolean;
+  installed: ReturnType<typeof installedGroups>;
   owners: ReturnType<typeof ownerSummary>;
   volume: ReturnType<typeof workload>;
 }
@@ -60,7 +62,7 @@ export default function SettingsSetupStatus({ onPlan, storageReady, firstRun }: 
         const missing = actions.filter(a => a.kind !== 'noop');
         onPlan({ legacyAlert: legacy, backendAlerts: backend, fresh: current.length === 0,
           provisioned: !legacy && !missing.length, keepSeries: current.some(row => row.id === legacySeries),
-          owners: ownerSummary(current), volume: workload({ plan, backend }) });
+          installed: installedGroups(current), owners: ownerSummary(current), volume: workload({ plan, backend }) });
         setSearches({
           loading: false,
           ok: !legacy && missing.length === 0,

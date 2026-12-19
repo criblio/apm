@@ -27,6 +27,7 @@ import { setMetricsRead } from './metricsRead';
 import { setMetricsEmit } from './metricsEmit';
 import { createStore } from '@criblio/app-utils/store';
 
+import { optionsStore, scheduleOptions } from './scheduleOptions.js';
 import { eventDatasetSetting, eventDatasetStore } from './eventDataset.js';
 import { SETTINGS_KEY, loadAppSettings } from './storedSettings.js';
 export { SETTINGS_KEY, loadAppSettings };
@@ -38,6 +39,8 @@ export const areInvestigations = createStore<boolean | null>(null);
 export const settingsReady = createStore(false);
 
 export interface AppSettings {
+  omitMessaging?: boolean;
+  omitComparison?: boolean;
   dataset?: string;
   eventDataset?: string;
   areInvestigations?: boolean;
@@ -101,6 +104,7 @@ export async function saveAppSettings(partial: AppSettings): Promise<void> {
  * boolean.
  */
 export function applyAppSettings(settings: AppSettings | null): void {
+  optionsStore.set(scheduleOptions(settings));
   if (!settings || typeof settings !== 'object') return;
   eventDatasetStore.set(eventDatasetSetting(settings.eventDataset));
   const ds = settings.dataset;
