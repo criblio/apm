@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Switch } from '@capra/core';
+import { Breadcrumb, Breadcrumbs, Button, PageHeader, Step, Stepper, Switch, TextField } from '@capra/core';
 import { useStore } from '@criblio/app-utils/store';
 import StatusBanner from '../components/StatusBanner';
 import ProvisioningPanel from '@criblio/app-utils/provisioning-panel';
 import {
-  APM_PROVISIONER_CONFIG, BACKEND_ALERT_CONFIG, createBrowserHttpClient, planOnly, verifySavedSearches,
+  panelConfig, createBrowserHttpClient, planOnly, verifySavedSearches,
 } from '../api/provisioner';
 import { inspectEventStorage } from '../api/eventStorage';
 import EventStorage from './EventStorage';
 import { eventDatasetStore } from '../api/eventDataset';
 import DatasetProvisioningPanel from '../components/DatasetProvisioningPanel';
 import MetricsBackfillPanel from '../components/MetricsBackfillPanel';
-import SettingsSetupStatus from './SettingsSetupStatus';
+import SettingsSetupStatus, { type Inventory } from './SettingsSetupStatus';
+import TelemetryPreview from './TelemetryPreview';
+import { RecentRuns, SetupPlan } from './SetupPlan';
 import SearchOwnership from './SearchOwnership';
 import SettingsNav, { type NavGroup } from './SettingsNav';
 import { areInvestigations, loadAppSettings, saveAppSettings, settingsReady, SETTINGS_KEY } from '../api/appSettings';
@@ -104,18 +106,16 @@ export default function SettingsPage() {
   const currentLowVolume = useLowVolumeMode();
   const currentCadence = useSearchCadence();
   const [draft, setDraft] = useState<string>(currentDataset);
-  const [legacyAlert, setLegacyAlert] = useState<boolean | null>(null);
-  const [backendAlerts, setBackendAlerts] = useState(false);
+  const [inventory, setInventory] = useState<Inventory>();
+  const [revision, setRevision] = useState(0);
+  const [verifiedPlan, setVerifiedPlan] = useState('');
+  const { legacyAlert = null, backendAlerts = false, keepSeries = false, fresh = false } = inventory ?? {};
   const configuredEvents = useStore(eventDatasetStore);
-  const [fresh, setFresh] = useState(false);
   const [verifiedEvents, setVerifiedEvents] = useState<string>();
   const storageReady = configuredEvents ? verifiedEvents === configuredEvents : !fresh;
+  const planKey = JSON.stringify([currentDataset, configuredEvents, revision, currentCadence, currentLowVolume, currentStreamFilter]);
+  const scheduled = storageReady && inventory?.provisioned;
   const incompatibleCadence = backendAlerts && currentCadence !== '5m' && currentCadence !== '10m';
-  const onPlan = useCallback((legacy: boolean, backend: boolean, empty: boolean) => {
-    setFresh(empty);
-    setLegacyAlert(legacy);
-    setBackendAlerts(backend);
-  }, []);
   const [saving, setSaving] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -125,10 +125,10 @@ export default function SettingsPage() {
   const [disabledRules, setDisabledRules] = useState<Record<string, boolean>>({});
   const [rulesSaving, setRulesSaving] = useState(false);
   const [originators, setOriginators] = useState<TraceOriginatorRow[]>([]);
-  const [originatorsLoading, setOriginatorsLoading] = useState(true);
+  const [originatorState, setOriginatorState] = useState<'idle' | 'loading' | 'done' | 'failed'>('idle');
   const [originatorsOpen, setOriginatorsOpen] = useState(false);
 
-  // Load persisted settings and diagnostic context on mount.
+  // Keep the originator query off the setup path until requested.
   useEffect(() => {
     loadAppSettings().then((s) => {
       if (s?.disabledFilterRules) {
@@ -138,10 +138,6 @@ export default function SettingsPage() {
         setLowVolumeMode(true);
       }
     }).catch(() => {});
-    listTraceOriginators()
-      .then(setOriginators)
-      .catch(() => setOriginators([]))
-      .finally(() => setOriginatorsLoading(false));
   }, []);
 
   const handleRuleToggle = useCallback(async (ruleId: string, disabled: boolean) => {
@@ -211,7 +207,7 @@ export default function SettingsPage() {
     try {
       setLowVolumeMode(next);
       await saveAppSettings({ lowVolumeMode: next });
-      setFlash(`Low-volume mode ${next ? 'on' : 'off'}. Re-provision below to apply the new alert thresholds.`);
+      setFlash(`Low-volume mode ${next ? 'on' : 'off'}. Review Provisioning to apply the new alert thresholds.`);
       setTimeout(() => setFlash(null), 6000);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -222,7 +218,6 @@ export default function SettingsPage() {
   }
 
   async function handleStreamFilterToggle(next: boolean) {
-    if (streamFilterSaving) return;
     if (streamFilterSaving) return;
     setStreamFilterSaving(true);
     setError(null);
@@ -247,7 +242,7 @@ export default function SettingsPage() {
     try {
       setSearchCadence(next);
       await saveAppSettings({ searchCadence: next });
-      setFlash(`Detection cadence set to ${next}. Re-provision below to apply.`);
+      setFlash(`Detection cadence set to ${next}. Review Provisioning to apply.`);
       setTimeout(() => setFlash(null), 6000);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -262,16 +257,14 @@ export default function SettingsPage() {
   const firstRun = ready && legacyAlert === false && fresh && !configuredEvents;
   const datasetField = <>
     <div className={s.field}>
-      <label className={s.label} htmlFor="dataset-input">
-        Dataset name
-      </label>
-      <input
+      <TextField
+        label="Dataset name"
         id="dataset-input"
         disabled={saving} maxLength={128}
-        className={s.input}
+        aria-invalid={!valid}
         type="text"
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={setDraft}
         placeholder="otel"
         spellCheck={false}
         autoCapitalize="none"
@@ -304,6 +297,7 @@ export default function SettingsPage() {
     </div>
   </>;
 
+  const preview = ready && <TelemetryPreview key={trimmed} dataset={valid ? trimmed : ''} active={!dirty} />;
   const navGroups: readonly NavGroup[] = [
     {
       title: 'Setup',
@@ -311,8 +305,8 @@ export default function SettingsPage() {
         ...(firstRun ? [{ id: 'dataset', label: 'Telemetry dataset' }] : []),
         { id: 'event-storage', label: 'APM event storage' },
         { id: 'provisioning', label: 'Provisioning' },
-        { id: 'ownership', label: 'Search ownership' },
-        { id: 'dataset-acceleration', label: 'Dataset acceleration' },
+        ...(!fresh ? [{ id: 'ownership', label: 'Search ownership' }] : []),
+        ...(!firstRun ? [{ id: 'dataset-acceleration', label: 'Dataset acceleration' }] : []),
         { id: 'server-investigations', label: 'Server-side investigations' },
       ],
     },
@@ -341,12 +335,16 @@ export default function SettingsPage() {
 
   return (
     <div className={s.page}>
-      <div>
-        <h1 className={s.title}>Settings</h1>
-        <p className={s.subtitle}>
-          App-level configuration stored in the Cribl pack-scoped key-value store.
-        </p>
+      <div className={s.header}>
+        <PageHeader breadcrumbs={<Breadcrumbs><Breadcrumb>Settings</Breadcrumb></Breadcrumbs>} />
       </div>
+      {inventory && (fresh || revision > 0) && <div className={s.progress}>
+        <Stepper aria-label="Setup progress">
+          <Step title="Data and storage" variant={storageReady ? 'complete' : 'current'} />
+          <Step title="Schedule searches" variant={scheduled ? 'complete' : storageReady ? 'current' : 'waiting'} />
+          <Step title="Verify runs" variant={!scheduled ? 'waiting' : verifiedPlan === planKey ? 'complete' : 'current'} />
+        </Stepper>
+      </div>}
 
       {error && <StatusBanner kind="error">{error}</StatusBanner>}
       {settingsLoadError && (
@@ -356,7 +354,7 @@ export default function SettingsPage() {
         </StatusBanner>
       )}
 
-      {ready && <SettingsSetupStatus key={configuredEvents} onPlan={onPlan} storageReady={storageReady} />}
+      {ready && <SettingsSetupStatus key={planKey} onPlan={setInventory} firstRun={firstRun} storageReady={storageReady} />}
 
       <div className={s.layout}>
         <aside className={s.navCol}>
@@ -376,7 +374,12 @@ export default function SettingsPage() {
             <p className={s.sectionHelp}>Choose the existing dataset with your OpenTelemetry spans and logs.
               APM saves this choice when you confirm event storage.</p>
             {datasetField}
+            {preview}
           </div>}
+          {inventory && <section className={s.card} aria-labelledby="workload-heading">
+            <h2 className={s.sectionTitle} id="workload-heading">Review the workload</h2>
+            <SetupPlan volume={inventory.volume} owners={inventory.owners} />
+          </section>}
           {ready && legacyAlert !== null && <EventStorage
             key={JSON.stringify([currentDataset, configuredEvents, fresh, firstRun && trimmed])}
             telemetry={firstRun ? (valid ? trimmed : '') : currentDataset} current={currentDataset}
@@ -394,9 +397,13 @@ export default function SettingsPage() {
             </StatusBanner>}
             {!storageReady && <p>Verify APM event storage before provisioning scheduled searches.</p>}
             {ready && storageReady && legacyAlert === false && !incompatibleCadence && <ProvisioningPanel
-              key={JSON.stringify([currentDataset, configuredEvents, currentCadence, currentStreamFilter, currentLowVolume, backendAlerts])}
-              config={backendAlerts ? BACKEND_ALERT_CONFIG : APM_PROVISIONER_CONFIG}
-              afterReconcile={verifySavedSearches}
+              key={JSON.stringify([currentDataset, configuredEvents, currentCadence, currentStreamFilter, currentLowVolume, backendAlerts, keepSeries])}
+              config={panelConfig(keepSeries, backendAlerts)}
+              afterReconcile={async http => {
+                const steps = await verifySavedSearches(http);
+                setRevision(n => n + 1);
+                return steps;
+              }}
               helpText={
                 <>
                   Scheduled searches read spans from <code>{currentDataset}</code> and
@@ -414,11 +421,16 @@ export default function SettingsPage() {
             />}
           </div>
 
-          {storageReady && legacyAlert === false && !settingsLoadError && <SearchOwnership />}
+          {storageReady && legacyAlert === false && !settingsLoadError && <>
+            <section className={s.card}>
+              <RecentRuns key={planKey} onCheck={ok => setVerifiedPlan(ok ? planKey : '')} />
+            </section>
+            {!fresh && <SearchOwnership />}
+          </>}
 
-          <div id="dataset-acceleration" className={s.card}>
+          {!firstRun && <div id="dataset-acceleration" className={s.card}>
             {ready && <DatasetProvisioningPanel />}
-          </div>
+          </div>}
 
           <InvestigationSetup />
 
@@ -451,6 +463,7 @@ export default function SettingsPage() {
         </div>
 
         {datasetField}
+        {preview}
 
         <div className={s.actions}>
           <button
@@ -629,7 +642,14 @@ export default function SettingsPage() {
         <button
           type="button"
           className={s.diagnosticToggle}
-          onClick={() => setOriginatorsOpen((o) => !o)}
+          onClick={() => {
+            if (!originatorsOpen && (originatorState === 'idle' || originatorState === 'failed')) {
+              setOriginatorState('loading');
+              listTraceOriginators().then(rows => { setOriginators(rows); setOriginatorState('done'); })
+                .catch(() => setOriginatorState('failed'));
+            }
+            setOriginatorsOpen(o => !o);
+          }}
           aria-expanded={originatorsOpen}
         >
           <span className={s.sectionTitle}>Trace originators</span>
@@ -645,7 +665,8 @@ export default function SettingsPage() {
           Classifications drive the user-trace filter rules above. See{' '}
           <code>HEURISTICS.md</code> for the signal priority.
         </p>
-        {originatorsLoading ? (
+        {originatorState === 'failed' ? <p role="alert">Could not read classifications. Check Search permissions and reopen this section to retry.</p>
+        : originatorState === 'loading' ? (
           <div className={s.fieldHelp}>Loading classifications…</div>
         ) : originators.length === 0 ? (
           <div className={s.fieldHelp}>

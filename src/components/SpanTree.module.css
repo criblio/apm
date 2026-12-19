@@ -20,6 +20,10 @@
   transition: background var(--cds-transition-fast);
   min-height: 28px;
 }
+.row:focus-visible {
+  outline: 2px solid var(--cds-color-accent);
+  outline-offset: -2px;
+}
 .row:hover {
   background: var(--cds-color-bg-subtle);
 }

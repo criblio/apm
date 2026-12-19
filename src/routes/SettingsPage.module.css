@@ -11,13 +11,17 @@
  */
 .layout {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: var(--cds-space-xl);
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  padding-inline: 16px;
   align-items: flex-start;
 }
 @media (max-width: 960px) {
   .layout {
-    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 0;
+  }
+  .layout .contentCol {
+    grid-column: span 12;
   }
   .navCol {
     display: none;
@@ -25,10 +29,12 @@
 }
 
 .navCol {
+  grid-column: span 3;
   min-width: 0;
 }
 
 .contentCol {
+  grid-column: span 9;
   display: flex;
   flex-direction: column;
   gap: var(--cds-space-lg);
@@ -79,10 +85,20 @@
   color: var(--cds-color-accent);
 }
 
-.title {
-  font: var(--cds2-typography-heading-xl);
-  color: var(--cds2-color-foreground-default);
-  margin: 0 0 var(--cds-space-xs);
+.header {
+  position: sticky;
+  top: 0;
+  background: var(--cds-color-bg);
+  z-index: 2;
+}
+
+.progress {
+  overflow-x: auto;
+  padding: 4px;
+}
+
+.card, .groupHeading {
+  scroll-margin-top: 70px;
 }
 
 .subtitle {

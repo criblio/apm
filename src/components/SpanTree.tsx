@@ -60,6 +60,15 @@ export default function SpanTree({ trace, selectedSpanId, onSelect }: Props) {
           <div
             key={span.spanID}
             className={`${s.row} ${isError ? s.error : ''} ${isSelected ? s.rowSelected : ''}`}
+            role="button"
+            tabIndex={0}
+            aria-pressed={isSelected}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelect(span.spanID);
+              }
+            }}
             onClick={() => onSelect(span.spanID)}
           >
             <div className={s.label} style={{ paddingLeft: `${12 + depth * 18}px` }}>

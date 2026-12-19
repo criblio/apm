@@ -6,7 +6,7 @@ import TraceLogsView from '../components/TraceLogsView';
 import { PartialFailureBanner } from '@criblio/app-utils/partial-failure-banner';
 import { getTrace, getTraceLogs } from '../api/search';
 import { summarizeTrace } from '../api/transform';
-import { formatDurationUs } from '../utils/spans';
+import { formatDurationUs, traceWindow } from '../utils/spans';
 import type { JaegerTrace, TraceLogEntry, TraceSummary } from '../api/types';
 import InvestigateButton from '../components/InvestigateButton';
 import { eventWindow, type InvestigationSeed } from '../api/agentContext';
@@ -52,7 +52,11 @@ type Tab = 'timeline' | 'logs';
 export default function TraceView() {
   const { traceId } = useParams();
   const [searchParams] = useSearchParams();
-  const lookback = searchParams.get('lookback') ?? '-1h';
+  const at = searchParams.get('at');
+  const pinned = traceWindow(at);
+  const lookback = pinned?.earliest ?? searchParams.get('lookback') ?? '-1h';
+  const logStart = pinned?.earliest ?? '-24h';
+  const latest = pinned?.latest ?? 'now';
 
   const [trace, setTrace] = useState<JaegerTrace | null>(null);
   const [loading, setLoading] = useState(true);
@@ -72,7 +76,7 @@ export default function TraceView() {
     setTrace(null);
     setSelectedSpanId(null);
     setLogs([]);
-    getTrace(traceId, lookback, 'now')
+    getTrace(traceId, lookback, latest)
       .then((t) => {
         if (cancelled) return;
         setTrace(t);
@@ -91,7 +95,7 @@ export default function TraceView() {
     return () => {
       cancelled = true;
     };
-  }, [traceId, lookback]);
+  }, [traceId, lookback, latest]);
 
   // Fetch logs in parallel. We use a wide 24h lookback because otel logs
   // can drift slightly from the span timestamps and this query is
@@ -101,7 +105,7 @@ export default function TraceView() {
     let cancelled = false;
     setLoadingLogs(true);
     setLogsFailure(null);
-    getTraceLogs(traceId, '-24h', 'now')
+    getTraceLogs(traceId, logStart, latest)
       .then((rows) => {
         if (!cancelled) setLogs(rows);
       })
@@ -117,7 +121,7 @@ export default function TraceView() {
     return () => {
       cancelled = true;
     };
-  }, [traceId, logsRetry]);
+  }, [traceId, logStart, latest, logsRetry]);
 
   const summary = useMemo(() => (trace ? summarizeTrace(trace) : null), [trace]);
   const selectedSpan = useMemo(
@@ -180,6 +184,7 @@ export default function TraceView() {
             {' · '}
             {loadingLogs ? 'loading logs…' : `${logs.length} log entries`}
           </div>
+          {pinned && <div className={s.subtitle}>Three-minute sample centered on {new Date(Number(at) * 1000).toLocaleString()}</div>}
           {trace.warnings?.length ? <div className={s.subtitle}>{trace.warnings.join(' ')}</div> : null}
           <div className={s.traceIdMono}>{trace.traceID}</div>
         </div>

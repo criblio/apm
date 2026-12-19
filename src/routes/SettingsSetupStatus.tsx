@@ -12,7 +12,8 @@ import { useEffect, useState } from 'react';
 import { createBrowserHttpClient } from '@criblio/app-utils/provisioner';
 import { getEventDataset } from '../api/eventDataset';
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
-import { planOnly, type PlanAction } from '../api/provisioner';
+import { ownerSummary, workload } from '../api/setupReadiness';
+import { planOnly, legacySeries } from '../api/provisioner';
 import { getStatus as getDatasetStatus } from '../api/datasetProvisioner';
 import { retiringAlert } from '../api/legacyAlert';
 import LifecycleStatus from './LifecycleStatus';
@@ -24,7 +25,19 @@ interface CheckState {
   detail: string;
 }
 
-export default function SettingsSetupStatus({ onPlan, storageReady }: { storageReady: boolean; onPlan: (legacy: boolean, backend: boolean, fresh: boolean) => void }) {
+export interface Inventory {
+  legacyAlert: boolean;
+  backendAlerts: boolean;
+  fresh: boolean;
+  provisioned: boolean;
+  keepSeries: boolean;
+  owners: ReturnType<typeof ownerSummary>;
+  volume: ReturnType<typeof workload>;
+}
+
+export default function SettingsSetupStatus({ onPlan, storageReady, firstRun }: {
+  storageReady: boolean; firstRun: boolean; onPlan: (inventory?: Inventory) => void;
+}) {
   const [searches, setSearches] = useState<CheckState>({
     loading: true,
     ok: false,
@@ -41,13 +54,13 @@ export default function SettingsSetupStatus({ onPlan, storageReady }: { storageR
     const http = createBrowserHttpClient();
 
     void planOnly(http)
-      .then(({ actions, backend, current }) => {
+      .then(({ actions, backend, current, plan }) => {
         if (cancelled) return;
         const legacy = retiringAlert(actions);
-        onPlan(legacy, backend, current.length === 0);
-        const missing = actions.filter(
-          (a: PlanAction) => a.kind === 'create' || a.kind === 'update',
-        );
+        const missing = actions.filter(a => a.kind !== 'noop');
+        onPlan({ legacyAlert: legacy, backendAlerts: backend, fresh: current.length === 0,
+          provisioned: !legacy && !missing.length, keepSeries: current.some(row => row.id === legacySeries),
+          owners: ownerSummary(current), volume: workload({ plan, backend }) });
         setSearches({
           loading: false,
           ok: !legacy && missing.length === 0,
@@ -59,10 +72,13 @@ export default function SettingsSetupStatus({ onPlan, storageReady }: { storageR
       })
       .catch((err) => {
         if (cancelled) return;
+        onPlan(undefined);
         setSearches({
           loading: false,
           ok: false,
-          detail: `Could not check: ${err instanceof Error ? err.message : String(err)}`,
+          detail: err instanceof Error && /\b403\b/.test(err.message)
+            ? 'Saved search access denied. Ask an administrator to check App Settings → Permissions.'
+            : 'Could not verify the inventory. Check Search access and reload.',
         });
       });
 
@@ -128,12 +144,12 @@ export default function SettingsSetupStatus({ onPlan, storageReady }: { storageR
           anchor="provisioning"
           anchorLabel="Provisioning"
         />
-        <CheckRow
+        {!firstRun && <CheckRow
           state={dataset}
           label="Dataset compatibility"
           anchor="dataset-acceleration"
           anchorLabel="Dataset acceleration"
-        />
+        />}
       </ul>
     </section>
   );
@@ -161,7 +177,10 @@ function CheckRow({
         <div className={s.checkDetail}>{state.detail}</div>
       </div>
       {!state.ok && !state.loading && (
-        <a className={s.checkAction} href={`#${anchor}`}>
+        <a className={s.checkAction} href={'#' + anchor} onClick={e => {
+          e.preventDefault();
+          document.getElementById(anchor)?.scrollIntoView({ block: 'start' });
+        }}>
           Jump to {anchorLabel} →
         </a>
       )}

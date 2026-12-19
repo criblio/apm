@@ -29,6 +29,12 @@ export function traceTimeline(trace: JaegerTrace): Timeline<JaegerSpan> {
   return buildTimeline(trace.spans, jaegerSpanAccessors);
 }
 
+/** Share the bounded sample window with a time-pinned Trace link. */
+export function traceWindow(at: string | null) {
+  if (!at || !/^[1-9]\d{9}$/.test(at)) return;
+  return { earliest: String(Number(at) - 90), latest: String(Number(at) + 90) };
+}
+
 /** Format a μs duration as a short human string. */
 export function formatDurationUs(us: number): string {
   if (us < 1000) return `${us.toFixed(0)} μs`;
