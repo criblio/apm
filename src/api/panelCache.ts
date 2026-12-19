@@ -1,60 +1,11 @@
-/**
- * Panel cache reader — uses `$vt_results` with a `jobName=[...]`
- * array to batch-read every Cribl APM Home and System Architecture
- * panel in a single Cribl Search job. Partitions the mixed result
- * stream client-side by the auto-populated `jobName` column on
- * each row and hands each partition to the existing grouping /
- * parsing helpers in `search.ts`.
- *
- * Why this exists: the live panel queries are expensive (full
- * span aggregation per page load) AND each one pays ~500 ms of
- * queue wait in the Cribl Search worker pool, so a home page with
- * 5 panels used to cost 8–15 s end-to-end. The scheduled searches
- * set up by the provisioner persist the aggregated rows into
- * `$vt_results`; this reader serves them back in ~1 s total.
- *
- * Cache miss semantics: if the scheduled search hasn't run yet
- * (fresh install, dataset just changed) or the range on the page
- * isn't the 1h default the searches are scheduled for, the
- * reader returns `null` for that panel and the caller falls back
- * to the live query. Cache miss is a graceful degradation, not
- * an error.
- *
- * See ROADMAP §2b.2 for the full rationale and
- * `docs/research/cribl-saved-searches.md` for empirical timing
- * numbers that motivate this design.
- */
 import { latestRunRows, readVtResults, runStartedMs } from '@criblio/app-utils/vt-results';
 import { getSearchCadence } from '@criblio/app-utils/cadence';
 import { kqlStringLiteral } from './kqlSafety';
 import { runQuery } from './cribl';
-import {
-  getHomePanelJobNames,
-  getSystemArchPanelJobNames,
-  getSvcDetailPanelJobNames,
-} from './provisionedSearches';
 import { groupSlowTraceClasses, groupErrorClasses } from './search';
 import { applyFilterRulesToRaw, DEFAULT_FILTER_RULES } from './errorFilter';
-import { toDependencyEdges, toMessagingEdges } from './transform';
-import type {
-  ServiceSummary,
-  ServiceBucket,
-  SlowTraceClass,
-  ErrorClass,
-  DependencyEdge,
-  OperationSummary,
-  TraceBrief,
-} from './types';
+import type { ErrorClass } from './types';
 
-/** Panels any Cribl APM page can pull from the cache. When a
- * page only needs a subset (e.g. Home doesn't need dependency
- * edges) it simply ignores the extra keys.
- *
- * The `dependencies` field is the pre-merged DependencyEdge[] —
- * RPC edges (via Q.dependencies) + messaging edges (via
- * Q.messagingDependencies) glued together the same way
- * `search.ts::getDependencies` does at runtime. The cache
- * consumer gets the exact same shape as the live path. */
 /** Per-service health + alert state from the alerts scheduled search.
  *  Includes both the health metrics and the state machine output. */
 export interface CachedAlertRow {
@@ -74,24 +25,6 @@ export interface CachedAlertRow {
   consecutiveGood: number;
   fireCount: number;
   transitionedTo: string;
-}
-
-export interface CachedPanels {
-  serviceSummaries: ServiceSummary[] | null;
-  serviceBuckets: ServiceBucket[] | null;
-  slowClasses: SlowTraceClass[] | null;
-  errorClasses: ErrorClass[] | null;
-  /** Same grouping as errorClasses but without the default filter
-   * rules applied — used by the "show unfiltered" toggle on Home. */
-  unfilteredErrorClasses: ErrorClass[] | null;
-  /** Per-rule drop counts feeding the panel's "N hidden" affordance. */
-  errorDroppedBy: Record<string, number> | null;
-  dependencies: DependencyEdge[] | null;
-  alertRows: CachedAlertRow[] | null;
-  /** Latest bucket timestamp observed across the cached panels,
-   * in milliseconds since epoch. Used by the UI to render a
-   * "Cached N s ago" indicator. Null if nothing cached. */
-  lastUpdatedMs: number | null;
 }
 
 function toNum(v: unknown): number {
@@ -116,85 +49,29 @@ function readCachedPanelsRaw(
   return readVtResults(jobNames, { latestRunOnly: false, runQuery });
 }
 
-/** Parse the service-summary partition into ServiceSummary[]. */
-function parseServiceSummaries(
-  rows: Record<string, unknown>[],
-): ServiceSummary[] {
-  return rows.map((r) => {
-    const requests = toNum(r.requests);
-    const errors = toNum(r.errors);
-    return {
-      service: String(r.svc ?? 'unknown'),
-      requests,
-      errors,
-      errorRate: toNum(r.error_rate),
-      p50Us: toNum(r.p50_us),
-      p95Us: toNum(r.p95_us),
-      p99Us: toNum(r.p99_us),
-    };
-  });
-}
-
-/** Parse the service-time-series partition into ServiceBucket[]. */
-function parseServiceBuckets(
-  rows: Record<string, unknown>[],
-): ServiceBucket[] {
-  return rows.map((r) => ({
-    service: String(r.svc ?? 'unknown'),
-    bucketMs: toNum(r.bucket) * 1000,
-    requests: toNum(r.requests),
-    errors: toNum(r.errors),
-    p50Us: toNum(r.p50_us),
-    p95Us: toNum(r.p95_us),
-    p99Us: toNum(r.p99_us),
-  }));
-}
-
-/** Parse + merge RPC and messaging dependency partitions into
- * the same DependencyEdge[] shape `search.ts::getDependencies`
- * returns. Either partition may be null if that scheduled
- * search hasn't run yet; callers get a partial edge list in
- * that case rather than an error. */
-function mergeDependencyEdges(
-  rpcRows: Record<string, unknown>[] | null,
-  msgRows: Record<string, unknown>[] | null,
-): DependencyEdge[] | null {
-  if (!rpcRows && !msgRows) return null;
-  const rpc = rpcRows ? toDependencyEdges(rpcRows) : [];
-  const msg = msgRows ? toMessagingEdges(msgRows) : [];
-  return [...rpc, ...msg];
-}
-
-/**
- * Read all Home panel caches in one batched $vt_results query.
- * Returns a `CachedPanels` struct with populated fields for every
- * panel that had cached rows, and `null` for panels whose
- * scheduled search hasn't run yet. The caller falls back to the
- * live query path for any null field.
- */
-// NOTE: RED panels (service summary, time series, dependencies) are read
-// metrics-first at the source functions in search.ts — NOT here. This
-// cache reader serves only the non-metric-shaped panels the pages need
-// (slow trace classes, error classes, alerts). Pages fetch it
-// **non-blocking** so it never gates the fast metrics-backed RED panels.
-// See docs/metrics-migration-plan.md.
-
+// Services loads RED and alert state independently. Only retrieve examples
+// here so unrelated retained runs cannot crowd them out of the row cap.
 export async function listCachedHomePanels(
   rules: import('./errorFilter').ErrorFilterRule[] = DEFAULT_FILTER_RULES,
-): Promise<CachedPanels> {
-  const names = getHomePanelJobNames();
-  const partitions = await readCachedPanelsRaw(names);
-  return buildCachedPanels(partitions, rules);
+) {
+  const slow = 'criblapm__home_slow_traces';
+  const errors = 'criblapm__home_error_spans';
+  const partitions = await readCachedPanelsRaw([slow, errors]);
+  const slowRows = partitions.get(slow);
+  const errorRows = partitions.get(errors);
+  return {
+    slowClasses: slowRows?.length ? groupSlowTraceClasses(slowRows) : null,
+    errorClasses: errorRows?.length ? groupErrorClasses(applyFilterRulesToRaw(errorRows, rules).kept) : null,
+    lastUpdatedMs: newestSample(partitions.values()),
+  };
 }
 
-/** Same pattern for the System Architecture view. Includes the
- * Home-shared service summary + time series panels because the
- * arch page reuses them; this way both pages benefit from the
- * same scheduled runs. */
-export async function listCachedSysarchPanels(): Promise<CachedPanels> {
-  const names = getSystemArchPanelJobNames();
-  const partitions = await readCachedPanelsRaw(names);
-  return buildCachedPanels(partitions);
+function newestSample(groups: Iterable<Record<string, unknown>[]>) {
+  let latest = 0;
+  for (const rows of groups) {
+    for (const row of rows) latest = Math.max(latest, toNum(row._time) * 1000);
+  }
+  return latest || null;
 }
 
 // A dashboard's selected lookback must not replace the scheduled alert's
@@ -247,63 +124,6 @@ function parseAlertRows(rows: Record<string, unknown>[]): CachedAlertRow[] {
   }));
 }
 
-/** Shared partition → typed-struct builder. Any panel not present
- * in the partition map stays null. */
-function buildCachedPanels(
-  partitions: Map<string, Record<string, unknown>[]>,
-  rules: import('./errorFilter').ErrorFilterRule[] = DEFAULT_FILTER_RULES,
-): CachedPanels {
-  let lastUpdatedMs: number | null = null;
-  for (const rows of partitions.values()) {
-    for (const row of rows) {
-      const t = toNum(row._time) * 1000;
-      if (t > 0 && (lastUpdatedMs === null || t > lastUpdatedMs)) {
-        lastUpdatedMs = t;
-      }
-    }
-  }
-
-  const get = (name: string): Record<string, unknown>[] | null => {
-    const rows = partitions.get(name);
-    return rows && rows.length > 0 ? rows : null;
-  };
-
-  const summaryRows = get('criblapm__home_service_summary');
-  const timeSeriesRows = get('criblapm__home_service_time_series');
-  const slowRows = get('criblapm__home_slow_traces');
-  const errorRows = get('criblapm__home_error_spans');
-  const depRows = get('criblapm__sysarch_dependencies');
-  const msgDepRows = get('criblapm__sysarch_messaging_deps');
-  const alertsRows = get('criblapm__home_alerts');
-
-  // Compute the filter once and reuse for all three error-related
-  // fields. groupErrorClasses is cheap (linear over ≤300 rows).
-  const errorFilter = errorRows ? applyFilterRulesToRaw(errorRows, rules) : null;
-
-  return {
-    serviceSummaries: summaryRows ? parseServiceSummaries(summaryRows) : null,
-    serviceBuckets: timeSeriesRows ? parseServiceBuckets(timeSeriesRows) : null,
-    slowClasses: slowRows ? groupSlowTraceClasses(slowRows) : null,
-    errorClasses: errorFilter ? groupErrorClasses(errorFilter.kept) : null,
-    unfilteredErrorClasses: errorRows ? groupErrorClasses(errorRows) : null,
-    errorDroppedBy: errorFilter ? errorFilter.droppedBy : null,
-    dependencies: mergeDependencyEdges(depRows, msgDepRows),
-    alertRows: alertsRows ? parseAlertRows(latestRunRows(alertsRows)) : null,
-    lastUpdatedMs,
-  };
-}
-
-// ── Errors-page focused cache reader ─────────────────────────
-//
-// The ErrorsPage only needs `criblapm__home_error_spans` — pulling
-// the full home-panel bundle (summary + time series + slow traces
-// + alerts) over the wire just to discard everything else is
-// wasted work. This reader fetches the single panel and runs the
-// filter + grouping inline.
-//
-// Falls back to live query on the caller side when the cache is
-// stale or unavailable (returns `null`).
-
 export interface CachedErrorClasses {
   classes: ErrorClass[];
   unfilteredClasses: ErrorClass[];
@@ -317,15 +137,7 @@ export async function listCachedErrorClasses(
   const partitions = await readCachedPanelsRaw(['criblapm__home_error_spans']);
   const rows = partitions.get('criblapm__home_error_spans');
   if (!rows || rows.length === 0) return null;
-  // Track the most recent _time across all returned rows so the UI
-  // can show a freshness indicator ("cache updated 2m ago").
-  let lastUpdatedMs: number | null = null;
-  for (const r of rows) {
-    const t = toNum(r._time) * 1000;
-    if (t > 0 && (lastUpdatedMs === null || t > lastUpdatedMs)) {
-      lastUpdatedMs = t;
-    }
-  }
+  const lastUpdatedMs = newestSample([rows]);
   const { kept, droppedBy } = applyFilterRulesToRaw(rows, rules);
   return {
     classes: groupErrorClasses(kept),
@@ -422,116 +234,6 @@ export async function listCachedIncidents(): Promise<
   }
   incidents.sort((a, b) => b.lastFireMs - a.lastFireMs);
   return incidents;
-}
-
-// ── ServiceDetail panel cache ─────────────────────────────────
-
-export interface CachedSvcDetailPanels {
-  summary: ServiceSummary | null;
-  buckets: ServiceBucket[] | null;
-  operations: OperationSummary[] | null;
-  recentErrors: TraceBrief[] | null;
-  dependencies: DependencyEdge[] | null;
-  lastUpdatedMs: number | null;
-}
-
-function parseOperationSummaries(
-  rows: Record<string, unknown>[],
-  serviceName: string,
-): OperationSummary[] {
-  return rows
-    .filter((r) => String(r.svc ?? '') === serviceName)
-    .map((r) => ({
-      operation: String(r.name ?? 'unknown'),
-      requests: toNum(r.requests),
-      errors: toNum(r.errors),
-      errorRate: toNum(r.error_rate),
-      p50Us: toNum(r.p50_us),
-      p95Us: toNum(r.p95_us),
-      p99Us: toNum(r.p99_us),
-    }))
-    .sort((a, b) => b.requests - a.requests)
-    .slice(0, 50);
-}
-
-function parseRecentErrorTraces(
-  rows: Record<string, unknown>[],
-  serviceName: string,
-): TraceBrief[] {
-  const byTrace = new Map<string, { traceID: string; startTime: number; errorCount: number }>();
-  for (const r of rows) {
-    if (String(r.svc ?? '') !== serviceName) continue;
-    const tid = String(r.trace_id ?? '');
-    if (!tid) continue;
-    const t = toNum(r._time) * 1_000_000;
-    let acc = byTrace.get(tid);
-    if (!acc) {
-      acc = { traceID: tid, startTime: t, errorCount: 0 };
-      byTrace.set(tid, acc);
-    }
-    acc.errorCount += 1;
-    if (t > acc.startTime) acc.startTime = t;
-  }
-  return Array.from(byTrace.values())
-    .sort((a, b) => b.startTime - a.startTime)
-    .slice(0, 20)
-    .map((a) => ({
-      traceID: a.traceID,
-      durationUs: 0,
-      startTime: a.startTime,
-      errorCount: a.errorCount,
-    }));
-}
-
-/**
- * Read the ServiceDetail panels from the cache. Reuses five of the
- * six existing Home + SysArch scheduled searches — their data is
- * already per-service, just unfiltered. The reader applies the
- * service-name filter client-side. Only one new scheduled search
- * is needed: `criblapm__svc_operations` for per-(service, op)
- * rollups.
- */
-export async function listCachedSvcDetailPanels(
-  serviceName: string,
-): Promise<CachedSvcDetailPanels> {
-  const names = getSvcDetailPanelJobNames();
-  const partitions = await readCachedPanelsRaw(names);
-
-  let lastUpdatedMs: number | null = null;
-  for (const rows of partitions.values()) {
-    for (const row of rows) {
-      const t = toNum(row._time) * 1000;
-      if (t > 0 && (lastUpdatedMs === null || t > lastUpdatedMs)) {
-        lastUpdatedMs = t;
-      }
-    }
-  }
-
-  const get = (name: string): Record<string, unknown>[] | null => {
-    const rows = partitions.get(name);
-    return rows && rows.length > 0 ? rows : null;
-  };
-
-  const summaryRows = get('criblapm__home_service_summary');
-  const timeSeriesRows = get('criblapm__home_service_time_series');
-  const errorSpanRows = get('criblapm__home_error_spans');
-  const opsRows = get('criblapm__svc_operations');
-  const depRows = get('criblapm__sysarch_dependencies');
-  const msgDepRows = get('criblapm__sysarch_messaging_deps');
-
-  const allSummaries = summaryRows ? parseServiceSummaries(summaryRows) : null;
-  const summary = allSummaries?.find((s) => s.service === serviceName) ?? null;
-  const allBuckets = timeSeriesRows ? parseServiceBuckets(timeSeriesRows) : null;
-  const buckets = allBuckets?.filter((b) => b.service === serviceName) ?? null;
-
-  return {
-    summary,
-    buckets,
-    operations: opsRows ? parseOperationSummaries(opsRows, serviceName) : null,
-    recentErrors: errorSpanRows ? parseRecentErrorTraces(errorSpanRows, serviceName) : null,
-    dependencies: mergeDependencyEdges(depRows, msgDepRows),
-    lastUpdatedMs,
-  };
 }
 
 // ── Metric catalog cache ──────────────────────────────────

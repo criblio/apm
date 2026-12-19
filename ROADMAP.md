@@ -1,6 +1,6 @@
 # Cribl APM roadmap
 
-Reviewed December 18, 2026 for v0.22.0. Our primary user is an on-call
+Reviewed December 19, 2026 after v0.22.0. Our primary user is an on-call
 engineer trying to identify the affected service and explain a change.
 We have exercised two applications. The next test is whether an operator
 unfamiliar with this project can set up a third, trust the results and
@@ -24,29 +24,23 @@ UI responsiveness as a regression check.
 
 ### 1. Get to a real trace without a developer
 
-The installer should be able to tell what access is required, what will
-run continuously and what success looks like before changing the workspace.
+The [guided setup candidate](docs/sessions/2026-12-19-guided-setup.md)
+checks a draft dataset, previews an observed trace, explains access and
+scheduled volume and checks recent runs. The operator can use these
+checks without injecting a failure or creating demo events.
 
-1. **Check inputs with a bounded preview.** Select a source, sample recent
-   spans and show one service, request count, trace and age of the newest
-   data. Validate service identity, span kind, time units, duration, trace
-   and parent IDs. Distinguish missing permissions, no recent traffic,
-   unsupported schema and an unavailable engine. Explain the effect of
-   missing logs, optional session IDs or infrastructure labels.
-2. **Review the plan.** List reads, writes, grants, scheduled starts/day,
-   event retention and the owners of existing searches. Explain the
-   difference between telemetry, metrics and APM history. Show what can
-   work before provisioning. Require explicit choices for migrations and
-   never silently replace a private search.
-3. **Verify progress after Apply.** Show the most recent success for
-   ingestion, queries, metric export, evaluator, incident fold and
-   notifications. Offer a specific recovery action for each failure.
-   The checklist must survive a reload, reuse existing storage and never
-   restart an ambiguous write. Keep evidence visible as baselines warm up.
-4. **Finish with a useful investigation.** Open an observed service, follow
-   a request to its trace and dependencies, and copy a time-pinned link.
-   Offer a safe synthetic demonstration only on request. No live fault or
-   permanent demo event should be required for setup.
+1. **Prove onboarding with an unfamiliar operator.** Observe where they get
+   stuck from source selection to the first service, trace and dependency.
+   Verify recovery from denied access, a missing engine and an interrupted
+   setup. Make it easy to share a time-pinned link with a second responder.
+2. **Verify outcomes after Apply.** Match successful jobs to actual metric
+   samples, fresh evaluator commits, incident membership and delivery
+   receipts. Show the last good observation and a recovery action per stage.
+   Reconstruct from workspace state on reload. Never repeat an ambiguous
+   write or take ownership based on an absent search.
+3. **Make access review actionable.** Show affected owners and bindings
+   per change. Test a restricted installer and responder before widening
+   availability. Design an optional guided demo using synthetic evidence.
 
 Proposed acceptance target for a workspace with data already flowing is a
 first verified trace in under five minutes and a clear ready or blocked
@@ -66,9 +60,9 @@ as regression fixtures alongside the new application.
   mode, grant revocation and uninstall. Track narrower capabilities in
   SEARCH-17151 and SEARCH-17152. Show the exact denied action and who can
   resolve it. Changing the dataset selector cannot restrict access.
-- **Verify Lake compatibility.** Integrate and retest the [Lake v2 peer fix](https://github.com/criblio/apm/pull/259)
-  against the current stack. Check database edges, messaging metrics and
-  all affected scheduled queries on both storage paths. Add split trace,
+- **Verify Lake compatibility.** Recheck the integrated [Lake v2 peer fix](https://github.com/criblio/apm/pull/259)
+  on an upgraded Lake installation. Verify database edges, messaging
+  metrics and all affected scheduled queries on both storage paths. Add split trace,
   log and metric source mapping after the single-source walkthrough works.
   Reuse OTel semantic roles in provisioning, panels and Investigator.
 - **Separate application health from pipeline health.** A missing or stale
@@ -106,13 +100,14 @@ an explicitly configured SLO.
 
 ## Engineering priorities alongside onboarding
 
-1. **Bound unattended load.** The [35-search inventory](docs/sessions/2026-12-18-search-load.md)
-   projects 7,926 scheduled starts/day at staging settings, plus backend
-   jobs. Benchmark the edge join and combining six percentile emitters
-   into two. Verify external consumers before retiring unused caches.
-   Expose optional messaging and diagnostic profiles with clear fallback
-   behavior. Keep error references, incident inputs and alert cadence intact.
-   Measure at least 24 hours per workload before committing savings.
+1. **Bound unattended load.** At five-minute cadence new installations
+   omit an unused series cache and schedule 7,638 starts/day. Preserve the
+   [35-search plan](docs/sessions/2026-12-18-search-load.md) for upgrades
+   where present. Compare actual CPU, export completeness, bytes and
+   interactive queue delay for at least 24 hours on each workload. Check
+   external readers before offering retirement. Test optional messaging
+   and diagnostics, then test percentile consolidation in isolation.
+   Require no dropped series or change in alert and incident decisions.
 2. **Make installation and recovery repeatable.** Run clean install,
    upgrade, rollback, lost-response and uninstall checks with the same
    artifact. Verify backend identity on same-version skips, binding

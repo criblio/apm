@@ -1,0 +1,45 @@
+.preview, .plan {
+  font: var(--cds2-typography-body-sm-normal);
+  color: var(--cds2-color-foreground-muted);
+  overflow-wrap: anywhere;
+}
+.preview {
+  margin-top: var(--cds-space-lg);
+  padding-top: var(--cds-space-md);
+  border-top: 1px solid var(--cds-color-border-subtle);
+}
+.preview p, .plan p { margin: var(--cds-space-sm) 0; }
+.preview summary, .plan summary {
+  color: var(--cds2-color-foreground-default);
+  cursor: pointer;
+}
+.preview strong, .plan strong { color: var(--cds2-color-foreground-default); }
+.actions, .stats {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-space-md);
+  flex-wrap: wrap;
+}
+.stats { margin: var(--cds-space-md) 0; }
+.stats > div { flex: 1 1 110px; }
+.stats dd {
+  margin: 2px 0 0;
+  color: var(--cds2-color-foreground-default);
+  font: var(--cds2-typography-heading-md);
+  font-variant-numeric: tabular-nums;
+}
+.result {
+  background: var(--cds-color-bg-subtle);
+  padding: var(--cds-space-md);
+  border-radius: var(--cds-radius-md);
+  margin: var(--cds-space-md) 0;
+}
+.waterfall {
+  overflow: auto;
+  max-height: 320px;
+}
+.waterfall > div { min-width: 560px; }
+.problem { color: var(--cds-color-danger); }
+.plan { margin-bottom: var(--cds-space-lg); }
+.plan li { margin: var(--cds-space-xs) 0; }
+.plan details { margin: var(--cds-space-md) 0; }

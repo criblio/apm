@@ -111,6 +111,13 @@ function spansBase(): string {
   return `${datasetClause()} | where isnotnull(end_time_unix_nano)`;
 }
 
+// Database peers and messaging destinations require span attributes. Keep
+// the column itself in the filter: on Lake v2 Parquet, projecting only
+// nested keys can fail when reading several OTel aliases from the same map.
+function dependencySpansWithAttributes(): string {
+  return `${spansBase()} and isnotnull(attributes)`;
+}
+
 /**
  * Field-access helpers — pick between the flat acceleration columns
  * (when the dataset-ruleset + acceleratedFields are provisioned,
@@ -395,6 +402,20 @@ export const reviewTraceLimit = 100;
 const waterfallFields = (opts?: QueryOpts) => `trace_id, span_id, parent_span_id, name, kind,
               start_time_unix_nano, end_time_unix_nano,
               status_code=${statusCodeExpr(opts)}, service_name=${svcExpr(opts)}`;
+
+// Setup can inspect an unsaved source. Never change the active dataset
+// or project arbitrary resource attributes into the preview.
+export const previewLimit = 100;
+export function previewSpans(dataset: string) {
+  return `dataset="${kqlDatasetId(dataset)}"
+    | where isnotnull(start_time_unix_nano) or isnotnull(end_time_unix_nano)
+    | project _time, ${waterfallFields()}
+    | sort by _time desc | limit ${previewLimit}`;
+}
+
+export function previewActivity(dataset: string) {
+  return `dataset="${kqlDatasetId(dataset)}" | project _time | limit 1`;
+}
 
 /** This one fixed template is the only larger job the service review can
  * request. The reviewer binds both placeholders from completed Search rows. */
@@ -1976,7 +1997,7 @@ export function attrCatalog(sampleSpans: number = 5000, live?: { service?: strin
 /** Database clients may have no instrumented server span. A peer address
  * describes a dependency, never an inferred server-side error or service. */
 export function databaseDependencies(): string {
-  return `${spansBase()}
+  return `${dependencySpansWithAttributes()}
     | where ${KIND} in ("3", "client", "span_kind_client")
     | where isnotempty(tostring(${semanticExpr('db.system')}))
     | extend parent=${svcExpr()}, child=tostring(${semanticExpr('peer')}),
@@ -2163,7 +2184,7 @@ export function traceLogs(traceId: string): string {
  * latency metric.
  */
 export function messagingDependencies(opts?: QueryOpts): string {
-  return `${spansBase()}
+  return `${dependencySpansWithAttributes()}
     | extend svc=${svcExpr(opts)},
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2"),
@@ -2524,7 +2545,7 @@ export function metricDurationExport(opts?: { sampleRate?: number }): string {
  */
 export function metricEdgeCallsExport(): string {
   return `${spansBase()}
-    | extend svc=tostring(resource.attributes['service.name']),
+    | extend _time=bin(_time, 1m), svc=tostring(resource.attributes['service.name']),
             parent_sid=tostring(parent_span_id),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             outcome=iff(tostring(status.code)=="2", "error", "ok")
@@ -2538,8 +2559,7 @@ export function metricEdgeCallsExport(): string {
         | project trace_id, psid, psvc
       ) on trace_id, $left.parent_sid == $right.psid
     | where svc != psvc
-    | summarize value=count() by bin(_time, 1m), parent=psvc, child=svc, outcome
-    | project-rename _time=bin_time_1m
+    | summarize value=count() by _time, parent=psvc, child=svc, outcome
     | extend name="${METRIC_EDGE_CALLS_TOTAL}"
     | export to metrics type=counter timeField=_time nameField=name valueField=value labelFields=[parent, child, outcome]`;
 }
@@ -2594,7 +2614,7 @@ export function metricEdgeLatencyP95Export(): string {
 /** Messaging (kafka etc.) edge counter, labelled by (svc, dest, op,
  *  system, outcome). Mirrors messagingDependencies(). */
 export function metricMessagingExport(): string {
-  return `${spansBase()}
+  return `${dependencySpansWithAttributes()}
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             outcome=iff(tostring(status.code)=="2", "error", "ok"),
@@ -2611,7 +2631,7 @@ export function metricMessagingExport(): string {
 
 /** Messaging latency histogram per (svc, dest, op, system). */
 export function metricMessagingDurationExport(): string {
-  return `${spansBase()}
+  return `${dependencySpansWithAttributes()}
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,
@@ -2629,7 +2649,7 @@ export function metricMessagingDurationExport(): string {
 /** Messaging latency p95 GAUGE emitter — precomputed percentile(dur_ms,95)
  *  per (svc, dest, op, system) per minute. Replaces the histogram read. */
 export function metricMessagingLatencyP95Export(): string {
-  return `${spansBase()}
+  return `${dependencySpansWithAttributes()}
     | extend svc=tostring(resource.attributes['service.name']),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             dur_ms=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000000.0,

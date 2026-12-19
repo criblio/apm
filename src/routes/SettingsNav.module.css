@@ -3,7 +3,7 @@
   flex-direction: column;
   gap: var(--cds-space-md);
   position: sticky;
-  top: var(--cds-space-lg);
+  top: 70px;
   padding: var(--cds-space-md);
   background: var(--cds-color-bg);
   border: 1px solid var(--cds-color-border-subtle);

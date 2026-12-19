@@ -60,7 +60,6 @@ it('classifies by kind and convention independently of operation, library and se
   expect(Q.traceOriginators()).not.toMatch(/span_name|checkout|cart|name_user/);
   expect(Q.traceOriginators()).toContain('synthetic_request');
   expect(Q.rawSlowestTraces()).not.toContain('root_op matches');
-  expect(Q.databaseDependencies()).toContain("attributes['server.address']");
   expect(Q.serviceInventory()).toContain('span_kind_consumer');
   expect(Q.serviceInventory()).toContain('span_kind_server');
   for (const query of [Q.rawRecentErrorSpans(), Q.alertEvaluator(), Q.prevWindowSummary(),
@@ -71,6 +70,22 @@ it('classifies by kind and convention independently of operation, library and se
   expect(rowToKql(newFilterRow({ attr: 'name', value: 'x' }))).toBe('tostring(name) == "x"');
   expect(Q.attrCatalog(5000, { service: 'new' })).toMatch(/service.name.*"new"\s+\| limit 5000/);
   expect(() => Q.attrCatalog(Infinity)).toThrow();
+});
+
+it('keeps the attributes column for database and messaging dependencies on Lake v2', () => {
+  const peers = Q.databaseDependencies();
+  const messaging = [Q.messagingDependencies(), Q.metricMessagingExport(),
+    Q.metricMessagingDurationExport(), Q.metricMessagingLatencyP95Export()];
+  for (const query of [peers, ...messaging]) {
+    expect(query.split('|')[1].trim()).toBe('where isnotnull(end_time_unix_nano) and isnotnull(attributes)');
+  }
+  expect(peers).toContain("coalesce(attributes['db.system.name'], attributes['db.system'])");
+  expect(peers).toContain("attributes['server.address']");
+  expect(peers).toContain("attributes['peer.service']");
+  for (const query of messaging) {
+    expect(query).toContain("coalesce(attributes['messaging.destination.name'], attributes['messaging.destination'])");
+  }
+  expect(Q.dependencies()).not.toContain('isnotnull(attributes)');
 });
 
 it('groups partial sessions without dropping traces, fusing conflicts or changing errors', () => {

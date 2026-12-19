@@ -91,6 +91,10 @@ Open the app, go to the **Configuration** tab, and:
 
 1. On first install, enter the existing dataset receiving your spans and
    logs under **Setup → Telemetry dataset**. The default is `otel`.
+   Choose **Check last 15 minutes** or **Check last hour** for sparse data.
+   Review the sample and select **Preview trace** to see the request path
+   before saving. Counts describe up to 100 spans. A missing session ID
+   does not invalidate a span. Review access and daily workload below.
 2. Choose **Set up event storage**. Confirm both dataset names. APM creates
    `apm_events` on the engine serving `metrics` with 30 days of retention,
    verifies it and saves both settings together. If a previous attempt already
@@ -99,8 +103,9 @@ Open the app, go to the **Configuration** tab, and:
    writers in place.
 3. In **Setup → Provisioning**, choose **Preview plan**. Review the searches
    and choose **Apply**. With five-minute panels and all derived metrics
-   enabled, the staging plan has 35 searches and 7,926 scheduled starts
-   per day, plus backend work. They keep running with the browser closed.
+   enabled, new installations plan 34 searches and 7,638 starts per day.
+   Upgrades retain an existing time-series cache (35 searches and 7,926
+   starts). Backend work is additional. Schedules run with the browser closed.
    Operators can check the installed plan with `npm run search:load`
    from the matching repository checkout.
 4. Check **Setup → Dataset acceleration**. The built-in acceleration rule
@@ -108,8 +113,9 @@ Open the app, go to the **Configuration** tab, and:
 
 ### 4. Verify the first trace
 
-1. Allow one scheduled cycle, then open **Services**. Pick an active service
-   and a time range with recent traffic. Open **Traces** and select a request.
+1. After two cycles, select **Check recent runs** in Setup. Review any
+   drift, private jobs and failures in Search History. Then open **Services**.
+   Pick an active service and a time range with recent traffic. Open **Traces** and select a request.
 2. Check that the waterfall has the expected service, operation, duration
    and caller. Compare the same period in **Service Map**. A single-service
    trace may have no outgoing dependency.

@@ -44,10 +44,22 @@ export const APM_PROVISIONER_CONFIG: ProvisionerConfig = {
   seedLookups: SEED_LOOKUPS,
 };
 
-export const BACKEND_ALERT_CONFIG: ProvisionerConfig = {
-  ...APM_PROVISIONER_CONFIG,
-  plan: () => getProvisioningPlan().map(row => row.id === sources.alerts ? alertView(desiredPolicy()) : row),
-};
+// Services reads its chart from Metrics or directly from telemetry. Keep
+// managing an installed cache for external readers, never create a new one.
+// Use inventory on every preview so a reload needs no extra KV flag.
+export const legacySeries = 'criblapm__home_service_time_series';
+export function planForInventory(definitions: ReturnType<typeof getProvisioningPlan>, keepSeries: boolean,
+  policy?: ReturnType<typeof desiredPolicy>) {
+  return definitions.filter(row => keepSeries || row.id !== legacySeries)
+    .map(row => policy && row.id === sources.alerts ? alertView(policy) : row);
+}
+
+export function panelConfig(keepSeries: boolean, backend: boolean): ProvisionerConfig {
+  return {
+    ...APM_PROVISIONER_CONFIG,
+    plan: () => planForInventory(getProvisioningPlan(), keepSeries, backend ? desiredPolicy() : undefined),
+  };
+}
 
 export async function planOnly(http: HttpClient) {
   // Snapshot the settings before the first await. Reading the installed
@@ -67,7 +79,7 @@ export async function planOnly(http: HttpClient) {
     if (target && target !== destination) throw Error('Event destination changed. Restore the installed binding before provisioning. Migrate event history separately.');
   }
   if (backend && !policy) throw Error('Backend alerts require a 5m or 10m cadence.');
-  const plan = definitions.map(row => backend && policy && row.id === sources.alerts ? alertView(policy) : row);
+  const plan = planForInventory(definitions, current.some(row => row.id === legacySeries), backend ? policy : undefined);
   const validation = validateProvisionerPlan(APM_PROVISIONER_CONFIG, plan);
   if (!validation.ok) throw new ProvisionPlanError(validation.problems);
   return { plan, current, actions: diffProvisioned(plan, current), backend };
