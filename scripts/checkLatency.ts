@@ -7,6 +7,7 @@ import { recentScheduledJobs } from '../src/api/handoffReadiness.js';
 import { metricExport } from '../src/api/scheduledResults.js';
 import { metricLatencyPercentileExport } from '../src/api/queries.js';
 import { LATENCY_QUANTILES, METRIC_OP_LATENCY_MS, METRIC_REQUEST_LATENCY_MS } from '../src/api/metricNames.js';
+import { latencyQuerySince, firstLatencyMinute } from '../src/api/latencySchedules.js';
 import { historyJob } from './eventHistory.js';
 import { compareLatency } from './latencyComparison.js';
 
@@ -20,7 +21,8 @@ async function main() {
     const name = byOperation ? METRIC_OP_LATENCY_MS : METRIC_REQUEST_LATENCY_MS;
     const id = byOperation ? 'criblapm__metric_op_lat_p95' : 'criblapm__metric_req_lat_p95';
     const job = jobs.find(j => j.id.startsWith(id + '.'));
-    if (job?.status !== 'completed' || job.query !== metricLatencyPercentileExport('all', { byOperation })) {
+    const expected = latencyQuerySince(metricLatencyPercentileExport('all', { byOperation }), firstLatencyMinute(job?.query));
+    if (job?.status !== 'completed' || job.query !== expected) {
       throw Error('Wait for the grouped export.');
     }
     const start = Number(job.earliestEpoch) / 1000, end = Number(job.latestEpoch) / 1000;

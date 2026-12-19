@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { configureProvisioning } from '../provisioningSettings';
 import { getProvisioningPlan, splitLatencySchedules } from '../provisionedSearches';
-import { latencyFamilies } from '../latencySchedules';
+import { firstLatencyMinute, latencyFamilies, latencyQuerySince } from '../latencySchedules';
 import { installedGroups } from '../scheduleOptions';
 import { panelConfig, plannedEmitters, planOnly } from '../provisioner';
 import { workload, runChecks } from '../setupReadiness';
@@ -36,7 +36,7 @@ afterEach(() => {
 function workspace() {
   const split = splitLatencySchedules().map(row => ({ ...row, user: 'member' }));
   const rows: SearchRow[] = [...getProvisioningPlan().filter(row => !split.some(s => row.id === s.id)), ...split];
-  const jobs = split.map(row => ({ id: row.id + '.1', status: 'completed', query: row.query, timeCreated: time }));
+  const jobs = split.map(row => ({ id: row.id + '.1', status: 'completed', query: row.query, timeCreated: time, latestEpoch: time }));
   const bindings: { id: string; conf: { savedQueryId: string } }[] = [];
   const writes: string[] = [];
   const client = {
@@ -100,6 +100,16 @@ it('uses two one-pass scheduled queries for new workspaces but probes six backfi
   expect(repair.every(e => e.coverageLabels?.quantile && !e.query.includes('mv-expand quantile'))).toBe(true);
 });
 
+it('guards the already exported interval with an exact immutable boundary', () => {
+  const query = splitLatencySchedules()[0].query;
+  const result = latencyQuerySince(query, time / 1000);
+  expect(firstLatencyMinute(result)).toBe(time / 1000);
+  expect(() => latencyQuerySince(result, time / 1000)).toThrow();
+  expect(() => latencyQuerySince(query, time / 1000 + 1)).toThrow();
+  expect(() => latencyQuerySince(query, time / 1000 + 300)).toThrow();
+  expect(firstLatencyMinute(result.replace('1800000000', '1800000000 or true'))).toBeUndefined();
+});
+
 it('preserves old schedules on upgrade and migrates or restores only on explicit apply', async () => {
   const { rows, client, jobs, writes } = workspace();
   const before = await planOnly(client);
@@ -107,6 +117,11 @@ it('preserves old schedules on upgrade and migrates or restores only on explicit
   expect(await migrateLatency(client, false, false)).toHaveLength(6);
   expect(writes).toHaveLength(0);
   await migrateLatency(client, false, true);
+  for (const id of writes.slice(-2)) {
+    const query = rows.find(s => s.id === id)!.query!;
+    expect(firstLatencyMinute(query)).toBe(time / 1000);
+    expect(query).toContain('| where _time >= ' + time / 1000);
+  }
   expect(writes.slice(-2).every(id => id.endsWith('_p95'))).toBe(true);
   const after = await planOnly(client);
   expect(after.actions.every(a => a.kind === 'noop')).toBe(true);
@@ -118,7 +133,10 @@ it('preserves old schedules on upgrade and migrates or restores only on explicit
   for (const job of jobs) job.query = rows.find(r => job.id.startsWith(r.id + '.'))!.query!;
   await migrateLatency(client, true, true);
   expect(writes.slice(6, 8).every(id => id.endsWith('_p95'))).toBe(true);
-  expect((await planOnly(client)).plan).toEqual(before.plan);
+  const restored = await planOnly(client);
+  expect(restored.actions.every(a => a.kind === 'noop')).toBe(true);
+  expect(restored.plan).toEqual(before.plan.map(s => latencyFamilies.some(p => s.id.startsWith(p))
+    ? { ...s, query: latencyQuerySince(s.query, time / 1000) } : s));
   expect(client.post).not.toHaveBeenCalled();
   expect(client.del).not.toHaveBeenCalled();
 });
@@ -134,6 +152,9 @@ it('rejects edits, extra bindings, late jobs, ambiguous writes and overlapping s
   jobs[0].status = 'running';
   await expect(migrateLatency(client, false, true)).rejects.toThrow(/finish/);
   jobs[0].status = 'completed';
+  jobs[0].latestEpoch = time - 60_000;
+  await expect(migrateLatency(client, false, true)).rejects.toThrow(/finish/);
+  jobs[0].latestEpoch = time;
   vi.setSystemTime(time + 280_000);
   await expect(migrateLatency(client, false, true)).rejects.toThrow(/quiet/);
   expect(writes).toHaveLength(0);

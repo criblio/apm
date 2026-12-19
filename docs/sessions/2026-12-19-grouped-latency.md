@@ -53,6 +53,24 @@ The tradeoff is one minute of additional chart delay. Telemetry reaching
 Search even later may still change a later comparison. The evaluator,
 one- and two-minute schedules, split writers and backfill stay unchanged.
 
+## Catch-up during a change of phase
+
+On staging the scheduler caught up the new 18:41 slot at 18:43 UTC
+after the old 18:40 slot had already run. Both covered 18:35 to 18:40.
+The trial left two copies of 840 gauge points (240 service and 600
+operation). Every pair had the same minimum and maximum. A longer
+average that includes this interval can still overweight these minutes.
+Do not replay it again. Let those samples expire under normal retention.
+
+The operator migration now checks that the latest completed jobs ended
+exactly at the intended boundary. On each writer it activates, it puts
+that boundary before export as an inclusive lower limit on the minute.
+A catch-up job can run but cannot write an already-covered minute.
+Provisioning preserves the validated epoch, never an arbitrary saved
+expression. Selective backfills remain independent. A read-only replay
+over both actual intervals retained zero points from the old window and
+all 843 from the next. This check does not rewrite any historical data.
+
 ## Upgrade contract
 
 - New installations keep the p95 IDs and create only two latency writers.

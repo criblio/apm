@@ -404,7 +404,8 @@ npm run search:latency
 ```
 
 Applying pauses four old schedules and replaces the two p95 definitions
-in place. Check the six IDs in the preview. Stop concurrent deployments
+in place. A fixed first eligible minute prevents a cron change from
+re-exporting the preceding window. Check the six IDs in the preview. Stop concurrent deployments
 and configuration edits. Switching can briefly leave labels missing if
 interrupted. Review the preview before retrying. Roll back an upgraded
 installation with `npm run provision:latency -- --restore` followed by the

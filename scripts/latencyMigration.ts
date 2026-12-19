@@ -4,6 +4,7 @@ import { ownership, type SearchRow } from '../src/api/handoffPlan.js';
 import { recentScheduledJobs } from '../src/api/handoffReadiness.js';
 import { notificationCounts } from '../src/api/searchHandoff.js';
 import { getProvisioningPlan, splitLatencySchedules } from '../src/api/provisionedSearches.js';
+import { firstLatencyMinute, latencyQuerySince } from '../src/api/latencySchedules.js';
 import { planOnly } from '../src/api/provisioner.js';
 
 export class LatencyError extends Error {}
@@ -25,13 +26,17 @@ export function latencyChanges(inventory: SearchRow[], restore: boolean) {
     };
     const found = inventory.filter(s => s.id === id);
     const original = found[0];
+    const since = firstLatencyMinute(original?.query);
+    const installed = (row: ProvisionedSearch) => ({ ...row, query: latencyQuerySince(row.query, since) });
     const allowed = (definition: ProvisionedSearch) =>
-      ownership(definition, original, 'operator') === 'legacy';
+      ownership(installed(definition), original, 'operator') === 'legacy';
     if (found.length !== 1 || (!allowed(single) && !allowed(next))) {
       throw new LatencyError('Require all six original member-owned definitions or their exact migrated versions. Review ' + id);
     }
     const target = restore ? single : next;
-    if (!isSameAsPlan(target, original)) changes.push({ original, previous: restore ? next : single, next: target });
+    if (!isSameAsPlan(installed(target), original)) {
+      changes.push({ original, previous: installed(restore ? next : single), next: target });
+    }
   }
   const primary = (change: Change) => Number(change.next.id.endsWith('_p95'));
   return changes.sort((a, b) => (restore ? -1 : 1) * (primary(a) - primary(b)));
@@ -53,11 +58,13 @@ export async function migrateLatency(http: HttpClient, restore: boolean, apply: 
     const last = jobs[0];
     if (jobs.some(j => !['completed', 'canceled', 'failed'].includes(j.status)) ||
         ((original.schedule as { enabled: boolean }).enabled &&
-        (!last || last.timeCreated < bucket || last.query !== original.query || last.status !== 'completed'))) {
+        (!last || last.timeCreated < bucket || last.latestEpoch !== bucket || last.query !== original.query || last.status !== 'completed'))) {
       throw new LatencyError('Wait for current latency jobs to finish before switching.');
     }
   }
-  for (const { original, previous, next } of changes) {
+  for (const change of changes) {
+    const { original, previous, next } = change;
+    if (next.schedule.enabled) next.query = latencyQuerySince(next.query, bucket / 1000);
     const path = savedSearchesPath(next.id);
     const read = async () => {
       const page = await http.get(path) as { count: number; items: SearchRow[] };
