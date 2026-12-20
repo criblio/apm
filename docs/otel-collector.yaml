@@ -1,0 +1,28 @@
+# Run beside the instrumented application. Exports traces only.
+# CRIBL_OTLP_GRPC_ENDPOINT is the Search Source address:port without a scheme.
+# Inject both environment variables at runtime, using a secret for the token.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
+      http:
+        endpoint: 127.0.0.1:4318
+
+processors:
+  batch: {}
+
+exporters:
+  otlp_grpc/cribl:
+    endpoint: "${env:CRIBL_OTLP_GRPC_ENDPOINT}"
+    headers:
+      authorization: "Bearer ${env:CRIBL_OTLP_TOKEN}"
+    tls:
+      insecure: false
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp_grpc/cribl]
