@@ -1,8 +1,11 @@
-import { Outlet } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { CONFIGURATION_PATH } from '../routes/paths';
+import { useSetupInventory } from '../routes/useSetupInventory';
 import Sidebar from './Sidebar';
 import ProvisioningBanners from './ProvisioningBanners';
 import { useStore } from '@criblio/app-utils/store';
-import { settingsReady } from '../api/appSettings';
+import { hasSavedSource, settingsReady } from '../api/appSettings';
 import StatusBanner from './StatusBanner';
 import { useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
 import s from './AppShell.module.css';
@@ -13,14 +16,27 @@ export default function AppShell() {
   // Avoid starting queries against the wrong dataset before KV resolves.
   const ready = useStore(settingsReady);
   const error = useDatasetLoadError();
+  const location = useLocation();
+  const [entry] = useState(location.key);
+  const saved = useStore(hasSavedSource);
+  // A CLI installation can have searches but no KV settings. Check before
+  // opening setup, and leave deep links and subsequent navigation alone.
+  const firstVisit = ready && !error && !saved && location.key === entry &&
+    location.pathname === '/' && !location.search && !location.hash;
+  const { inventory, problem } = useSetupInventory(firstVisit, dataset, 0);
+  if (firstVisit && inventory?.fresh) return <Navigate to={CONFIGURATION_PATH} replace />;
+  const checking = firstVisit && !inventory && !problem;
   return (
     <div className={s.shell}>
       <Sidebar />
       <main className={s.content}>
-        <ProvisioningBanners />
+        {checking || (firstVisit && problem) ? <StatusBanner kind="info">
+          {problem || 'Checking for an existing APM installation…'}{' '}
+          <Link to={CONFIGURATION_PATH}>Open settings</Link>
+        </StatusBanner> : <ProvisioningBanners />}
         {error && <StatusBanner kind="error">Could not load storage settings. Showing defaults.
           Reload before recording incident updates.</StatusBanner>}
-        {ready || error ? <Outlet key={dataset} /> : <p role="status">Loading APM settings…</p>}
+        {!checking && (ready || error ? <Outlet key={dataset} /> : <p role="status">Loading APM settings…</p>)}
       </main>
     </div>
   );

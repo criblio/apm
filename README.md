@@ -63,11 +63,12 @@ before inviting other responders.
 
 ### 1. Make OpenTelemetry data available to Cribl Search
 
-Cribl APM reads from a dataset that already contains OTel data (default
-name `otel`). The dataset needs:
-
-- **Spans** — OTel span rows with `end_time_unix_nano` populated
-- **Logs** — rows with a `body` field
+**[Connect an OpenTelemetry agent or Collector](docs/connect-opentelemetry.md)**
+or download the [Collector configuration](docs/otel-collector.yaml).
+Send OTLP to an OpenTelemetry Source in Cribl Search and route the spans
+to a Search dataset on a Lakehouse Engine for fast queries. The app
+expects individual span records with OpenTelemetry IDs, timestamps, kind
+and service identity. Related logs and native metrics are optional.
 
 APM uses the engine's `metrics` dataset for native metrics and derived
 time series. The Metrics page can also read rows with
@@ -87,22 +88,28 @@ stands up the OpenTelemetry Demo and ships it into Cribl Cloud.
 
 ### 3. Point it at your data and provision
 
-Open the app, go to the **Configuration** tab, and:
+On a fresh installation, opening APM takes you to **Set up Cribl APM**.
+Use **Configuration** to return to setup or **Show all settings** to
+reach workspace options and diagnostics. Deep links still open their target.
 
-1. On first install, enter the existing dataset receiving your spans and
-   logs under **Setup → Telemetry dataset**. The default is `otel`.
+1. Under **Telemetry dataset**, use **Browse datasets** or enter the
+   ID receiving your spans and logs. The suggested ID is `otel`.
    Choose **Check last 15 minutes** or **Check last hour** for sparse data.
    Review the sample and select **Preview trace** to see the request path
    before saving. Counts describe up to 100 spans. A missing session ID
-   does not invalidate a span. Review access and daily workload below.
-2. Choose **Set up event storage**. Confirm both dataset names. APM creates
+   does not invalidate a span. If Search cannot list saved searches,
+   **Retry setup check** checks Search and the app backend immediately.
+   You can still sample traces while access is being resolved.
+2. Choose **Continue to event storage**, then **Set up event storage**.
+   Confirm both dataset names. APM creates
    `apm_events` on the engine serving `metrics` with 30 days of retention,
    verifies it and saves both settings together. If a previous attempt already
    created it, review the proposed reuse. On existing installations, use
-   **Workspace → Dataset** to change telemetry. Upgrades keep history and
+   **Telemetry dataset** to change telemetry. Upgrades keep history and
    writers in place.
-3. In **Setup → Provisioning**, choose **Preview plan**. Review the searches
-   and choose **Apply**. With five-minute panels and all derived metrics
+3. Choose **Preview plan**. Review the searches and lookups, then
+   choose **Create 30 searches**. The number reflects your plan.
+   Existing installations use **Apply**. With five-minute panels and all derived metrics
    enabled, new installations plan 30 searches and 6,486 starts per day.
    Under **Review the workload → Optional schedules**, skip messaging if
    your services use no brokers or queues, and skip comparison diagnostics
@@ -115,22 +122,25 @@ Open the app, go to the **Configuration** tab, and:
    reduces that to 31 active searches and 6,774 starts. Backend work is additional. Schedules run with the browser closed.
    Operators can check the installed plan with `npm run search:load`
    from the matching repository checkout.
-4. Check **Setup → Dataset acceleration**. The built-in acceleration rule
-   applies only to the default `otel` Search dataset. APM leaves Lake alone.
+
+Under **Diagnostics and optional tools**, APM offers dataset acceleration
+only for the supported `otel` Lakehouse Engine source. Cribl Lake sources
+skip acceleration. Backfill is optional for historical metrics. New metrics
+arrive automatically as scheduled searches run.
 
 ### 4. Verify the first trace
 
-1. After two cycles, select **Check recent runs** in Setup. Review any
-   drift, private jobs and failures in Search History. Check request samples,
-   committed alert events and incident membership independently. Confirm
-   notification delivery at the destination. Then open **Services**.
-   Pick an active service and a time range with recent traffic. Open **Traces** and select a request.
+1. After **Setup complete**, choose **Find traces** and select a recent
+   request. The app verifies the saved search definitions immediately.
+   Trace Search can read your spans while the first exports run.
 2. Check that the waterfall has the expected service, operation, duration
    and caller. Compare the same period in **Service Map**. A single-service
    trace may have no outgoing dependency. On the active dataset choose
    **Copy trace link** in the preview to share a three-minute window
    with another authorized responder.
-3. If Services is empty, check the source and time range in **Trace Search**.
+3. After two cycles, select **Check recent runs** in Diagnostics to review
+   request samples, alert commits and incident membership. Confirm notification
+   delivery separately. If Services is empty, check the source and time range in **Trace Search**.
    If recent spans exist, check **Configuration → Setup** and Search History
    for denied, delayed or failed jobs. A blank chart during warm-up cannot
    establish that a service is healthy.
@@ -221,7 +231,7 @@ scheduled searches, lookups, dataset configuration and any enabled
 notifications. If a request returns 403, ask an administrator to check
 product permissions and the installed app’s Strict mode setting.
 
-For manual server investigations, open **Configuration → Setup → Server-side
+For manual server investigations, open **Configuration → Workspace → Server-side
 investigations** and confirm the switch for this installation. In **Investigate**,
 enter a question and press **Enter**. Clicking **Investigate** on a service
 or alert starts a session immediately using its context and time range.

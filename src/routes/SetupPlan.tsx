@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@capra/core';
 import { createBrowserHttpClient } from '../api/provisioner';
 import { inspectSetup, reviewAccess, type Outcome } from '../api/setupOutcomes';
-import type { Inventory } from './SettingsSetupStatus';
+import type { Inventory } from './useSetupInventory';
 import s from './SetupGuide.module.css';
 
 export function SetupPlan({ owners, volume }: Pick<Inventory, 'owners' | 'volume'>) {
@@ -53,7 +53,7 @@ export function SetupPlan({ owners, volume }: Pick<Inventory, 'owners' | 'volume
   </div>;
 }
 
-export function RecentRuns({ onCheck }: { onCheck: (ok: boolean) => void }) {
+export function RecentRuns() {
   const [results, setResults] = useState<Awaited<ReturnType<typeof inspectSetup>>['runs']>();
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
   const [lastGood, setLastGood] = useState<Record<string, Outcome>>({});
@@ -67,14 +67,12 @@ export function RecentRuns({ onCheck }: { onCheck: (ok: boolean) => void }) {
     request.current = controller;
     setPending(true);
     setError('');
-    onCheck(false);
     try {
       const { runs, outcomes: observed } = await inspectSetup(createBrowserHttpClient(), controller.signal);
       if (controller.signal.aborted) return;
       setResults(runs);
       setOutcomes(observed);
       setLastGood(previous => ({ ...previous, ...Object.fromEntries(observed.filter(o => o.ok).map(o => [o.label, o])) }));
-      onCheck(runs.length > 0 && runs.every(row => row.ok) && observed.every(row => row.ok));
     } catch (err) {
       if (controller.signal.aborted) return;
       setError(err instanceof Error && /\b403\b/.test(err.message)
@@ -83,8 +81,8 @@ export function RecentRuns({ onCheck }: { onCheck: (ok: boolean) => void }) {
     } finally { request.current = null; if (!controller.signal.aborted) setPending(false); }
   }
   return <div className={s.plan}>
-    <h3>Verify scheduled runs</h3>
-    <p>Allow two cycles after Apply. This checks the latest visible runs for key inputs, metric exports, alerts and incidents.
+    <h3>Check scheduled results</h3>
+    <p>Optional after setup. Allow two cycles after Apply for results to appear. This checks the latest visible runs for key inputs, metric exports, alerts and incidents.
       It reads metric samples and runs up to one bounded Search to compare alert history. Verify delivery at the notification destination separately.</p>
     <Button size="sm" variant="secondary" disabled={pending} onClick={check}>
       {pending ? 'Checking…' : 'Check recent runs'}

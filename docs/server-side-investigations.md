@@ -7,7 +7,7 @@ proxy, web search or MCP integration is required.
 
 ## Run a server investigation
 
-1. Open **Configuration → Setup → Server-side investigations**. Use the
+1. Open **Configuration → Workspace → Server-side investigations**. Use the
    switch and confirm **Enable server investigations**. This saves the
    installation-wide `areInvestigations` flag in `settings/app`. No
    re-provisioning is needed. The retired provider's setting is ignored.

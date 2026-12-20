@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Breadcrumb, Breadcrumbs, Button, PageHeader, Step, Stepper, Switch, TextField } from '@capra/core';
+import { Breadcrumb, Breadcrumbs, Button, PageHeader, Step, Stepper, Switch } from '@capra/core';
 import { useStore } from '@criblio/app-utils/store';
 import StatusBanner from '../components/StatusBanner';
 import ProvisioningPanel from '@criblio/app-utils/provisioning-panel';
@@ -8,10 +8,15 @@ import {
 } from '../api/provisioner';
 import { inspectEventStorage } from '../api/eventStorage';
 import EventStorage from './EventStorage';
+import InstallSchedules from './InstallSchedules';
 import { eventDatasetStore } from '../api/eventDataset';
 import DatasetProvisioningPanel from '../components/DatasetProvisioningPanel';
 import MetricsBackfillPanel from '../components/MetricsBackfillPanel';
-import SettingsSetupStatus, { type Inventory } from './SettingsSetupStatus';
+import LifecycleStatus from './LifecycleStatus';
+import { useSetupInventory } from './useSetupInventory';
+import { Link } from 'react-router-dom';
+import { validSource } from '../api/setupPreview';
+import { ConnectTelemetry, TelemetrySource } from './TelemetrySource';
 import TelemetryPreview from './TelemetryPreview';
 import { OptionalSchedules } from './OptionalSchedules';
 import { RecentRuns, SetupPlan } from './SetupPlan';
@@ -28,22 +33,6 @@ import { useStreamFilterEnabled } from '../hooks/useStreamFilter';
 import { useLowVolumeMode } from '../hooks/useLowVolumeMode';
 import { useSearchCadence } from '../hooks/useSearchCadence';
 import s from './SettingsPage.module.css';
-
-/**
- * Common Cribl Cloud dataset names surfaced as quick-pick suggestions.
- * These are the dataset IDs that ship with a typical Cribl deployment.
- * Users can still type any dataset name — the list is just a shortcut.
- */
-const DATASET_SUGGESTIONS = [
-  'otel',
-  'main',
-  'default_events',
-  'default_logs',
-  'default_spans',
-  'cribl_logs',
-];
-
-const DATASET_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
 function InvestigationSetup() {
   const enabled = useStore(areInvestigations);
@@ -107,16 +96,22 @@ export default function SettingsPage() {
   const currentLowVolume = useLowVolumeMode();
   const currentCadence = useSearchCadence();
   const [draft, setDraft] = useState<string>(currentDataset);
-  const [inventory, setInventory] = useState<Inventory>();
   const [revision, setRevision] = useState(0);
+  const [retry, setRetry] = useState(0);
   const [scheduleUncertain, setScheduleUncertain] = useState(false);
-  const [verifiedPlan, setVerifiedPlan] = useState('');
-  const { legacyAlert = null, backendAlerts = false, keepSeries = false, fresh = false } = inventory ?? {};
+  const [showStorage, setShowStorage] = useState(false);
+  const [allSettings, setAllSettings] = useState(false);
+  const [installFailures, setInstallFailures] = useState<string[]>();
   const configuredEvents = useStore(eventDatasetStore);
   const [verifiedEvents, setVerifiedEvents] = useState<string>();
-  const storageReady = configuredEvents ? verifiedEvents === configuredEvents : !fresh;
-  const planKey = JSON.stringify([currentDataset, configuredEvents, revision, currentCadence, currentLowVolume, currentStreamFilter]);
-  const scheduled = storageReady && inventory?.provisioned;
+  const scope = JSON.stringify([currentDataset, configuredEvents, retry, currentCadence, currentLowVolume, currentStreamFilter]);
+  const planKey = JSON.stringify([scope, revision]);
+  const { inventory, problem } = useSetupInventory(ready, scope, revision);
+  const { legacyAlert = null, backendAlerts = false, keepSeries = false, fresh = false } = inventory ?? {};
+  const storageVerified = useCallback(() => setVerifiedEvents(scope), [scope]);
+  const storageReady = !!inventory && (configuredEvents ? verifiedEvents === scope : !fresh);
+  const scheduled = storageReady && inventory?.provisioned === true;
+  const installed = !!inventory && !fresh;
   const incompatibleCadence = backendAlerts && currentCadence !== '5m' && currentCadence !== '10m';
   const [saving, setSaving] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
@@ -167,10 +162,10 @@ export default function SettingsPage() {
 
   const trimmed = draft.trim();
   const dirty = trimmed !== currentDataset;
-  const valid = trimmed.length > 0 && DATASET_NAME_PATTERN.test(trimmed);
+  const valid = validSource(trimmed);
 
   async function handleSave() {
-    if (!ready || !valid || saving) return;
+    if (!ready || !inventory || !valid || saving) return;
     setSaving(true);
     setError(null);
     setFlash(null);
@@ -257,65 +252,36 @@ export default function SettingsPage() {
   const cadenceInfo = CADENCE_OPTIONS.find((o) => o.value === currentCadence);
 
   const firstRun = ready && legacyAlert === false && fresh && !configuredEvents;
-  const datasetField = <>
-    <div className={s.field}>
-      <TextField
-        label="Dataset name"
-        id="dataset-input"
-        disabled={saving} maxLength={128}
-        aria-invalid={!valid}
-        type="text"
-        value={draft}
-        onChange={setDraft}
-        placeholder="otel"
-        spellCheck={false}
-        autoCapitalize="none"
-        autoComplete="off"
-        list="dataset-suggestions"
-      />
-      <datalist id="dataset-suggestions">
-        {DATASET_SUGGESTIONS.map((d) => (
-          <option key={d} value={d} />
-        ))}
-      </datalist>
-      {!valid && trimmed.length > 0 && (
-        <div className={s.fieldHelp} style={{ color: 'var(--cds-color-danger)' }}>
-          Only letters, numbers, underscore, and hyphen are allowed.
-        </div>
-      )}
-    </div>
+  const finished = scheduled && !!installFailures;
+  const guided = (fresh || finished) && !allSettings;
+  const storageVisible = !!inventory && (!firstRun || showStorage);
+  const scheduleVisible = storageReady || legacyAlert === true;
+  const canCheckRuns = installed && storageReady && !legacyAlert;
+  const reviewStep = fresh && storageReady;
 
-    <div className={s.suggestions}>
-      {DATASET_SUGGESTIONS.map((d) => (
-        <button
-          key={d}
-          type="button"
-          className={`${s.suggestion} ${draft === d ? s.suggestionActive : ''}`}
-          disabled={saving} onClick={() => setDraft(d)}
-        >
-          {d}
-        </button>
-      ))}
-    </div>
-  </>;
+  useEffect(() => {
+    if (showStorage && firstRun) document.getElementById('event-heading')?.focus();
+  }, [showStorage, firstRun]);
+
+  useEffect(() => {
+    if (finished) document.getElementById('finish-heading')?.focus();
+    else if (reviewStep) document.getElementById('workload-heading')?.focus();
+  }, [reviewStep, finished]);
 
   const preview = ready && <TelemetryPreview key={trimmed} dataset={valid ? trimmed : ''} active={!dirty} />;
   const navGroups: readonly NavGroup[] = [
     {
       title: 'Setup',
       items: [
-        ...(firstRun ? [{ id: 'dataset', label: 'Telemetry dataset' }] : []),
-        { id: 'event-storage', label: 'APM event storage' },
-        { id: 'provisioning', label: 'Provisioning' },
-        ...(!fresh ? [{ id: 'ownership', label: 'Search ownership' }] : []),
-        ...(!firstRun ? [{ id: 'dataset-acceleration', label: 'Dataset acceleration' }] : []),
-        { id: 'server-investigations', label: 'Server-side investigations' },
+        { id: 'dataset', label: 'Telemetry dataset' },
+        ...(storageVisible ? [{ id: 'event-storage', label: 'APM event storage' }] : []),
+        ...(scheduleVisible ? [{ id: 'provisioning', label: 'Scheduled searches' }] : []),
       ],
     },
     {
       title: 'Workspace',
       items: [
-        ...(!firstRun ? [{ id: 'dataset', label: 'Dataset' }] : []),
+        { id: 'server-investigations', label: 'Server-side investigations' },
         { id: 'cadence', label: 'Detection cadence' },
         { id: 'low-volume', label: 'Low-volume mode' },
       ],
@@ -330,6 +296,9 @@ export default function SettingsPage() {
     {
       title: 'Diagnostics',
       items: [
+        ...(ready ? [{ id: 'setup-status', label: 'Backend check' }] : []),
+        ...(canCheckRuns ? [{ id: 'recent-runs', label: 'Scheduled results' }, { id: 'ownership', label: 'Search ownership' }] : []),
+        ...(canCheckRuns && !scheduleUncertain ? [{ id: 'metrics-backfill', label: 'Metrics backfill' }] : []),
         { id: 'originators', label: 'Trace originators' },
       ],
     },
@@ -339,15 +308,9 @@ export default function SettingsPage() {
     <div className={s.page}>
       <div className={s.header}>
         <PageHeader breadcrumbs={<Breadcrumbs><Breadcrumb>Settings</Breadcrumb></Breadcrumbs>} />
+        {(fresh || finished) && <Button variant="secondary" size="sm" disabled={saving} aria-expanded={allSettings} aria-controls="more-settings"
+          onClick={() => setAllSettings(value => !value)}>{guided ? 'Show all settings' : 'Show setup only'}</Button>}
       </div>
-      {inventory && (fresh || revision > 0) && <div className={s.progress}>
-        <Stepper aria-label="Setup progress">
-          <Step title="Data and storage" variant={storageReady ? 'complete' : 'current'} />
-          <Step title="Schedule searches" variant={scheduled ? 'complete' : storageReady ? 'current' : 'waiting'} />
-          <Step title="Verify runs" variant={!scheduled ? 'waiting' : verifiedPlan === planKey ? 'complete' : 'current'} />
-        </Stepper>
-      </div>}
-
       {error && <StatusBanner kind="error">{error}</StatusBanner>}
       {settingsLoadError && (
         <StatusBanner kind="error">
@@ -356,140 +319,152 @@ export default function SettingsPage() {
         </StatusBanner>
       )}
 
-      {ready && <SettingsSetupStatus key={planKey} onPlan={setInventory} firstRun={firstRun} storageReady={storageReady} />}
-
-      <div className={s.layout}>
-        <aside className={s.navCol}>
+      <div className={guided ? s.wizard : s.layout}>
+        {!guided && <aside className={s.navCol}>
           <SettingsNav groups={navGroups} />
-        </aside>
+        </aside>}
 
         <div className={s.contentCol}>
           {/* ── Setup ────────────────────────────────────────── */}
-          <h2 className={s.groupHeading}>Setup</h2>
-          <p className={s.groupHelp}>
-            {firstRun ? 'Choose your telemetry source. APM sets up event storage before you provision scheduled searches.'
-              : <>Review scheduled searches for <code>{currentDataset}</code>, check dataset compatibility and configure investigations.</>}
-          </p>
-
-          {firstRun && <div id="dataset" className={s.card}>
-            <h2 className={s.sectionTitle}>Telemetry dataset</h2>
-            <p className={s.sectionHelp}>Choose the existing dataset with your OpenTelemetry spans and logs.
-              APM saves this choice when you confirm event storage.</p>
-            {datasetField}
-            {preview}
-          </div>}
-          {inventory && <section className={s.card} aria-labelledby="workload-heading">
-            <h2 className={s.sectionTitle} id="workload-heading">Review the workload</h2>
-            <SetupPlan key={planKey} volume={inventory.volume} owners={inventory.owners} />
-            {ready && <OptionalSchedules installed={inventory.installed} saving={saving} onSaving={setSaving}
-              onFailure={() => setScheduleUncertain(true)} onSaved={() => { setInventory(undefined); setRevision(n => n + 1); }} />}
+          {fresh && <header className={s.guide}>
+            <h1>Set up Cribl APM</h1>
+            <p>Connect your traces, set up event history and schedule the searches that power your dashboards.</p>
+            <div className={s.progress}>
+              <Stepper aria-label="Setup progress">
+                <Step title="Telemetry" variant={storageVisible ? 'complete' : 'current'} />
+                <Step title="Event storage" variant={storageReady ? 'complete' : storageVisible ? 'current' : 'waiting'} />
+                <Step title="Schedule searches" variant={storageReady ? 'current' : 'waiting'} />
+              </Stepper>
+            </div>
+          </header>}
+          {finished && <section className={s.card} aria-labelledby="finish-heading">
+            <div className={s.guide}>
+              <h1 tabIndex={-1} id="finish-heading">Setup complete</h1>
+              <p>APM verified {inventory?.plan.length} saved searches for <strong>{currentDataset}</strong>.
+                Alerts, incidents and deployments will be stored in <strong>{configuredEvents}</strong>.</p>
+              <p>Explore traces now. Dashboards fill in as scheduled searches run. After two cycles,
+                check exports under Diagnostics → Scheduled results.</p>
+              <div className={s.actions}>
+                <Link className={s.forward} to="/traces">Find traces</Link>
+                <Link to="/services">View services</Link>
+              </div>
+            </div>
           </section>}
-          {ready && legacyAlert !== null && <EventStorage
-            key={JSON.stringify([currentDataset, configuredEvents, fresh, firstRun && trimmed])}
+          {installFailures && inventory && !inventory.provisioned && <StatusBanner kind="error">
+            Setup is incomplete. {installFailures.length > 0 && <>Unconfirmed searches · {installFailures.join(', ')}. </>}
+            Review Search permissions and preview the remaining changes before applying.
+          </StatusBanner>}
+          {!finished && scheduled && <StatusBanner kind="info">
+            Scheduled searches are configured. <Link to="/traces">Explore traces</Link> now.
+            Dashboard metrics appear as the searches run.
+          </StatusBanner>}
+
+          <section id="dataset" className={s.card} aria-labelledby="dataset-heading"
+            hidden={guided && (finished || (reviewStep && !dirty))}>
+            <h2 id="dataset-heading" className={s.sectionTitle}>Telemetry dataset</h2>
+            <p className={s.sectionHelp}>APM requires OpenTelemetry traces in OTLP format.
+              Choose the dataset containing individual spans. Logs and native metrics are optional.
+              We recommend a Lakehouse Engine for fast queries. Existing Cribl Lake sources also work.
+              {firstRun ? ' APM saves this choice when you confirm event storage.'
+                : inventory && <> Event history stays on <code>{configuredEvents ?? currentDataset}</code>.
+                  Review scheduled searches after saving a change.</>}
+            </p>
+            {inventory && !firstRun && <div className={s.currentRow}>
+              <span className={s.currentLabel}>Active</span>
+              <span className={s.currentValue}>{currentDataset}</span>
+            </div>}
+            <ConnectTelemetry />
+            <TelemetrySource draft={draft} onChange={setDraft} saving={saving} eventDataset={configuredEvents} />
+            {preview}
+            {ready && !inventory && <div className={s.checkNotice}>
+              {problem ? <>
+                <p role="alert">{problem}</p>
+                <p>APM needs the full list before changing storage or schedules. You can still preview traces above.</p>
+                <Button variant="secondary" onClick={() => setRetry(n => n + 1)}>Retry setup check</Button>
+              </> : <p role="status">Checking saved searches now. You can preview traces while this runs.</p>}
+            </div>}
+            {firstRun && !showStorage && <div className={s.actions}>
+              <Button variant="primary" disabled={!valid || saving} onClick={() => setShowStorage(true)}>Continue to event storage</Button>
+            </div>}
+            {inventory && !firstRun && <>
+              <div className={s.actions}>
+                <button
+                  type="button"
+                  className={s.primaryBtn}
+                  onClick={handleSave}
+                  disabled={!ready || legacyAlert === null || !dirty || !valid || saving}
+                >
+                  {saving ? 'Saving…' : 'Save'}
+                </button>
+                <button
+                  type="button"
+                  className={s.secondaryBtn}
+                  onClick={handleReset}
+                  disabled={!dirty || saving}
+                >
+                  Reset
+                </button>
+                {flash && <span className={s.successFlash}>{flash}</span>}
+              </div>
+            </>}
+          </section>
+
+          {storageVisible && <EventStorage hidden={guided && finished}
+            key={JSON.stringify([scope, fresh, firstRun && trimmed])}
             telemetry={firstRun ? (valid ? trimmed : '') : currentDataset} current={currentDataset}
-            configured={configuredEvents} fresh={fresh} onVerified={setVerifiedEvents} saving={saving} onSaving={setSaving} />}
+            configured={configuredEvents} fresh={fresh} onVerified={storageVerified} saving={saving} onSaving={setSaving} />}
 
-          <div id="provisioning" className={s.card}>
-            {legacyAlert === true && <StatusBanner kind="error">
-              An older investigation trigger is installed. Ask an administrator to run
-              <code> npm run provision -- --dry </code> and review the upgrade before applying it.
-            </StatusBanner>}
-            {legacyAlert === null && <p>Waiting for a verified scheduled search inventory.</p>}
-            {backendAlerts && <p>Backend functions evaluate alerts. Search publishes the results.</p>}
-            {incompatibleCadence && <StatusBanner kind="error">
-              Choose a 5 or 10 minute cadence before provisioning backend alerts.
-            </StatusBanner>}
-            {!storageReady && <p>Verify APM event storage before provisioning scheduled searches.</p>}
-            {scheduleUncertain && <p role="alert">Reload to confirm the shared schedule choices before applying.</p>}
-            {ready && !scheduleUncertain && storageReady && legacyAlert === false && !incompatibleCadence && <ProvisioningPanel
-              key={JSON.stringify([currentDataset, configuredEvents, currentCadence, currentStreamFilter, currentLowVolume, backendAlerts, keepSeries, inventory?.installed])}
-              config={panelConfig(keepSeries, backendAlerts, inventory?.installed)}
-              afterReconcile={async http => {
-                const steps = await verifySavedSearches(http);
-                setRevision(n => n + 1);
-                return steps;
-              }}
-              helpText={
-                <>
-                  Scheduled searches read spans from <code>{currentDataset}</code> and
-                  publish request counts, latency, status mix and service dependencies to Cribl Metrics.
-                  Changing the dataset or filters leaves existing searches unchanged.
-                  Preview the changes, review each search and verify the next scheduled run.
-                </>
-              }
-              dangerHelpText={
-                <>
-                  Deletes every <code>criblapm__*</code> saved search from the
-                  workspace. Metrics and alert history will stop updating.
-                </>
-              }
-            />}
-          </div>
-
-          {storageReady && legacyAlert === false && !settingsLoadError && <>
-            <section className={s.card}>
-              <RecentRuns key={planKey} onCheck={ok => setVerifiedPlan(ok ? planKey : '')} />
+          {scheduleVisible && inventory && !(guided && finished) && <>
+            <section className={s.card} aria-labelledby="workload-heading">
+              <h2 className={s.sectionTitle} tabIndex={-1} id="workload-heading">Review the workload</h2>
+              <SetupPlan key={planKey} volume={inventory.volume} owners={inventory.owners} />
+              {ready && <OptionalSchedules installed={inventory.installed} saving={saving} onSaving={setSaving}
+                onFailure={() => setScheduleUncertain(true)} onSaved={() => setRetry(n => n + 1)} />}
             </section>
-            {!fresh && <SearchOwnership />}
+            <div id="provisioning" className={s.card}>
+              {legacyAlert === true && <StatusBanner kind="error">
+                An older investigation trigger is installed. Ask an administrator to run
+                <code> npm run provision -- --dry </code> and review the upgrade before applying it.
+              </StatusBanner>}
+              {backendAlerts && <p>Backend functions evaluate alerts. Search publishes the results.</p>}
+              {incompatibleCadence && <StatusBanner kind="error">
+                Choose a 5 or 10 minute cadence before provisioning backend alerts.
+              </StatusBanner>}
+              {scheduleUncertain && <p role="alert">Reload to confirm the shared schedule choices before applying.</p>}
+              {fresh && configuredEvents && !scheduleUncertain && <InstallSchedules key={planKey}
+                source={currentDataset} events={configuredEvents} plan={inventory.plan}
+                busy={saving || dirty || lowVolumeSaving || streamFilterSaving || cadenceSaving}
+                onBusy={setSaving} onFinish={failed => { setInstallFailures(failed); setRetry(n => n + 1); }} />}
+              {fresh && dirty && <p role="status">Save or reset the telemetry dataset above before scheduling searches.</p>}
+              {installed && !scheduleUncertain && storageReady && legacyAlert === false && !incompatibleCadence && <ProvisioningPanel
+                key={JSON.stringify([currentDataset, configuredEvents, currentCadence, currentStreamFilter, currentLowVolume, backendAlerts, keepSeries, inventory?.installed])}
+                config={panelConfig(keepSeries, backendAlerts, inventory?.installed)}
+                afterReconcile={async http => {
+                  const steps = await verifySavedSearches(http);
+                  setRevision(n => n + 1);
+                  return steps;
+                }}
+                helpText={
+                  <>
+                    Scheduled searches read spans from <code>{currentDataset}</code> and
+                    publish request counts, latency, status mix and service dependencies to Cribl Metrics.
+                    Changing the dataset or filters leaves existing searches unchanged.
+                    Preview the changes, review each search and verify the next scheduled run.
+                  </>
+                }
+                dangerHelpText={
+                  <>
+                    Deletes every <code>criblapm__*</code> saved search from the
+                    workspace. Metrics and alert history will stop updating.
+                  </>
+                }
+              />}
+            </div>
           </>}
 
-          {!firstRun && <div id="dataset-acceleration" className={s.card}>
-            {ready && <DatasetProvisioningPanel />}
-          </div>}
-
-          <InvestigationSetup />
-
-          <div id="metrics-backfill" className={s.card}>
-            <h2 className={s.sectionTitle}>Metrics backfill</h2>
-            {ready && !scheduleUncertain && <MetricsBackfillPanel />}
-          </div>
-
-          {/* ── Workspace ────────────────────────────────────── */}
+          <div id="more-settings" className={s.more} hidden={guided} inert={saving}>
           <h2 className={s.groupHeading}>Workspace</h2>
-          <p className={s.groupHelp}>
-            Settings the operator adjusts day-to-day — the dataset
-            being read from, how often detection refreshes, and where
-            alerts get delivered.
-          </p>
-
-          {!firstRun && <div id="dataset" className={s.card}>
-        <h2 className={s.sectionTitle}>Dataset</h2>
-        <p className={s.sectionHelp}>
-          Select the Search dataset containing OpenTelemetry spans and logs.
-          Cribl Metrics uses the separate <code>metrics</code> dataset.
-          {legacyAlert !== null && (!fresh || configuredEvents) && <>
-            {' '}Saving keeps APM event history on <code>{configuredEvents ?? currentDataset}</code>.
-          </>} After saving, review the scheduled searches in Setup.
-        </p>
-
-        <div className={s.currentRow}>
-          <span className={s.currentLabel}>Active</span>
-          <span className={s.currentValue}>{currentDataset}</span>
-        </div>
-
-        {datasetField}
-        {preview}
-
-        <div className={s.actions}>
-          <button
-            type="button"
-            className={s.primaryBtn}
-            onClick={handleSave}
-            disabled={!ready || legacyAlert === null || !dirty || !valid || saving}
-          >
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-          <button
-            type="button"
-            className={s.secondaryBtn}
-            onClick={handleReset}
-            disabled={!dirty || saving}
-          >
-            Reset
-          </button>
-          {flash && <span className={s.successFlash}>{flash}</span>}
-        </div>
-      </div>}
+          <InvestigationSetup />
 
       <div id="cadence" className={s.card}>
         <h2 className={s.sectionTitle}>Detection cadence</h2>
@@ -637,11 +612,25 @@ export default function SettingsPage() {
       </div>
 
       {/* ── Diagnostics ──────────────────────────────────── */}
-      <h2 className={s.groupHeading}>Diagnostics</h2>
-      <p className={s.groupHelp}>
-        Read-only audit views. Operators rarely need these — the
-        section is collapsed by default; expand on demand.
-      </p>
+      <h2 className={s.groupHeading}>Diagnostics and optional tools</h2>
+      {ready && <section id="setup-status" className={s.card} aria-labelledby="setup-status-heading">
+        <h2 id="setup-status-heading" className={s.sectionTitle}>Setup status</h2>
+        <p className={s.sectionHelp}>Check the backend directly. Its search counts reflect the app’s access.
+          Setup checks the full list separately before changing anything.</p>
+        <LifecycleStatus refreshKey={planKey} />
+      </section>}
+      {canCheckRuns && <>
+        <section id="recent-runs" className={s.card}>
+          <RecentRuns key={planKey} />
+        </section>
+        <SearchOwnership />
+      </>}
+      {canCheckRuns && <DatasetProvisioningPanel />}
+      {canCheckRuns && !scheduleUncertain && <div id="metrics-backfill" className={s.card}>
+        <h2 className={s.sectionTitle}>Metrics backfill</h2>
+        <p className={s.sectionHelp}>Optional. Scheduled searches collect new metrics automatically.</p>
+        <MetricsBackfillPanel />
+      </div>}
 
       <div id="originators" className={s.card}>
         <button
@@ -718,6 +707,7 @@ export default function SettingsPage() {
         )}
       </div>
 
+          </div>{/* more-settings */}
         </div>{/* contentCol */}
       </div>{/* layout */}
     </div>

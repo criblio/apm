@@ -22,16 +22,27 @@ describe('dataset acceleration', () => {
     ['custom', 'cribl_search', 'manual'],
   ])('leaves %s (%s) and the default input rule alone', async (id, type, kind) => {
     setCurrentDataset(id);
-    const http = client([{ id, type }]);
+    const http = client([{ id, type, engine: 'test' }]);
     await expect(getStatus(http)).resolves.toMatchObject({ kind, detail: expect.stringContaining(id) });
     await expect(apply(http)).resolves.toMatchObject({ kind });
     expect(http.get.mock.calls).toEqual([[datasetPath(id)], [datasetPath(id)]]);
     expect(http.patch).not.toHaveBeenCalled();
   });
 
+  it.each([{}, { engine: ' ' }, { engine: 'test', engineDeleted: true }, { engine: 'test', managedBy: 'lhe_metrics' }])(
+    'skips acceleration without a usable telemetry engine %j', async metadata => {
+      setCurrentDataset('otel');
+      const http = client([{ id: 'otel', type: 'cribl_search', ...metadata }]);
+      await expect(getStatus(http)).resolves.toMatchObject({ kind: 'manual' });
+      await expect(apply(http)).resolves.toMatchObject({ kind: 'manual' });
+      expect(http.get.mock.calls).toEqual([[datasetPath('otel')], [datasetPath('otel')]]);
+      expect(http.patch).not.toHaveBeenCalled();
+    },
+  );
+
   it('still checks the original Lakehouse dataset', async () => {
     setCurrentDataset('otel');
-    const http = client([{ id: 'otel', type: 'cribl_search', cacheConnectionInfo: { acceleratedFields: ['name'] } }]);
+    const http = client([{ id: 'otel', type: 'cribl_search', engine: 'test', cacheConnectionInfo: { acceleratedFields: ['name'] } }]);
     await expect(getStatus(http)).resolves.toMatchObject({
       kind: 'managed', ruleset: { ok: true },
       acceleratedFields: { ok: false, missing: ['service_name', 'status_code', 'kind', 'parent_span_id'] },

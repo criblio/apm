@@ -8,16 +8,17 @@ import { loadAppSettings, saveAppSettings } from '../api/appSettings';
 import s from './SettingsPage.module.css';
 
 type Props = {
+  hidden: boolean;
   telemetry: string;
   current: string;
   saving: boolean;
   onSaving: (saving: boolean) => void;
   configured?: string;
   fresh: boolean;
-  onVerified: (id: string) => void;
+  onVerified: () => void;
 };
 
-export default function EventStorage({ telemetry, current, configured, fresh, onVerified, saving, onSaving }: Props) {
+export default function EventStorage({ hidden, telemetry, current, configured, fresh, onVerified, saving, onSaving }: Props) {
   const [plan, setPlan] = useState<StoragePlan>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -30,7 +31,7 @@ export default function EventStorage({ telemetry, current, configured, fresh, on
       void inspectEventStorage(createBrowserHttpClient(), telemetry, configured).then(result => {
         if (!active) return;
         setPlan(result);
-        if (configured) onVerified(configured);
+        if (configured) onVerified();
       }).catch((e: unknown) => {
         if (active) setError(e instanceof Error ? e.message : 'Could not check APM storage.');
       });
@@ -66,8 +67,8 @@ export default function EventStorage({ telemetry, current, configured, fresh, on
     } finally { onSaving(false); }
   }
 
-  return <section id="event-storage" className={s.card} aria-labelledby="event-heading">
-    <h2 id="event-heading" className={s.sectionTitle}>APM event storage</h2>
+  return <section hidden={hidden} id="event-storage" className={s.card} aria-labelledby="event-heading">
+    <h2 id="event-heading" tabIndex={-1} className={s.sectionTitle}>APM event storage</h2>
     <p className={s.sectionHelp}>
       {telemetry && <>Spans and logs come from <code>{telemetry}</code>. </>}
       {fresh && !configured ? <>APM will store alerts, incidents and deployments on the engine used by <code>metrics</code>.</>
@@ -90,7 +91,7 @@ export default function EventStorage({ telemetry, current, configured, fresh, on
         </p>}
         <div className={s.actions}>
           {confirm && <Button variant="secondary" disabled={saving} onClick={() => setConfirm(false)}>Cancel</Button>}
-          <Button disabled={saving} onClick={() => confirm ? void setup() : setConfirm(true)}>
+          <Button variant="primary" disabled={saving} onClick={() => confirm ? void setup() : setConfirm(true)}>
             {saving ? 'Verifying…' : !confirm ? 'Set up event storage' : plan.action === 'create' ? 'Create dataset' : 'Use existing dataset'}
           </Button>
         </div>

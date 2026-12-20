@@ -116,21 +116,36 @@ workspace before running it. Preview reconciliation with
 
 ### First install
 
-On a fresh install open **Configuration → Setup → Telemetry dataset**.
-Enter the existing source even if the suggested `otel` dataset is missing.
+A fresh install opens the setup guide from Overview. Deep links and
+existing installations keep their destination. Use **Configuration** to
+return to **Telemetry dataset**.
+Use [the collector guide](connect-opentelemetry.md) to route OTLP to
+Search. **Browse datasets** loads up to 100 dataset IDs with the member's
+list access. No new collection grant is required. A known ID can be typed
+even when browsing is denied.
 **Check last 15 minutes** or **Check last hour** runs one bounded Search
 against the draft, plus one event check if the span query returns no rows.
 **Preview trace** looks up at most 100 projected spans within 90 seconds
 of the chosen span on either side. Preview runs need Search job access.
 They never change the shared source or provision anything. Only the active
-source has service and time-pinned trace links. Review the access summary
-and scheduled workload before confirming storage.
+source has service and time-pinned trace links.
 
-In **APM event storage**, confirm both names. APM creates the event dataset
+Setup calls `lifecycleStatus` directly. A separate Search read verifies
+every page of saved searches. Counts from the backend alone cannot identify
+existing writers or their event destinations. If the list is denied,
+incomplete or takes longer than ten seconds, **Retry setup check** repeats
+both checks and keeps the draft. Preview remains available. Setup never
+forces a scheduled writer to run.
+
+Choose **Continue to event storage** and confirm both names. APM creates the event dataset
 through Search and verifies its placement before saving both names together
 in `settings/app`. Review reuse if an interrupted attempt already created
-the dataset. Then preview and apply the scheduled searches. After two
-cycles use **Check recent runs** to compare the current definitions to
+the dataset. Review the workload and access summary, then preview and
+create the scheduled searches. The initial confirmation uses the shared
+provisioner and stops if settings or searches changed. Setup verifies
+the saved definitions immediately. Review any partial install in the
+maintenance panel before applying further changes. After two cycles, use **Check recent runs**
+under **Diagnostics and optional tools** to compare the current definitions to
 visible history. The [outcome checks](sessions/2026-12-19-setup-verification.md)
 also verify metric output, alert commits and incident membership. Verify
 delivery independently at the destination.
@@ -225,7 +240,7 @@ Filtered results can omit resources. Never use absence as approval to create.
 
 ### Move a private schedule to APM
 
-Use **Settings → Setup → Search ownership** after provisioning or upgrading.
+Use **Configuration → Diagnostics → Search ownership** after provisioning or upgrading.
 Older installations may need to apply the current provisioning plan first.
 Check for local edits before applying it. The ownership review accepts a
 matching user-created search whether it came from Settings or the CLI.

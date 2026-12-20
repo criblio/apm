@@ -6,7 +6,7 @@ import { groups, installedGroups, optionsStore, scheduleOptions } from '../api/s
 import { createBrowserHttpClient, planOnly } from '../api/provisioner';
 import { getProvisioningPlan } from '../api/provisionedSearches';
 import { scheduleStartsPerDay } from '../api/scheduleVolume';
-import type { Inventory } from './SettingsSetupStatus';
+import type { Inventory } from './useSetupInventory';
 import s from './SetupGuide.module.css';
 
 const choices = [

@@ -102,10 +102,13 @@ export type DatasetStatus = DatasetProvisioningStatus | UnmanagedDataset;
 interface DatasetInfo {
   id: string;
   type: string;
+  engine?: string;
+  engineDeleted?: boolean;
+  managedBy?: string;
   cacheConnectionInfo?: { acceleratedFields?: string[] };
 }
 
-async function accelerationTarget(http: HttpClient): Promise<UnmanagedDataset | { kind: 'managed'; info: DatasetInfo }> {
+export async function accelerationTarget(http: HttpClient): Promise<UnmanagedDataset | { kind: 'managed'; info: DatasetInfo }> {
   const id = kqlDatasetId(getCurrentDataset());
   let info: DatasetInfo | undefined;
   try {
@@ -125,7 +128,11 @@ async function accelerationTarget(http: HttpClient): Promise<UnmanagedDataset | 
         : `APM reads ${id} through Cribl Lake. The default acceleration rule does not apply. Events use ${getEventDataset()}.`,
     };
   }
-  if (id !== DATASET_ID || info.type !== 'cribl_search') {
+  if (info.type !== 'cribl_search' || typeof info.engine !== 'string' || !info.engine.trim() ||
+      info.engineDeleted || info.managedBy) {
+    return { kind: 'manual', detail: `Skipping acceleration. No eligible Lakehouse engine was verified for ${id}.` };
+  }
+  if (id !== DATASET_ID) {
     return { kind: 'manual', detail: `APM leaves acceleration for ${id} unchanged. The built-in rule is specific to the ${DATASET_ID} Lakehouse dataset.` };
   }
   return { kind: 'managed', info };

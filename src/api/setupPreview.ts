@@ -1,9 +1,15 @@
 import { traceWindow } from '../utils/spans';
 import { runQuery } from './cribl';
-import { kqlSpanId, kqlTraceId } from './kqlSafety';
+import { kqlDatasetId, kqlSpanId, kqlTraceId } from './kqlSafety';
 import { previewActivity, previewLimit, previewSpans, reviewTraceLimit, reviewTraceTemplate } from './queries';
 import { isProbeOperation, kindName } from './telemetry';
 import { toJaegerTraces } from './transform';
+
+export function validSource(id: string) {
+  try {
+    return kqlDatasetId(id) === id && !/^metrics(?:_|$)/i.test(id);
+  } catch { return false; }
+}
 
 type Row = Record<string, unknown>;
 type Sample = { service: string; trace: string; span: string; time: number; inbound: boolean; probe: boolean };

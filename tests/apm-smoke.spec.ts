@@ -42,6 +42,13 @@ test('Configuration verifies the deployed backend and has no external investigat
     if (await retry.isVisible()) await retry.click();
     await expect(apm.getByText(`APM ${version} backend ready.`, { exact: true })).toBeVisible({ timeout: 4000 });
   }).toPass({ timeout: 120_000, intervals: [3000, 5000, 10000] });
+  await expect(apm.locator('#dataset-input')).toBeEnabled();
+  const source = apm.locator('#dataset');
+  const help = source.getByText('Connect an OpenTelemetry agent or Collector');
+  await help.press('Enter');
+  await expect(source.getByRole('link', { name: /Collector quickstart/ })).toBeVisible();
+  await help.press('Enter');
+  await expect(apm.locator('#provisioning').getByRole('button', { name: 'Preview plan' })).toBeEnabled({ timeout: 15_000 });
   const preview = apm.getByText(/^(Saved searches \(read-only\)|Backend Search access denied|Saved-search preview unavailable)/);
   await expect(preview).toBeVisible();
   console.log('Lifecycle preview', await preview.innerText());

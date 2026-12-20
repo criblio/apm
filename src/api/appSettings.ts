@@ -37,6 +37,7 @@ export { SETTINGS_KEY, loadAppSettings };
 export const areInvestigations = createStore<boolean | null>(null);
 // Setup must not check or offer to modify the default dataset while KV loads.
 export const settingsReady = createStore(false);
+export const hasSavedSource = createStore(false);
 
 export interface AppSettings {
   omitMessaging?: boolean;
@@ -141,6 +142,7 @@ export async function loadDatasetAndApplySettings(context?: { signal: AbortSigna
   const settings = await loadAppSettings({ signal: context?.signal });
   context?.signal.throwIfAborted();
   applyAppSettings(settings);
+  hasSavedSource.set(!!(settings.dataset || settings.eventDataset));
   settingsReady.set(true);
   return typeof settings.dataset === 'string' ? settings.dataset : undefined;
 }
