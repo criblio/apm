@@ -1,3 +1,4 @@
+import { derivedName } from './eventDataset.js';
 import { publicationQuery, verifyPublication } from './alertAuthority';
 import { runQuery } from './cribl';
 import { maxRows, sources } from './decisionInputs';
@@ -64,7 +65,7 @@ export async function inspectSetup(http: HttpClient, signal: AbortSignal,
       if (!exportStats.out || exportStats.dropped) throw Error('Empty or dropped');
       const minutes = Math.ceil(2 * 1440 / scheduleStartsPerDay(metric.schedule));
       const range = minutes + 'm';
-      const samples = await clients.queryInstant('sum(sum_over_time(' + METRIC_REQUESTS_TOTAL + '[' + range + ']))',
+      const samples = await clients.queryInstant('sum(sum_over_time(' + derivedName(METRIC_REQUESTS_TOTAL) + '[' + range + ']))',
         { earliest: '-' + range, latest: 'now', signal });
       if (samples.length !== 1 || !Number.isFinite(samples[0]._value) || samples[0]._value <= 0) throw Error('No traffic');
       return exportStats.out + ' samples exported with no drops. Request metric has data in the last ' + minutes + ' minutes.';

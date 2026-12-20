@@ -21,7 +21,9 @@ export class EventBindingConflict extends Error {
 
   constructor(destination: string, bindings: Binding[], recovery?: DatasetPair) {
     const details = bindings.map(b => b.id + ' → ' + (b.target ?? 'unverified')).join(', ');
-    super('Event destination changed. APM expects ' + destination + '. ' + details + '. Review event history in Configuration before provisioning.');
+    super(recovery?.eventDataset === destination
+      ? 'Installed searches use ' + recovery.dataset + '. Review the telemetry dataset in Configuration before starting over.'
+      : 'Event destination changed. APM expects ' + destination + '. ' + details + '. Review event history in Configuration before provisioning.');
     this.destination = destination;
     this.bindings = bindings;
     this.recovery = recovery;
@@ -32,7 +34,7 @@ export class EventBindingConflict extends Error {
  * is visible. A settings-only recovery requires agreement across all three.
  * The backend publication view reads events and carries telemetry in its
  * verified policy. Ordinary alert and deployment searches read spans. */
-export function eventBindingConflict(rows: SavedSearchRow[], backend: AlertPolicy | undefined, destination: string) {
+export function inspectEventBindings(rows: SavedSearchRow[], backend: AlertPolicy | undefined, destination: string, telemetry: string) {
   let mismatch = false;
   const bindings = eventSearches.map((id): Binding => {
     const row = rows.find(r => r.id === id);
@@ -45,11 +47,12 @@ export function eventBindingConflict(rows: SavedSearchRow[], backend: AlertPolic
     const source = view ? backend.dataset : input;
     return { id, target: datasetId(output), source: datasetId(source) };
   });
-  if (!mismatch) return;
   const alerts = bindings.find(b => b.id === sources.alerts);
   const dataset = alerts?.source;
   const eventDataset = alerts?.target;
   const consistent = dataset && eventDataset && bindings.every(b =>
     b.target === eventDataset && b.source === (b.id === sources.attachments ? eventDataset : dataset));
-  return new EventBindingConflict(destination, bindings, consistent ? { dataset, eventDataset } : undefined);
+  const installed = consistent ? { dataset, eventDataset } : undefined;
+  if (installed && installed.dataset !== telemetry) mismatch = true;
+  return mismatch ? new EventBindingConflict(destination, bindings, installed) : undefined;
 }

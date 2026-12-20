@@ -1,3 +1,4 @@
+import { derivedName } from './eventDataset.js';
 import { isSameAsPlan, type ProvisionedSearch, type SavedSearchRow } from '@criblio/app-utils/provisioner';
 import { decisionInputs, sources } from './decisionInputs.js';
 import { installedPolicy } from './alertAuthority.js';
@@ -21,9 +22,9 @@ export function prerequisites(id: string): string[] {
 }
 
 export function requiredLookups(id: string) {
-  if (id === sources.attachments || id === incidentExport) return [INCIDENTS_LOOKUP];
-  if (id === sources.alerts) return [TRACE_ORIGINATORS_LOOKUP, ALERT_PREV_LOOKUP, OP_BASELINES_LOOKUP];
-  return id === summary ? [TRACE_ORIGINATORS_LOOKUP] : [];
+  if (id === sources.attachments || id === incidentExport) return [INCIDENTS_LOOKUP].map(derivedName);
+  if (id === sources.alerts) return [TRACE_ORIGINATORS_LOOKUP, ALERT_PREV_LOOKUP, OP_BASELINES_LOOKUP].map(derivedName);
+  return id === summary ? [derivedName(TRACE_ORIGINATORS_LOOKUP)] : [];
 }
 
 export function getHandoffPlan(operator = false) {

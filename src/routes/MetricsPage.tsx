@@ -1,3 +1,4 @@
+import { derivedName } from '../api/eventDataset.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '@capra/core';
@@ -173,7 +174,7 @@ export default function MetricsPage() {
   const selection = params.get('metric');
   const metrics = useMemo(() => [...(catalog.data ?? [])].sort((a,b) =>
     Number(!a.activeSeries) - Number(!b.activeSeries) ||
-    Number(b.name === METRIC_REQUESTS_TOTAL) - Number(a.name === METRIC_REQUESTS_TOTAL) || a.name.localeCompare(b.name)), [catalog.data]);
+    Number(b.name === derivedName(METRIC_REQUESTS_TOTAL)) - Number(a.name === derivedName(METRIC_REQUESTS_TOTAL)) || a.name.localeCompare(b.name)), [catalog.data]);
   const selected = selection ? metrics.find(m => m.name === selection) :
     metrics[0];
   const filtered = useMemo(() => {

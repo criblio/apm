@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react';
-import { setCurrentDataset } from '@criblio/app-utils/dataset';
 import { Button } from '@capra/core';
 import { createBrowserHttpClient, planOnly } from '../api/provisioner';
-import { eventDatasetStore } from '../api/eventDataset';
 import { inspectEventStorage, provisionEventStorage, type StoragePlan } from '../api/eventStorage';
-import { loadAppSettings, saveAppSettings } from '../api/appSettings';
+import { loadAppSettings, saveDatasetPair } from '../api/appSettings';
 import s from './SettingsPage.module.css';
 
 type Props = {
@@ -54,13 +52,7 @@ export default function EventStorage({ hidden, telemetry, current, configured, f
       if (latest.eventDataset !== undefined || latest.dataset !== settings.dataset) {
         throw Error('Dataset settings changed. Reload and review the event destination.');
       }
-      await saveAppSettings({ dataset: telemetry, eventDataset: id });
-      const verified = await loadAppSettings();
-      if (verified.dataset !== telemetry || verified.eventDataset !== id) {
-        throw Error('Could not confirm both datasets in settings/app. Reload to review the saved settings.');
-      }
-      eventDatasetStore.set(id);
-      if (telemetry !== current) setCurrentDataset(telemetry);
+      await saveDatasetPair({ dataset: current }, { dataset: telemetry, eventDataset: id });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not set up event storage. Review Search and retry.');
       setConfirm(false);
@@ -76,7 +68,7 @@ export default function EventStorage({ hidden, telemetry, current, configured, f
     </p>
     {!telemetry ? <p role="status">Enter a valid telemetry dataset above to check storage.</p>
       : !configured && !fresh ? <p>Existing searches use <code>{telemetry}</code> for history.
-      Keep that destination until history is migrated.</p>
+      Choose another telemetry dataset above to start over.</p>
       : error ? <>
         <p role="alert">{error}</p>
         <Button variant="secondary" onClick={() => { setPlan(undefined); setError(''); setRetry(n => n + 1); }}>Retry storage check</Button>

@@ -1,3 +1,4 @@
+import { derivedName } from './eventDataset.js';
 /**
  * Names + read queries for the APM-emitted metrics in the fast Cribl
  * PromQL store. Dependency-free on purpose: imported by both the Node
@@ -106,13 +107,13 @@ function w(range?: string): string {
  *  `svc` to scope to one service in-query (`{svc="X"} by (outcome)`). */
 export function promServiceReqErr(range?: string, svc?: string): string {
   const by = svc ? '(outcome)' : '(svc, outcome)';
-  return `sum(sum_over_time(${METRIC_REQUESTS_TOTAL}${svcSel(svc)}[${w(range)}])) by ${by}`;
+  return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}${svcSel(svc)}[${w(range)}])) by ${by}`;
 }
 export function promServiceRequests(range?: string): string {
-  return `sum(sum_over_time(${METRIC_REQUESTS_TOTAL}[${w(range)}])) by (svc)`;
+  return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}[${w(range)}])) by (svc)`;
 }
 export function promServiceErrors(range?: string): string {
-  return `sum(sum_over_time(${METRIC_REQUESTS_TOTAL}{outcome="error"}[${w(range)}])) by (svc)`;
+  return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}{outcome="error"}[${w(range)}])) by (svc)`;
 }
 /** Escape a PromQL label-matcher value (backslash + double-quote). */
 function promLabelValue(v: string): string {
@@ -131,7 +132,7 @@ function svcSel(svc?: string): string {
  *  DEPRECATED for reads — see promServiceLatencyGauge (fast + accurate). */
 export function promServiceLatencyQuantile(q: number, range?: string, svc?: string): string {
   const by = svc ? '(le)' : '(le, svc)';
-  return `histogram_quantile(${clampQ(q)}, sum(rate(${METRIC_REQUEST_DURATION_MS}${svcSel(svc)}[${w(range)}])) by ${by})`;
+  return `histogram_quantile(${clampQ(q)}, sum(rate(${derivedName(METRIC_REQUEST_DURATION_MS)}${svcSel(svc)}[${w(range)}])) by ${by})`;
 }
 
 const QLABEL: Record<number, string> = { 50: 'p50', 95: 'p95', 99: 'p99' };
@@ -146,49 +147,49 @@ const QLABEL: Record<number, string> = { 50: 'p50', 95: 'p95', 99: 'p99' };
 export function promServiceLatencyGauge(q: number, range?: string, svc?: string): string {
   const sel = svc ? `{svc="${promLabelValue(svc)}",quantile="${QLABEL[q]}"}` : `{quantile="${QLABEL[q]}"}`;
   const by = svc ? '()' : '(svc)';
-  return `avg(avg_over_time(${METRIC_REQUEST_LATENCY_MS}${sel}[${w(range)}])) by ${by}`;
+  return `avg(avg_over_time(${derivedName(METRIC_REQUEST_LATENCY_MS)}${sel}[${w(range)}])) by ${by}`;
 }
 /** Per-bucket service latency gauge series (Duration chart). `bucket` should
  *  be ≥ the 1-min gauge interval so each step catches a value. */
 export function promServiceLatencyGaugeSeries(q: number, bucket: string, svc?: string): string {
   const sel = svc ? `{svc="${promLabelValue(svc)}",quantile="${QLABEL[q]}"}` : `{quantile="${QLABEL[q]}"}`;
   const by = svc ? '()' : '(svc)';
-  return `avg(avg_over_time(${METRIC_REQUEST_LATENCY_MS}${sel}[${bucket}])) by ${by}`;
+  return `avg(avg_over_time(${derivedName(METRIC_REQUEST_LATENCY_MS)}${sel}[${bucket}])) by ${by}`;
 }
 /** Per-operation latency percentile gauge (ms), scoped to a service. */
 export function promOpLatencyGauge(q: number, range?: string, svc?: string): string {
   const sel = svc ? `{svc="${promLabelValue(svc)}",quantile="${QLABEL[q]}"}` : `{quantile="${QLABEL[q]}"}`;
   const by = svc ? '(operation)' : '(svc, operation)';
-  return `avg(avg_over_time(${METRIC_OP_LATENCY_MS}${sel}[${w(range)}])) by ${by}`;
+  return `avg(avg_over_time(${derivedName(METRIC_OP_LATENCY_MS)}${sel}[${w(range)}])) by ${by}`;
 }
 /** Edge (parent→child) latency percentile gauge (ms). */
 export function promEdgeLatencyGauge(q: number, range?: string, parent?: string): string {
   const filter = parent ? `parent="${promLabelValue(parent)}",` : '';
-  return `avg(avg_over_time(${METRIC_EDGE_LATENCY_MS}{${filter}quantile="${QLABEL[q]}"}[${w(range)}])) by (parent, child)`;
+  return `avg(avg_over_time(${derivedName(METRIC_EDGE_LATENCY_MS)}{${filter}quantile="${QLABEL[q]}"}[${w(range)}])) by (parent, child)`;
 }
 /** Messaging edge latency percentile gauge (ms). */
 export function promMessagingLatencyGauge(q: number, range?: string): string {
-  return `avg(avg_over_time(${METRIC_MSG_LATENCY_MS}{quantile="${QLABEL[q]}"}[${w(range)}])) by (svc, dest, op, system)`;
+  return `avg(avg_over_time(${derivedName(METRIC_MSG_LATENCY_MS)}{quantile="${QLABEL[q]}"}[${w(range)}])) by (svc, dest, op, system)`;
 }
 
 // ── Per-(svc, operation) reads — Top Operations table ────────────────
 /** Requests AND errors per (svc, operation, outcome) in one query. */
 export function promOpReqErr(range?: string, svc?: string): string {
   const by = svc ? '(operation, outcome)' : '(svc, operation, outcome)';
-  return `sum(sum_over_time(${METRIC_REQUESTS_TOTAL}${svcSel(svc)}[${w(range)}])) by ${by}`;
+  return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}${svcSel(svc)}[${w(range)}])) by ${by}`;
 }
 export function promOpRequests(range?: string): string {
-  return `sum(sum_over_time(${METRIC_REQUESTS_TOTAL}[${w(range)}])) by (svc, operation)`;
+  return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}[${w(range)}])) by (svc, operation)`;
 }
 export function promOpErrors(range?: string): string {
-  return `sum(sum_over_time(${METRIC_REQUESTS_TOTAL}{outcome="error"}[${w(range)}])) by (svc, operation)`;
+  return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}{outcome="error"}[${w(range)}])) by (svc, operation)`;
 }
 /** Op latency quantile. Pass `svc` to scope to one service in-query
  *  (`{svc="X"} by (le, operation)`) — the biggest cardinality win, since
  *  the unscoped `by (le, svc, operation)` fans out over every service. */
 export function promOpLatencyQuantile(q: number, range?: string, svc?: string): string {
   const by = svc ? '(le, operation)' : '(le, svc, operation)';
-  return `histogram_quantile(${clampQ(q)}, sum(rate(${METRIC_REQUEST_DURATION_MS}${svcSel(svc)}[${w(range)}])) by ${by})`;
+  return `histogram_quantile(${clampQ(q)}, sum(rate(${derivedName(METRIC_REQUEST_DURATION_MS)}${svcSel(svc)}[${w(range)}])) by ${by})`;
 }
 
 // ── Time-series reads (range query; `step` is the bucket width) ──────
@@ -196,52 +197,52 @@ export function promOpLatencyQuantile(q: number, range?: string, svc?: string): 
  *  Pass `svc` to scope to one service in-query (`{svc="X"} by (outcome)`). */
 export function promServiceReqErrSeries(bucket: string, svc?: string): string {
   const by = svc ? '(outcome)' : '(svc, outcome)';
-  return `sum(sum_over_time(${METRIC_REQUESTS_TOTAL}${svcSel(svc)}[${bucket}])) by ${by}`;
+  return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}${svcSel(svc)}[${bucket}])) by ${by}`;
 }
 /** Per-svc request count per bucket. `bucket` is a bare PromQL duration
  *  (e.g. "60s") matching the range-query step. */
 export function promServiceRequestsSeries(bucket: string): string {
-  return `sum(sum_over_time(${METRIC_REQUESTS_TOTAL}[${bucket}])) by (svc)`;
+  return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}[${bucket}])) by (svc)`;
 }
 export function promServiceErrorsSeries(bucket: string): string {
-  return `sum(sum_over_time(${METRIC_REQUESTS_TOTAL}{outcome="error"}[${bucket}])) by (svc)`;
+  return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}{outcome="error"}[${bucket}])) by (svc)`;
 }
 export function promServiceLatencyQuantileSeries(q: number, bucket: string, svc?: string): string {
   const by = svc ? '(le)' : '(le, svc)';
-  return `histogram_quantile(${clampQ(q)}, sum(rate(${METRIC_REQUEST_DURATION_MS}${svcSel(svc)}[${bucket}])) by ${by})`;
+  return `histogram_quantile(${clampQ(q)}, sum(rate(${derivedName(METRIC_REQUEST_DURATION_MS)}${svcSel(svc)}[${bucket}])) by ${by})`;
 }
 /** HTTP/gRPC status-class counts per (svc, status_class) per bucket, for the
  *  Service Detail Status mix chart. Delta counter → read with sum_over_time.
  *  Fetches all services (grouped by svc); the reader filters client-side. */
 export function promStatusClassSeries(bucket: string): string {
-  return `sum(sum_over_time(${METRIC_STATUS_CLASS_TOTAL}[${bucket}])) by (svc, status_class)`;
+  return `sum(sum_over_time(${derivedName(METRIC_STATUS_CLASS_TOTAL)}[${bucket}])) by (svc, status_class)`;
 }
 
 // ── Dependency edge reads — System Architecture ──────────────────────
 /** Edge calls AND errors per (parent, child, outcome) in one query. */
 export function promEdgeReqErr(range?: string, parent?: string): string {
   const filter = parent ? `{parent="${promLabelValue(parent)}"}` : '';
-  return `sum(sum_over_time(${METRIC_EDGE_CALLS_TOTAL}${filter}[${w(range)}])) by (parent, child, outcome)`;
+  return `sum(sum_over_time(${derivedName(METRIC_EDGE_CALLS_TOTAL)}${filter}[${w(range)}])) by (parent, child, outcome)`;
 }
 export function promEdgeCalls(range?: string): string {
-  return `sum(sum_over_time(${METRIC_EDGE_CALLS_TOTAL}[${w(range)}])) by (parent, child)`;
+  return `sum(sum_over_time(${derivedName(METRIC_EDGE_CALLS_TOTAL)}[${w(range)}])) by (parent, child)`;
 }
 export function promEdgeErrors(range?: string): string {
-  return `sum(sum_over_time(${METRIC_EDGE_CALLS_TOTAL}{outcome="error"}[${w(range)}])) by (parent, child)`;
+  return `sum(sum_over_time(${derivedName(METRIC_EDGE_CALLS_TOTAL)}{outcome="error"}[${w(range)}])) by (parent, child)`;
 }
 export function promEdgeLatencyQuantile(q: number, range?: string): string {
-  return `histogram_quantile(${clampQ(q)}, sum(rate(${METRIC_EDGE_DURATION_MS}[${w(range)}])) by (le, parent, child))`;
+  return `histogram_quantile(${clampQ(q)}, sum(rate(${derivedName(METRIC_EDGE_DURATION_MS)}[${w(range)}])) by (le, parent, child))`;
 }
 
 // ── Messaging edge reads ─────────────────────────────────────────────
 export function promMessagingCalls(range?: string): string {
-  return `sum(sum_over_time(${METRIC_MESSAGING_TOTAL}[${w(range)}])) by (svc, dest, op, system)`;
+  return `sum(sum_over_time(${derivedName(METRIC_MESSAGING_TOTAL)}[${w(range)}])) by (svc, dest, op, system)`;
 }
 export function promMessagingErrors(range?: string): string {
-  return `sum(sum_over_time(${METRIC_MESSAGING_TOTAL}{outcome="error"}[${w(range)}])) by (svc, dest, op, system)`;
+  return `sum(sum_over_time(${derivedName(METRIC_MESSAGING_TOTAL)}{outcome="error"}[${w(range)}])) by (svc, dest, op, system)`;
 }
 export function promMessagingLatencyQuantile(q: number, range?: string): string {
-  return `histogram_quantile(${clampQ(q)}, sum(rate(${METRIC_MESSAGING_DURATION_MS}[${w(range)}])) by (le, svc, dest, op, system))`;
+  return `histogram_quantile(${clampQ(q)}, sum(rate(${derivedName(METRIC_MESSAGING_DURATION_MS)}[${w(range)}])) by (le, svc, dest, op, system))`;
 }
 
 function clampQ(q: number): number {

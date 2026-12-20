@@ -92,11 +92,18 @@ On a fresh installation, opening APM takes you to **Set up Cribl APM**.
 Use **Configuration** to return to setup or **Show all settings** to
 reach workspace options and diagnostics. Deep links still open their target.
 
-**Reinstalling with existing searches?** If Configuration shows **Reconnect
-existing APM history**, expand **Installed searches and datasets**. Verify
-the trace and event datasets, then select **Review recovery** and **Confirm
-and reconnect**. This restores two shared dataset settings. Existing
-searches and history stay in place. [Recovery checks and limits](docs/development.md#reconnect-existing-apm-history)
+**Already have an installation?** Pick your **Telemetry dataset** first.
+
+- **Changing sources starts over for everyone.** Choose **Review changes**.
+  Check the list of searches that will be permanently deleted. Confirm
+  **Start over with** your selected dataset, then finish step 3 below.
+  Alerting pauses until you recreate the searches. APM keeps the old datasets
+  and starts fresh event history, baselines and derived metrics.
+  [Reset details and permissions](docs/development.md#change-the-telemetry-dataset)
+- **Keeping the same source after reinstalling?** If you see **Reconnect
+  existing APM history**, verify **Installed searches and datasets**, then
+  select **Review recovery** and **Confirm and reconnect**. Existing searches
+  and history stay in place. [Recovery checks](docs/development.md#reconnect-existing-apm-history)
 
 1. Under **Telemetry dataset**, use **Browse datasets** or enter the
    ID receiving your spans and logs. The suggested ID is `otel`.
@@ -110,9 +117,8 @@ searches and history stay in place. [Recovery checks and limits](docs/developmen
    Confirm both dataset names. APM creates
    `apm_events` on the engine serving `metrics` with 30 days of retention,
    verifies it and saves both settings together. If a previous attempt already
-   created it, review the proposed reuse. On existing installations, use
-   **Telemetry dataset** to change telemetry. Upgrades keep history and
-   writers in place.
+   created it, review the proposed reuse. Upgrading the app alone leaves
+   history and writers in place.
 3. Choose **Preview plan**. Review the searches and lookups, then
    choose **Create 30 searches**. The number reflects your plan.
    Existing installations use **Apply**. With five-minute panels and all derived metrics

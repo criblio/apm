@@ -43,8 +43,8 @@ async function read(http: HttpClient, id: string, optional = false) {
 
 /** Only new installations can request a create. An existing binding must
  * remain available. Recreating a lost history would mask a recovery problem. */
-export async function inspectEventStorage(http: HttpClient, telemetry: string, configured?: string): Promise<StoragePlan> {
-  const id = eventDatasetSetting(configured) ?? DEFAULT_EVENT_DATASET;
+export async function inspectEventStorage(http: HttpClient, telemetry: string, configured?: string, proposed?: string): Promise<StoragePlan> {
+  const id = eventDatasetSetting(configured ?? proposed) ?? DEFAULT_EVENT_DATASET;
   const source = await read(http, kqlDatasetId(telemetry), true);
   if (!source) throw Error('Could not find ' + telemetry + '. Enter the existing dataset containing your spans and logs.');
   if (!source.type || source.managedBy === 'lhe_metrics' || source.engineDeleted || (configured === undefined && id === telemetry)) {
@@ -86,9 +86,15 @@ export async function inspectEventStorage(http: HttpClient, telemetry: string, c
 /** Operator path only. Never patch, delete, or automatically retry a POST.
  * Inspect again at confirmation, including the metrics engine and provider. */
 export async function provisionEventStorage(http: HttpClient, telemetry: string, approved: StoragePlan) {
+  await checkMissingWriters(http);
+  return prepareEventDataset(http, telemetry, approved);
+}
+
+export async function checkMissingWriters(http: HttpClient, visible: string[] = []) {
   // Collection access alone can hide saved searches. Check each known
   // writer through the item route before changing storage or settings.
   for (const id of eventSearches) {
+    if (visible.includes(id)) continue;
     const path = savedSearchesPath(id);
     try {
       await http.get(path);
@@ -97,13 +103,12 @@ export async function provisionEventStorage(http: HttpClient, telemetry: string,
     }
     throw Error('Could not confirm a new installation. Review ' + id + ' and Search permissions.');
   }
-  return prepareEventDataset(http, telemetry, approved);
 }
 
 // Staging a destination for an existing installation does not rebind KV or
 // touch any existing definition. Only an explicit operator request may call it.
-export async function prepareEventDataset(http: HttpClient, telemetry: string, approved: StoragePlan) {
-  const plan = await inspectEventStorage(http, telemetry);
+export async function prepareEventDataset(http: HttpClient, telemetry: string, approved: StoragePlan, proposed?: string) {
+  const plan = await inspectEventStorage(http, telemetry, undefined, proposed);
   if (plan.id !== approved.id || plan.action !== approved.action || plan.engine !== approved.engine ||
       plan.provider !== approved.provider || plan.retentionDays !== approved.retentionDays) throw Error('Event storage changed. Review a fresh preview.');
   if (plan.action === 'create') {
@@ -115,7 +120,7 @@ export async function prepareEventDataset(http: HttpClient, telemetry: string, a
     } catch {
       throw Error('Could not confirm creation of ' + plan.id + '. Check Search permissions and the dataset before retrying.');
     }
-    const verified = await inspectEventStorage(http, telemetry);
+    const verified = await inspectEventStorage(http, telemetry, undefined, proposed);
     if (verified.action !== 'reuse' || verified.engine !== plan.engine || verified.provider !== plan.provider ||
         verified.retentionDays !== plan.retentionDays) {
       throw Error('Could not verify the new event dataset. Check Search before retrying.');

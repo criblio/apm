@@ -15,7 +15,7 @@ import {
 } from '@criblio/app-utils/agent-loop';
 import { executeToolCall, requiresApproval } from './agentTools';
 import { buildAgentContext } from './agentContext';
-import { APM_TOOL_DEFINITIONS } from './agentToolDefs';
+import { investigationTools } from './agentToolDefs';
 import { getCurrentDataset } from '@criblio/app-utils/dataset';
 
 export type { LoopEvent } from '@criblio/app-utils/agent-loop';
@@ -35,7 +35,7 @@ export type RunLoopOptions = Omit<
 export async function runInvestigation(opts: RunLoopOptions): Promise<void> {
   return runSharedInvestigation({
     ...opts,
-    toolDefinitions: APM_TOOL_DEFINITIONS,
+    toolDefinitions: investigationTools(),
     buildContext: () => buildAgentContext(getCurrentDataset()),
     executeToolCall,
     requiresApproval,

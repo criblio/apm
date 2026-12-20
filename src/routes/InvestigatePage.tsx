@@ -38,7 +38,7 @@ import {
   type InvestigationSeed,
 } from '../api/agentContext';
 import { runPreflight, formatPreflightSignals } from '../api/agentPreflight';
-import { APM_TOOL_DEFINITIONS } from '../api/agentToolDefs';
+import { investigationTools } from '../api/agentToolDefs';
 import {
   executeToolCall,
   requiresApproval,
@@ -197,7 +197,7 @@ export default function InvestigatePage() {
           emptyStateSuggestions={EMPTY_SUGGESTIONS}
           buildSeedPrompt={buildSeedPrompt}
           enrichSeed={enrichSeed}
-          toolDefinitions={APM_TOOL_DEFINITIONS}
+          toolDefinitions={investigationTools()}
           buildContext={buildContext}
           executeToolCall={executeToolCall}
           requiresApproval={requiresApproval}

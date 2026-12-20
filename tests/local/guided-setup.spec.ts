@@ -450,3 +450,149 @@ test('a partial install shows the failed ID and never reports success or replays
   expect(plan).toHaveLength(29);
   expect(writes).toHaveLength(30);
 });
+
+async function existingWorkspace(page: Page) {
+  const fixture = await setup(page, true);
+  const { plan, writes } = fixture;
+  const state = { binding: false, denied: false, oldReads: 0 };
+  let created: { id: string } | undefined;
+  await page.route('**/api/v1/**', async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const id = path.split('/').at(-1)!;
+    const list = (items: unknown[]) => route.fulfill({ json: { items, count: items.length, totalCount: items.length, offset: 0 } });
+    if (path.endsWith('/notifications')) {
+      return list(state.binding ? [{ id: 'bound', conf: { savedQueryId: plan[0].id } }] : []);
+    }
+    if (path.includes('/search/saved/')) {
+      const index = plan.findIndex(row => row.id === id);
+      if (index >= 0) {
+        if (req.method() !== 'DELETE') return list([plan[index]]);
+        writes.push('DELETE ' + id);
+        if (state.denied) return route.fulfill({ status: 403 });
+        plan.splice(index, 1);
+        return list([]);
+      }
+    }
+    if (path.endsWith('/search/datasets') && req.method() === 'POST') {
+      created = req.postDataJSON();
+      writes.push('CREATE ' + created!.id);
+      return list([created]);
+    }
+    if (path.endsWith('/engines/test')) return list([{ id: 'test', effectiveStatus: 'ready', metricsDatasetId: 'metrics' }]);
+    if (path.includes('/datasets/apm_events_r')) {
+      if (created?.id === id) return list([created]);
+      return route.fulfill({ status: 404, json: { status: 'error', message: "Item '" + id + "' not found" } });
+    }
+    if (path.endsWith('/datasets/warehouse')) {
+      state.oldReads++;
+      return route.fulfill({ status: 403 });
+    }
+    return route.fallback();
+  });
+  return { ...fixture, state };
+}
+
+for (const mode of ['existing', 'reinstall', 'already saved', 'settings only', 'partial reinstall'] as const) {
+  test('change the source and complete a fresh setup from ' + mode, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: mode === 'existing' ? 'dark' : 'light' });
+    const { settings, plan, writes, state, jobs } = await existingWorkspace(page);
+    const ids = plan.map(row => row.id);
+    if (mode === 'reinstall') {
+      delete settings.dataset;
+      delete settings.eventDataset;
+    }
+    if (mode === 'already saved') settings.dataset = 'new_lake';
+    if (mode === 'settings only') {
+      plan.length = ids.length = 0;
+      delete settings.eventDataset;
+    }
+    if (mode === 'partial reinstall') {
+      const i = plan.findIndex(s => s.id === 'criblapm__deploy_events');
+      plan.splice(i, 1);
+      ids.splice(i, 1);
+      delete settings.eventDataset;
+    }
+    Object.assign(settings, { custom: 'preserve' });
+    await page.reload();
+    const input = page.locator('#dataset-input');
+    const review = page.getByRole('button', { name: 'Review changes' });
+    const confirm = page.getByRole('button', { name: 'Start over with new_lake' });
+    if (mode === 'reinstall') {
+      await expect(page.locator('#dataset ~ #event-recovery')).toBeVisible();
+      await expect(input).toHaveValue('warehouse');
+    }
+    if (mode !== 'already saved') await input.fill('new_lake');
+    await expect(input).toHaveValue('new_lake');
+    await expect(review).toBeVisible();
+    state.oldReads = 0;
+    await review.press('Enter');
+    await expect(confirm).toBeEnabled();
+    await expect(page.locator('#event-recovery, #event-storage, #provisioning')).toHaveCount(0);
+    await expect(page.getByRole('list', { name: 'Searches to delete' }).getByRole('listitem')).toHaveCount(ids.length);
+    if (process.env.APM_GUIDE_SHOTS && mode === 'reinstall') {
+      await page.locator('#dataset').screenshot({ path: process.env.APM_GUIDE_SHOTS + '/change-source.png' });
+    }
+    await input.fill('another_source');
+    await expect(confirm).toHaveCount(0);
+    await input.fill('new_lake');
+    await expect(confirm).toHaveCount(0);
+    await review.click();
+    await expect(confirm).toBeEnabled();
+    expect(writes).toEqual([]);
+    await confirm.press('Enter');
+    await expect(page.locator('#workload-heading')).toBeFocused();
+    expect(settings).toEqual({ dataset: 'new_lake', eventDataset: expect.stringMatching(/^apm_events_r[0-9a-f]{16}$/), custom: 'preserve' });
+    expect(writes[0]).toBe('CREATE ' + settings.eventDataset);
+    if (ids.length) expect(writes[1]).toBe('DELETE criblapm__home_alerts');
+    expect(writes.slice(1, -1).sort()).toEqual(ids.map(id => 'DELETE ' + id).sort());
+    expect(writes.at(-1)).toBe('PUT /api/v1/kvstore/settings/app');
+    expect(plan).toEqual([]);
+    await page.reload();
+    await expect(input).toHaveValue('new_lake');
+    await page.getByRole('button', { name: 'Preview plan' }).click();
+    await page.getByRole('button', { name: 'Create 30 searches' }).click();
+    await expect(page.getByRole('heading', { name: 'Setup complete' })).toBeFocused();
+    const suffix = settings.eventDataset!.slice('apm_events'.length);
+    expect(plan).toHaveLength(30);
+    expect(JSON.stringify(plan)).not.toContain('warehouse');
+    expect(plan.find(row => row.id === 'criblapm__home_alerts')?.query).toContain('to search "' + settings.eventDataset + '"');
+    expect(plan.find(row => row.id === 'criblapm__metric_requests')?.query).toContain('criblapm_requests_total' + suffix);
+    expect(jobs.filter(job => job.query.includes('lookup')).every(job => job.query.includes(suffix))).toBe(true);
+    expect(state.oldReads).toBe(0);
+    expect(await page.pageErrors()).toEqual([]);
+  });
+}
+
+test('start over refuses notification bindings, allows cancellation and detects changes at confirmation', async ({ page }) => {
+  const { plan, settings, writes, state } = await existingWorkspace(page);
+  const input = page.locator('#dataset-input');
+  const review = page.getByRole('button', { name: 'Review changes' });
+  await input.fill('new_lake');
+  state.binding = true;
+  await review.click();
+  await expect(page.locator('#dataset').getByRole('alert')).toContainText('Notifications');
+  state.binding = false;
+  await review.click();
+  await page.locator('#dataset').getByRole('button', { name: 'Cancel' }).click();
+  await expect(input).toHaveValue('warehouse');
+  await input.fill('new_lake');
+  await review.click();
+  await expect(page.getByRole('button', { name: 'Start over with new_lake' })).toBeEnabled();
+  plan[1].query += ' | limit 1';
+  await page.getByRole('button', { name: 'Start over with new_lake' }).click();
+  await expect(page.locator('#dataset').getByRole('alert')).toContainText('searches changed');
+  expect(writes).toEqual([]);
+  expect(settings.dataset).toBe('warehouse');
+});
+
+test('a denied deletion stops the reset without changing shared settings or retrying', async ({ page }) => {
+  const { settings, writes, state } = await existingWorkspace(page);
+  state.denied = true;
+  await page.locator('#dataset-input').fill('new_lake');
+  await page.getByRole('button', { name: 'Review changes' }).click();
+  await page.getByRole('button', { name: 'Start over with new_lake' }).click();
+  await expect(page.locator('#dataset').getByRole('alert')).toContainText('Could not confirm removal of criblapm__home_alerts');
+  expect(writes).toHaveLength(2);
+  expect(settings).toEqual({ dataset: 'warehouse', eventDataset: 'apm_events' });
+});

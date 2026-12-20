@@ -1,3 +1,4 @@
+import { derivedName, derivedSuffix } from './eventDataset.js';
 /**
  * Tool definitions sent to the agent endpoint in the `tools` field
  * of each POST. Without these, the agent falls back to text-only
@@ -110,3 +111,10 @@ export const APM_TOOL_DEFINITIONS: AgentToolDefinition[] = [
     },
   },
 ];
+
+export function investigationTools() {
+  if (!derivedSuffix()) return APM_TOOL_DEFINITIONS;
+  return APM_TOOL_DEFINITIONS.map(tool => tool.id === 'run_metrics_query'
+    ? { ...tool, description: tool.description.replace(/\bcriblapm_[a-z][a-z_]+\b/g, derivedName) }
+    : tool);
+}

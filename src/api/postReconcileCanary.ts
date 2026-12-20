@@ -1,3 +1,4 @@
+import { derivedName } from './eventDataset.js';
 /**
  * Post-reconcile canary (ROADMAP P0.2) — APM's configuration of the
  * framework's `runProvisionCanary` (`@criblio/app-utils/provision-canary`).
@@ -79,7 +80,7 @@ function lookupProbeKql(): string {
     | where tostring(parent_span_id) == ""
     | extend root_svc=tostring(resource.attributes['service.name'])
     | take 50
-    | lookup ${CANARY_LOOKUP_NAME} on root_svc
+    | lookup ${derivedName(CANARY_LOOKUP_NAME)} on root_svc
     | summarize total=count(), joined=countif(isnotnull(type))`;
 }
 
@@ -112,7 +113,7 @@ export function runCanary(
 ): Promise<ProvisionCanaryReport> {
   return runProvisionCanary(http, {
     sentinelSearchId: opts.sentinelSearchId ?? CANARY_SENTINEL_SEARCH_ID,
-    lookupProbe: { name: CANARY_LOOKUP_NAME, kql: lookupProbeKql() },
+    lookupProbe: { name: derivedName(CANARY_LOOKUP_NAME), kql: lookupProbeKql() },
     extraProbes: [eventContractProbe(opts)],
     firstInstall: opts.firstInstall,
   });
