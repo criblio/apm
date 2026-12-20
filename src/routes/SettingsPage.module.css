@@ -169,6 +169,15 @@
   padding: var(--cds-space-xl);
 }
 
+.recovery {
+  overflow-wrap: anywhere;
+  border-inline-start: 3px solid var(--cds-color-accent);
+}
+.recovery .actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .sectionTitle {
   font-size: var(--cds-font-size-md);
   font-weight: var(--cds-font-weight-semibold);

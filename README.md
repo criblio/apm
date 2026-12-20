@@ -92,6 +92,12 @@ On a fresh installation, opening APM takes you to **Set up Cribl APM**.
 Use **Configuration** to return to setup or **Show all settings** to
 reach workspace options and diagnostics. Deep links still open their target.
 
+**Reinstalling with existing searches?** If Configuration shows **Reconnect
+existing APM history**, expand **Installed searches and datasets**. Verify
+the trace and event datasets, then select **Review recovery** and **Confirm
+and reconnect**. This restores two shared dataset settings. Existing
+searches and history stay in place. [Recovery checks and limits](docs/development.md#reconnect-existing-apm-history)
+
 1. Under **Telemetry dataset**, use **Browse datasets** or enter the
    ID receiving your spans and logs. The suggested ID is `otel`.
    Choose **Check last 15 minutes** or **Check last hour** for sparse data.

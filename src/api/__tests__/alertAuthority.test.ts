@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { readFileSync } from 'node:fs';
-import { alertView, installedPolicy, usesBackendAlerts, verifyPublication } from '../alertAuthority';
+import { alertView, installedPolicy, backendAlertPolicy, verifyPublication } from '../alertAuthority';
 import { configureProvisioning } from '../provisioningSettings';
 import { getProvisioningPlan } from '../provisionedSearches';
 import { sources } from '../decisionInputs';
@@ -122,7 +122,7 @@ describe('single-writer handoff', () => {
       { schedule: { ...view.schedule, enabled: false } }, { appOwner: { ...context, installationId: 'other' } }]) {
       expect(installedPolicy({ ...view, ...patch }, context.installationId)).toBeUndefined();
     }
-    expect(() => usesBackendAlerts([{ ...view, query: 'edited' }])).toThrow();
+    expect(() => backendAlertPolicy([{ ...view, query: 'edited' }])).toThrow();
     const early = { ...alertView({ ...policy, early: true }), appOwner: context };
     expect(installedPolicy(early, context.installationId)).toEqual({ ...policy, early: true });
     expect(installedPolicy({ ...early, query: early.query + ' ' }, context.installationId)).toBeUndefined();

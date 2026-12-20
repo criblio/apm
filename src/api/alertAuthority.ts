@@ -68,13 +68,14 @@ export function installedPolicy(row: Definition, installationId: string): AlertP
 
 /** Ordinary provisioning must preserve the selected writer in either mode.
  * A drifted view requires operator review, never an automatic rollback. */
-export function usesBackendAlerts(rows: Definition[]) {
+export function backendAlertPolicy(rows: Definition[]) {
   const row = rows.find(s => s.id === sources.alerts);
-  if (!row || (row.name !== marker && row.name !== earlyMarker && !row.description?.startsWith('Cribl APM: read-only backend alert'))) return false;
-  if (!installedPolicy(row, row.appOwner?.installationId ?? '')) {
+  if (!row || (row.name !== marker && row.name !== earlyMarker && !row.description?.startsWith('Cribl APM: read-only backend alert'))) return;
+  const policy = installedPolicy(row, row.appOwner?.installationId ?? '');
+  if (!policy) {
     throw Error('Review the backend alert results search and its owner before provisioning.');
   }
-  return true;
+  return policy;
 }
 
 type Row = Record<string, unknown>;

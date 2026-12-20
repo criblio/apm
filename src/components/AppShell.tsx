@@ -23,8 +23,8 @@ export default function AppShell() {
   // opening setup, and leave deep links and subsequent navigation alone.
   const firstVisit = ready && !error && !saved && location.key === entry &&
     location.pathname === '/' && !location.search && !location.hash;
-  const { inventory, problem } = useSetupInventory(firstVisit, dataset, 0);
-  if (firstVisit && inventory?.fresh) return <Navigate to={CONFIGURATION_PATH} replace />;
+  const { inventory, problem, conflict } = useSetupInventory(firstVisit, dataset, 0);
+  if (firstVisit && (inventory?.fresh || conflict)) return <Navigate to={CONFIGURATION_PATH} replace />;
   const checking = firstVisit && !inventory && !problem;
   return (
     <div className={s.shell}>

@@ -4,7 +4,7 @@ import { getProvisioningPlan } from '../provisionedSearches';
 import { alertView, desiredPolicy, installedPolicy } from '../alertAuthority';
 import { inspectEventStorage, prepareEventDataset, provisionEventStorage } from '../eventStorage';
 import { getEventDataset } from '../eventDataset';
-import { planOnly } from '../provisioner';
+import { planOnly, readInstalledBindings } from '../provisioner';
 import { applyAppSettings } from '../appSettings';
 import { alertEvaluator, alertHistory, alertObservations, incidentEvents, incidentStateFold,
   investigationEvents, noiseBudgetByService, recentDeployEvents } from '../queries';
@@ -181,6 +181,40 @@ describe('independent telemetry and event datasets', () => {
     await expect(planOnly(http)).rejects.toThrow('Event destination changed');
     expect(http.post).not.toHaveBeenCalled();
     expect(http.patch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { dataset: 'old_source', eventDataset: 'old_source', backend: false },
+    { ...split, backend: false },
+    { ...split, backend: true },
+  ])('recovers the installed dataset pair from $dataset and $eventDataset with backend=$backend', async ({ dataset, eventDataset, backend }) => {
+    configureProvisioning({ dataset, eventDataset });
+    const items = getProvisioningPlan().map(row => backend && row.id === 'criblapm__home_alerts'
+      ? { ...alertView(desiredPolicy()), appOwner: { appId: 'apm', installationId: 'previous' } } : row);
+    configureProvisioning({});
+    const http = { ...fixture().http, get: async () => ({ items, count: items.length, totalCount: items.length, offset: 0 }) };
+    const result = await readInstalledBindings(http, 'otel');
+    expect(result.backend).toBe(backend);
+    expect(result.conflict?.recovery).toEqual({ dataset, eventDataset });
+    expect(result.conflict?.bindings).toHaveLength(3);
+    expect(getEventDataset()).toBe('otel');
+    await expect(planOnly(http)).rejects.toThrow(/criblapm__home_alerts/);
+    expect(http.post).not.toHaveBeenCalled();
+    expect(http.patch).not.toHaveBeenCalled();
+    expect(http.del).not.toHaveBeenCalled();
+  });
+
+  it.each(['missing', 'unsafe', 'other source'])('refuses to infer history from a %s deployment search', async scenario => {
+    configureProvisioning(split);
+    const items = getProvisioningPlan().filter(r => scenario !== 'missing' || r.id !== 'criblapm__deploy_events');
+    const deploy = items.find(r => r.id === 'criblapm__deploy_events');
+    if (deploy) deploy.query = scenario === 'unsafe' ? deploy.query.replaceAll('apm_events', 'private text')
+      : deploy.query.replace('federated', 'another_source');
+    const http = { ...fixture().http, get: async () => ({ items, count: items.length, totalCount: items.length, offset: 0 }) };
+    const { conflict } = await readInstalledBindings(http, 'otel');
+    expect(conflict).toBeDefined();
+    expect(conflict?.recovery).toBeUndefined();
+    expect(JSON.stringify(conflict)).not.toContain('private text');
   });
 
   it.each(['', 'metrics', 'metrics_shared', 'x" | export', null, 42])('rejects invalid destinations %j', eventDataset => {

@@ -205,6 +205,35 @@ dataset must have the expected APM description and placement for first-install
 reuse. A missing configured dataset stops provisioning. Recover it before
 continuing. Removing APM or its searches does not remove the event dataset.
 
+### Reconnect existing APM history
+
+After a reinstall, Search can still have APM schedules even when the app's
+settings are gone. Configuration pauses provisioning if the installed event
+destination differs from the active setting. A missing event setting falls
+back to the telemetry dataset, which defaults to `otel`.
+
+1. Open **Configuration → Reconnect existing APM history**. Expand **Installed
+   searches and datasets**. Verify the names against the installation you
+   intend to keep. APM checks `criblapm__home_alerts`, `criblapm__incident_grouper`
+   and `criblapm__deploy_events`. For backend alerts the verified publication
+   definition identifies the telemetry source and event dataset.
+2. Select **Review recovery**. If the names are correct, choose **Confirm
+   and reconnect**. Coordinate with other administrators during this step.
+   APM checks storage and the complete search inventory, reads the latest
+   shared settings, updates only `dataset` and `eventDataset` in `settings/app`
+   and verifies the result. The KV read and write are separate operations.
+   If the outcome is unclear, reload and check the values before retrying.
+3. Check **APM event storage**, then **Preview plan**. Review any changes
+   separately. Recovery leaves searches, ownership, event records and
+   notification bindings in place. Check ownership before relying on a
+   private schedule from a prior installation.
+
+If the searches disagree or one cannot be verified, ask a Search administrator
+to review the three definitions, dataset access and visibility. Retry the
+setup check after correcting the cause. Keep both datasets and all searches
+intact during review. Moving history to a new dataset requires a separate
+migration.
+
 ### Upgrades and migration boundary
 
 A missing `eventDataset` preserves existing query text and the original event

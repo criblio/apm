@@ -30,6 +30,7 @@ import { createStore } from '@criblio/app-utils/store';
 import { optionsStore, scheduleOptions } from './scheduleOptions.js';
 import { eventDatasetSetting, eventDatasetStore } from './eventDataset.js';
 import { SETTINGS_KEY, loadAppSettings } from './storedSettings.js';
+import type { DatasetPair } from './eventBinding.js';
 export { SETTINGS_KEY, loadAppSettings };
 
 // Wait for hydration before routing an Investigate seed to either engine.
@@ -92,6 +93,22 @@ export async function saveAppSettings(partial: AppSettings): Promise<void> {
   // retired keys here deletes them from the merged object.
   for (const key of RETIRED_KEYS) next[key] = undefined;
   await saveSettings(next as FrameworkSettings, { key: SETTINGS_KEY, merge: true });
+}
+
+// Repair only these two keys. Keep even legacy and unknown fields intact.
+// The KV API has no conditional PUT. Merge the latest validated read, then
+// verify both values without retrying a write whose outcome is unknown.
+export async function reconnectDatasets(previous: Pick<AppSettings, 'dataset' | 'eventDataset'>, next: DatasetPair) {
+  const current = await loadAppSettings().catch(() => { throw Error('Could not read settings/app. Check app permissions and reload.'); });
+  if ((current.dataset ?? 'otel') !== previous.dataset || current.eventDataset !== previous.eventDataset) {
+    throw Error('Dataset settings changed. Reload Configuration before reconnecting.');
+  }
+  try {
+    await saveSettings({ ...current, ...next }, { key: SETTINGS_KEY });
+    const result = await loadAppSettings();
+    if (result.dataset === next.dataset && result.eventDataset === next.eventDataset) return;
+  } catch { /* A lost response can follow a successful write. */ }
+  throw Error('Could not confirm the update to settings/app. Reload Configuration and check both datasets before trying again.');
 }
 
 /**

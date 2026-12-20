@@ -8,6 +8,7 @@ import {
 } from '../api/provisioner';
 import { inspectEventStorage } from '../api/eventStorage';
 import EventStorage from './EventStorage';
+import EventRecovery from './EventRecovery';
 import InstallSchedules from './InstallSchedules';
 import { eventDatasetStore } from '../api/eventDataset';
 import DatasetProvisioningPanel from '../components/DatasetProvisioningPanel';
@@ -106,7 +107,7 @@ export default function SettingsPage() {
   const [verifiedEvents, setVerifiedEvents] = useState<string>();
   const scope = JSON.stringify([currentDataset, configuredEvents, retry, currentCadence, currentLowVolume, currentStreamFilter]);
   const planKey = JSON.stringify([scope, revision]);
-  const { inventory, problem } = useSetupInventory(ready, scope, revision);
+  const { inventory, problem, conflict } = useSetupInventory(ready, scope, revision);
   const { legacyAlert = null, backendAlerts = false, keepSeries = false, fresh = false } = inventory ?? {};
   const storageVerified = useCallback(() => setVerifiedEvents(scope), [scope]);
   const storageReady = !!inventory && (configuredEvents ? verifiedEvents === scope : !fresh);
@@ -359,6 +360,14 @@ export default function SettingsPage() {
             Dashboard metrics appear as the searches run.
           </StatusBanner>}
 
+          {conflict && <EventRecovery key={scope} conflict={conflict} current={currentDataset}
+            configured={configuredEvents} saving={saving} onSaving={setSaving} onRetry={() => setRetry(n => n + 1)}
+            onRestored={({ dataset, eventDataset }) => {
+              setFlash('Reconnected to existing APM history.');
+              setDraft(dataset);
+              eventDatasetStore.set(eventDataset);
+              setCurrentDataset(dataset);
+            }} />}
           <section id="dataset" className={s.card} aria-labelledby="dataset-heading"
             hidden={guided && (finished || (reviewStep && !dirty))}>
             <h2 id="dataset-heading" className={s.sectionTitle}>Telemetry dataset</h2>
@@ -376,7 +385,7 @@ export default function SettingsPage() {
             <ConnectTelemetry />
             <TelemetrySource draft={draft} onChange={setDraft} saving={saving} eventDataset={configuredEvents} />
             {preview}
-            {ready && !inventory && <div className={s.checkNotice}>
+            {ready && !inventory && !conflict && <div className={s.checkNotice}>
               {problem ? <>
                 <p role="alert">{problem}</p>
                 <p>APM needs the full list before changing storage or schedules. You can still preview traces above.</p>
