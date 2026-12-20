@@ -13,7 +13,7 @@ import { useStore } from '@criblio/app-utils/store';
 import { settingsReady } from '../api/appSettings';
 import { pendingMetrics, planOnly, type PlanAction } from '../api/provisioner';
 import { accelerationTarget } from '../api/datasetProvisioner';
-import { CONFIGURATION_PATH } from '../routes/paths';
+import { CONFIGURATION_PATH, SETUP_PATH } from '../routes/paths';
 import s from './ProvisioningBanners.module.css';
 
 export default function ProvisioningBanners() {
@@ -27,7 +27,7 @@ export default function ProvisioningBanners() {
   const ready = useStore(settingsReady);
   const sources = useMemo<ProvisioningBannerSource[]>(
     () => {
-      if (!ready || location.pathname === CONFIGURATION_PATH) return [];
+      if (!ready || location.pathname === CONFIGURATION_PATH || location.pathname === SETUP_PATH) return [];
       const http = createBrowserHttpClient();
       return [
         async () => {
@@ -39,7 +39,7 @@ export default function ProvisioningBanners() {
           const { current, actions } = plan;
           if (!current.length) return {
             id: 'first-run', tone: 'info', title: 'Set up Cribl APM',
-            body: 'Choose your telemetry dataset, verify event storage and schedule searches in Settings.',
+            body: 'Choose your telemetry dataset, verify event storage and schedule searches.',
           };
           const missing = actions.filter(
             (a: PlanAction) => a.kind === 'create' || a.kind === 'update',
@@ -79,15 +79,15 @@ export default function ProvisioningBanners() {
   // Suppress on the Configuration page itself — the panels there
   // already tell the user what's missing, and the banner pointing at
   // the page they're on adds noise.
-  if (location.pathname === CONFIGURATION_PATH) return null;
+  if (location.pathname === CONFIGURATION_PATH || location.pathname === SETUP_PATH) return null;
   if (banners.length === 0) return null;
 
   return (
     <div className={s.stack}>
       {banners.map((b) => (
         <Banner key={b.id} {...b}>
-          <Link to={CONFIGURATION_PATH} className={s.bannerAction}>
-            Open settings
+          <Link to={b.id === 'first-run' ? SETUP_PATH : CONFIGURATION_PATH} className={s.bannerAction}>
+            {b.id === 'first-run' ? 'Open setup guide' : 'Open settings'}
           </Link>
         </Banner>
       ))}

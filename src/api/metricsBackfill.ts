@@ -33,6 +33,7 @@ import {
 } from '@criblio/app-utils/metrics-backfill';
 import { runSearchJob, type SearchHttpClient } from '@criblio/app-utils/search-job';
 import { backfillSpanCounts } from './queries';
+import { exportCount } from './scheduledResults';
 
 export {
   runMetricsBackfill,
@@ -77,7 +78,17 @@ export function makeApmRunExport(http: SearchHttpClient): ApmBackfillDeps['runEx
       timeoutMs: 600_000,
       pollIntervalMs: 1000,
     });
-    return readExportStats(rows) ?? { eventsOut: 0, eventsDropped: 0, dropReasons: {}, reported: false };
+    // A progress row can carry per-batch counts even when the completion
+    // record uses cumulative totals. Never substitute a batch for the total.
+    const finals = rows.filter(row => row.status === 'Exporting complete');
+    const [final] = finals;
+    const unknown = { eventsOut: 0, eventsDropped: 0, dropReasons: {}, reported: false };
+    if (finals.length > 1) return unknown;
+    if (final && ('totalEventsOut' in final || 'totalEventsDropped' in final)) {
+      return readExportStats([{ ...final, eventsOut: exportCount(final, 'totalEventsOut'),
+        eventsDropped: exportCount(final, 'totalEventsDropped') }])!;
+    }
+    return readExportStats(final ? [final] : rows) ?? unknown;
   };
 }
 

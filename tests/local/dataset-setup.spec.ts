@@ -112,24 +112,28 @@ for (const mode of ['light', 'dark', 'blank', 'lost-response'] as const) {
       if (pathname.endsWith('/search/jobs')) return route.fulfill({ json: { items: [{ id: 'j', status: 'completed' }] } });
       return route.fulfill({ json: { items: [], status: 'completed' } });
     });
-    await page.goto(blank ? '/' : '/configuration');
+    await page.goto(blank ? '/' : '/setup');
     if (theme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
     const storage = page.locator('#event-storage');
     const preview = page.getByRole('button', { name: 'Preview plan' });
     await expect(page.getByRole('heading', { name: 'Set up Cribl APM' })).toBeVisible();
-    await expect(page).toHaveURL(/\/configuration$/);
+    await expect(page).toHaveURL(/\/setup$/);
     await expect(page.locator('#metrics-backfill, #provisioning, #event-storage, #dataset-acceleration')).toHaveCount(0);
     expect(writes).toEqual([]);
+    await expect(page.getByRole('button', { name: 'Continue to event storage' })).toBeEnabled();
     if (process.env.APM_GUIDE_SHOTS) await page.screenshot({ path: process.env.APM_GUIDE_SHOTS + '/setup-' + theme + '.png' });
     await page.getByRole('button', { name: 'Continue to event storage' }).press('Enter');
     await expect(page.locator('#event-heading')).toBeFocused();
     await expect(storage.getByRole('alert')).toContainText(blank ? 'otel' : 'Permissions');
     await expect(preview).toHaveCount(0);
     if (blank) {
+      await page.getByRole('button', { name: 'Previous' }).press('Enter');
+      await expect(storage).toHaveCount(0);
       const input = page.getByLabel('Dataset name', { exact: true });
       await input.fill('lake|invalid');
-      await expect(storage).toContainText('valid telemetry dataset');
+      await expect(page.getByRole('button', { name: 'Continue to event storage' })).toBeDisabled();
       await input.fill('lake_spans');
+      await page.getByRole('button', { name: 'Continue to event storage' }).press('Enter');
     } else {
       denied = false;
       await storage.getByRole('button', { name: 'Retry storage check' }).press('Enter');
@@ -142,10 +146,13 @@ for (const mode of ['light', 'dark', 'blank', 'lost-response'] as const) {
     await setup.press('Enter');
     await expect(storage.getByRole('status')).toContainText('lake_spans');
     if (blank) {
+      await page.getByRole('button', { name: 'Previous' }).press('Enter');
+      await expect(storage).toHaveCount(0);
       const input = page.locator('#dataset-input');
       await input.fill('otel');
       await expect(storage.getByRole('button', { name: 'Create dataset' })).toHaveCount(0);
       await input.fill('lake_spans');
+      await page.getByRole('button', { name: 'Continue to event storage' }).press('Enter');
       await setup.press('Enter');
       expect(writes).toEqual([]);
     }
@@ -159,6 +166,10 @@ for (const mode of ['light', 'dark', 'blank', 'lost-response'] as const) {
       await storage.getByRole('button', { name: 'Use existing dataset' }).press('Enter');
     }
     await expect(storage).toContainText('Verified apm_events');
+    await expect(preview).toBeVisible();
+    await page.getByRole('button', { name: 'Previous' }).press('Enter');
+    await expect(storage).toBeVisible();
+    await page.getByRole('button', { name: 'Continue to searches' }).press('Enter');
     await expect(preview).toBeVisible();
     expect(settings).toEqual({ dataset: 'lake_spans', eventDataset: 'apm_events', ...(!blank && { lowVolumeMode: true }) });
     expect(saved).toMatchObject({ id: 'apm_events', engine: 'test', retentionPeriod: 30, type: 'cribl_search', provider: 'local' });
