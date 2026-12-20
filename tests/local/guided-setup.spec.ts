@@ -10,18 +10,18 @@ const span = {
 };
 const child = { ...span, span_id: 'b'.repeat(16), parent_span_id: span.span_id, service_name: 'inventory',
   name: 'check stock', kind: 'SPAN_KIND_SERVER', start_time_unix_nano: '1790000000005000000', end_time_unix_nano: '1790000000010000000' };
-async function setup(page: Page, installed = false) {
+async function setup(page: Page, installed = false, storageReady = installed) {
   const now = 1790000012000;
   await page.clock.setFixedTime(new Date(now));
   await page.addInitScript(() => {
     Object.assign(window, { CRIBL_BASE_PATH: '/', CRIBL_API_URL: location.origin + '/api/v1' });
   });
-  const settings = installed ? { dataset: 'warehouse', eventDataset: 'apm_events' } : {};
+  const settings = storageReady ? { dataset: 'warehouse', eventDataset: 'apm_events' } : {};
   configureProvisioning(settings);
   const plan = installed ? getProvisioningPlan().filter(s => s.id !== legacySeries) : [];
   const jobs: { query: string; earliest: string; latest: string }[] = [];
   const writes: string[] = [];
-  const state = { drop: false, empty: false, denied: false, noSpans: false, history: 0 };
+  const state = { drop: false, empty: false, denied: false, noSpans: false, history: 0, rejectFirst: false };
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const { pathname: path } = new URL(request.url());
@@ -63,7 +63,22 @@ async function setup(page: Page, installed = false) {
       if (request.method() === 'PUT') Object.assign(settings, request.postDataJSON());
       return route.fulfill({ json: settings });
     }
-    if (path.endsWith('/search/saved')) return list(plan);
+    if (path.endsWith('/search/saved')) {
+      if (request.method() === 'POST') {
+        if (state.rejectFirst && !plan.length) {
+          state.rejectFirst = false;
+          return route.fulfill({ status: 403 });
+        }
+        plan.push(request.postDataJSON());
+        return list([plan.at(-1)]);
+      }
+      return list(plan);
+    }
+    if (path.includes('/search/saved/')) return route.fulfill({ status: 404, json: { status: 'error', message: 'Item not found' } });
+    if (path.endsWith('/search/datasets')) {
+      if (state.denied) return route.fulfill({ status: 403 });
+      return list([{ id: 'warehouse' }, { id: 'metrics', managedBy: 'lhe_metrics' }, { id: 'apm_events' }]);
+    }
     if (path.endsWith('/datasets/metrics')) return list([{ id: 'metrics', provider: 'local', type: 'cribl_search', engine: 'test', managedBy: 'lhe_metrics' }]);
     if (path.endsWith('/datasets/apm_events')) return list([{ id: 'apm_events', engine: 'test', type: 'cribl_search', provider: 'local',
       retentionPeriod: 30, description: 'Cribl APM - alert, incident and deployment history' }]);
@@ -71,8 +86,9 @@ async function setup(page: Page, installed = false) {
     return list([]);
   });
   await page.goto('/configuration');
-  await expect(page.getByRole('heading', { name: 'Review the workload' }).locator('..')).toContainText('6,486');
-  return { state, jobs, writes };
+  if (storageReady) await expect(page.getByRole('heading', { name: 'Review the workload' }).locator('..')).toContainText('6,486');
+  else await expect(page.getByRole('button', { name: 'Continue to event storage' })).toBeVisible();
+  return { state, jobs, writes, plan, settings };
 }
 
 for (const theme of ['light', 'dark'] as const) {
@@ -174,7 +190,7 @@ test('verify data independently of job completion and preserve evidence after a 
 });
 
 test('schedule choices are confirmed separately and survive reload without creating searches', async ({ page }) => {
-  const { writes } = await setup(page);
+  const { writes } = await setup(page, false, true);
   const card = page.locator('#workload-heading').locator('..');
   await card.getByText('Optional schedules', { exact: true }).press('Enter');
   await card.getByLabel('Messaging dependencies').press('Space');
@@ -197,4 +213,157 @@ test('schedule choices are confirmed separately and survive reload without creat
   await expect(card).toContainText('No visible APM notification bindings');
   await expect(card).not.toContainText('criblapm__metric_messaging');
   expect(writes).toHaveLength(2);
+});
+
+test('setup retries immediately, preserves the draft and never infers a new install from a failed list', async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    Object.assign(window, { CRIBL_BASE_PATH: '/', CRIBL_API_URL: location.origin + '/api/v1' });
+  });
+  const writes: string[] = [];
+  let lists = 0;
+  let checks = 0;
+  let resolveStalled!: () => void;
+  const stalled = new Promise<void>(resolve => { resolveStalled = resolve; });
+  await page.route('**/api/v1/**', async route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.endsWith('/endpoints/lifecycleStatus')) {
+      expect(route.request().method()).toBe('POST');
+      checks++;
+      return route.fulfill({ json: { state: 'ready', version: manifest.version, schema: 1,
+        preview: { state: 'preview', missing: 30, unchanged: 0, changed: 0, obsolete: 0, review: 0 } } });
+    }
+    if (route.request().method() !== 'GET') writes.push(pathname);
+    if (pathname.endsWith('/search/saved')) {
+      const n = ++lists;
+      if (n === 1) return route.fulfill({ status: 403, body: 'private information' });
+      if (n === 2) return route.fulfill({ json: { items: [], count: 0, totalCount: 1, offset: 0 } });
+      if (n === 3) {
+        await stalled;
+        return route.fulfill({ status: 403 });
+      }
+      return route.fulfill({ json: { items: [], count: 0, totalCount: 0, offset: 0 } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/configuration');
+  const source = page.locator('#dataset');
+  const retry = source.getByRole('button', { name: 'Retry setup check' });
+  const next = source.getByRole('button', { name: 'Continue to event storage' });
+  await expect(source.getByRole('alert')).toContainText('Saved search access denied');
+  await expect(source).not.toContainText('private information');
+  await source.getByLabel('Dataset name').fill('orders');
+  await expect(source.getByRole('button', { name: 'Check last hour' })).toBeEnabled();
+  await expect(next).toHaveCount(0);
+  await retry.press('Enter');
+  await expect(source.getByRole('alert')).toContainText('incomplete');
+  await expect(next).toHaveCount(0);
+  await retry.press('Enter');
+  await expect.poll(() => lists).toBe(3);
+  await expect(source).toContainText('Checking saved searches now');
+  await page.clock.fastForward(10_001);
+  await expect(source.getByRole('alert')).toContainText('too long');
+  await expect(page.locator('#provisioning, #event-storage')).toHaveCount(0);
+  await retry.press('Enter');
+  await expect(next).toBeEnabled();
+  resolveStalled();
+  await expect.poll(() => checks).toBe(4);
+  await expect(source.getByLabel('Dataset name')).toHaveValue('orders');
+  await expect(next).toBeEnabled();
+  expect(lists).toBe(4);
+  expect(writes).toEqual([]);
+  expect(await page.pageErrors()).toEqual([]);
+});
+
+test('a fresh install opens setup once without running dashboard searches or taking over deep links', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { CRIBL_BASE_PATH: '/', CRIBL_API_URL: location.origin + '/api/v1' });
+  });
+  const writes: string[] = [];
+  await page.route('**/api/v1/**', async route => {
+    const { pathname } = new URL(route.request().url());
+    if (route.request().method() !== 'GET' && !pathname.endsWith('/endpoints/lifecycleStatus')) writes.push(pathname);
+    if (pathname.endsWith('/kvstore/settings/app')) return route.fulfill({ json: {} });
+    return route.fulfill({ json: { items: [], count: 0, totalCount: 0, offset: 0 } });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Set up Cribl APM' })).toBeVisible();
+  await expect(page).toHaveURL(/\/configuration$/);
+  expect(writes).toEqual([]);
+  const more = page.getByRole('button', { name: 'Show all settings' });
+  await more.press('Enter');
+  await expect(page.locator('#setup-status')).toBeVisible();
+  await page.getByRole('button', { name: 'Show setup only' }).press('Enter');
+  await expect(page.locator('#setup-status')).toBeHidden();
+  await page.getByText('Overview', { exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Open settings' })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto('/traces');
+  await expect(page.getByRole('link', { name: 'Open settings' })).toBeVisible();
+  await expect(page).toHaveURL(/\/traces$/);
+});
+
+test('a new operator can discover a Lake source, preview a request and verify the install before the first tick', async ({ page }) => {
+  const { state, jobs, writes, plan } = await setup(page);
+  const source = page.locator('#dataset');
+  await source.getByText('Connect an OpenTelemetry agent or Collector').press('Enter');
+  await expect(source.getByText('Example Collector configuration')).toBeVisible();
+  await expect(source.getByRole('link', { name: /Collector quickstart/ })).toHaveAttribute('href', /connect-opentelemetry.md$/);
+  const browse = source.getByRole('button', { name: 'Browse datasets' });
+  state.denied = true;
+  await browse.press('Enter');
+  await expect(source).toContainText('Enter a dataset ID');
+  await expect(source.getByLabel('Dataset name')).toBeEnabled();
+  state.denied = false;
+  await browse.press('Enter');
+  const choices = source.getByRole('group', { name: 'Available datasets' });
+  await expect(choices.getByRole('button')).toHaveCount(1);
+  await choices.getByRole('button', { name: 'warehouse' }).press('Enter');
+  await source.getByRole('button', { name: 'Check last 15 minutes' }).press('Enter');
+  await source.getByRole('button', { name: 'Preview trace' }).press('Enter');
+  await expect(source.getByRole('region', { name: 'Sample trace' })).toBeVisible();
+  expect(writes).toEqual([]);
+  await source.getByRole('button', { name: 'Continue to event storage' }).press('Enter');
+  await page.getByRole('button', { name: 'Set up event storage' }).press('Enter');
+  await page.getByRole('button', { name: 'Use existing dataset' }).press('Enter');
+  await expect(page.locator('#workload-heading')).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Unprovision all' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Preview plan' }).press('Enter');
+  await page.locator('#provisioning').getByRole('button', { name: 'Cancel' }).press('Enter');
+  expect(writes).toEqual(['PUT /api/v1/kvstore/settings/app']);
+  await page.getByRole('button', { name: 'Preview plan' }).press('Enter');
+  await page.getByRole('button', { name: 'Create 30 searches' }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Setup complete' })).toBeFocused();
+  if (process.env.APM_GUIDE_SHOTS) await page.screenshot({ path: process.env.APM_GUIDE_SHOTS + '/complete.png' });
+  expect(new Set(plan.map(p => p.id)).size).toBe(30);
+  expect(writes.slice(1)).toEqual(Array(30).fill('POST /api/v1/m/default_search/search/saved'));
+  expect(jobs.slice(2).every(job => job.query.startsWith('print x=1 | lookup'))).toBe(true);
+  expect(state.history).toBe(0);
+  await expect(page.getByRole('link', { name: 'Find traces' })).toHaveAttribute('href', '/traces');
+  await expect(page.locator('#metrics-backfill')).toBeHidden();
+  await expect(page.locator('#dataset')).toBeHidden();
+  await expect(page.locator('#event-storage')).toBeHidden();
+  await expect(page.locator('#dataset-acceleration')).toHaveCount(0);
+  expect(await page.pageErrors()).toEqual([]);
+});
+
+test('first-install confirmation cannot apply a changed source', async ({ page }) => {
+  const { settings, writes, jobs } = await setup(page, false, true);
+  await page.getByRole('button', { name: 'Preview plan' }).click();
+  settings.dataset = 'elsewhere';
+  await page.getByRole('button', { name: 'Create 30 searches' }).click();
+  await expect(page.locator('#provisioning')).toContainText('installation changed');
+  expect(writes).toEqual([]);
+  expect(jobs).toEqual([]);
+});
+
+test('a partial install shows the failed ID and never reports success or replays a write', async ({ page }) => {
+  const { state, plan, writes } = await setup(page, false, true);
+  state.rejectFirst = true;
+  await page.getByRole('button', { name: 'Preview plan' }).click();
+  await page.getByRole('button', { name: 'Create 30 searches' }).click();
+  await expect(page.getByText(/Setup is incomplete/)).toContainText('criblapm__');
+  await expect(page.getByRole('heading', { name: 'Setup complete' })).toHaveCount(0);
+  expect(plan).toHaveLength(29);
+  expect(writes).toHaveLength(30);
 });

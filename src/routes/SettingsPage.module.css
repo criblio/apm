@@ -5,7 +5,7 @@
 }
 
 /*
- * Two-column layout below the Setup-status card. Left column is a
+ * Two-column settings layout. Left column is a
  * sticky section nav; right column holds the grouped settings cards.
  * Collapses to single-column below 960px.
  */
@@ -86,10 +86,64 @@
 }
 
 .header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-space-md);
   position: sticky;
   top: 0;
   background: var(--cds-color-bg);
   z-index: 2;
+}
+
+.wizard {
+  width: min(100%, 760px);
+  margin: 0 auto;
+}
+
+.more:not([hidden]) {
+  display: contents;
+}
+
+.sectionTitle[tabindex] {
+  scroll-margin-top: 96px;
+}
+
+.guide h1 {
+  font: var(--cds2-typography-heading-lg);
+  margin: 0;
+}
+
+.guide h1:focus-visible,
+.sectionTitle[tabindex]:focus-visible {
+  outline: 2px solid var(--cds-color-accent);
+  outline-offset: 3px;
+}
+
+.forward {
+  background: var(--cds-color-accent);
+  border-radius: var(--cds-radius-sm);
+  color: var(--cds-color-primary-fg);
+  padding: var(--cds-space-sm) var(--cds-space-lg);
+  text-decoration: none;
+}
+
+.guide p, .checkNotice p {
+  font: var(--cds2-typography-body-sm-normal);
+  color: var(--cds2-color-foreground-muted);
+  margin: var(--cds-space-sm) 0;
+}
+
+.checkNotice {
+  margin-top: var(--cds-space-lg);
+  padding: var(--cds-space-md);
+  background: var(--cds-color-bg-subtle);
+  border-radius: var(--cds-radius-md);
+}
+
+.checkNotice [role=alert] {
+  font-weight: var(--cds-font-weight-semibold);
+  color: var(--cds-color-danger);
 }
 
 .progress {
@@ -257,7 +311,33 @@
   align-self: center;
 }
 
+.connect {
+  margin-bottom: var(--cds-space-lg);
+  font: var(--cds2-typography-body-sm-normal);
+  line-height: 1.6;
+}
+.connect summary {
+  cursor: pointer;
+  color: var(--cds-color-accent);
+}
+.connect pre {
+  overflow: auto;
+  padding: var(--cds-space-md);
+  background: var(--cds-color-bg-subtle);
+}
+
+.sourceRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--cds-space-sm);
+}
+@media (max-width: 600px) {
+  .sourceRow { grid-template-columns: minmax(0, 1fr); }
+}
 .suggestions {
+  max-height: 144px;
+  overflow: auto;
   display: flex;
   flex-wrap: wrap;
   gap: var(--cds-space-xs);
@@ -265,6 +345,7 @@
 }
 
 .suggestion {
+  overflow-wrap: anywhere;
   padding: 3px 10px;
   font-size: var(--cds-font-size-xs);
   font-family: var(--cds-font-mono);
@@ -278,7 +359,7 @@
 .suggestion:hover {
   border-color: var(--cds-color-accent);
 }
-.suggestionActive {
+.suggestion[aria-pressed=true] {
   border-color: var(--cds-color-accent);
   font-weight: var(--cds-font-weight-semibold);
 }

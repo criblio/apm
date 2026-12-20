@@ -97,7 +97,7 @@ export default function TelemetryPreview({ dataset, active }: { dataset: string;
       <Button variant="secondary" size="sm" disabled={!dataset || !!pending} onClick={() => void check(15)}>Check last 15 minutes</Button>
       <Button variant="secondary" size="sm" disabled={!dataset || !!pending} onClick={() => void check(60)}>Check last hour</Button>
     </div>
-    <p>Sample up to 100 recent spans without saving settings. Search jobs use workspace capacity.</p>
+    <p>Check up to 100 spans before saving. Look for your service and preview a trace. These checks use Search capacity.</p>
     {pending && <p role="status">{pending}</p>}
     {error && <p role="alert" className={s.problem}>{error} {sample && 'Previous results may be stale.'}</p>}
     {sample && <div role="status" className={s.result}>

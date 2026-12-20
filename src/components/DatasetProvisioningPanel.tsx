@@ -29,6 +29,8 @@ import {
   type DatasetProvisioningStatus,
   type DatasetStatus,
 } from '../api/datasetProvisioner';
+import { getEventDataset } from '../api/eventDataset';
+import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { resetFlatFieldsCache } from '../api/featureDetect';
 import s from './DatasetProvisioningPanel.module.css';
 
@@ -88,29 +90,25 @@ export default function DatasetProvisioningPanel() {
   }, [canApply, confirm, refresh]);
 
   if (status?.kind !== 'managed') {
+    const warnHistory = status?.kind === 'lake' && getEventDataset() === getCurrentDataset();
+    if (!error && !warnHistory) return null;
     return (
-      <div className={s.panel}>
-        <h2 className={s.title}>Dataset acceleration</h2>
-        <p className={s.subtitle} role="status">{loading ? 'Checking current state…' : error ?? status?.detail}</p>
+      <div id="source-compatibility" className={s.panel}>
+        <h2 className={s.title}>Telemetry source</h2>
+        <p className={s.subtitle} role="status">{loading ? 'Checking source…' : error ?? status?.detail}</p>
         {error && <Button variant="secondary" onClick={refresh}>Retry dataset check</Button>}
       </div>
     );
   }
 
   return (
-    <div className={s.panel}>
+    <div id="dataset-acceleration" className={s.panel}>
       <div className={s.header}>
         <h2 className={s.title}>Dataset acceleration</h2>
         <p className={s.subtitle}>
-          Cribl Lakehouse can accelerate filters and group-bys when
-          the indexed fields are top-level columns. The dataset
-          provisioner installs a ruleset that flattens{' '}
-          <code>resource.attributes['service.name']</code> →{' '}
-          <code>service_name</code> and <code>status.code</code> →{' '}
-          <code>status_code</code> on ingest, then declares the five
-          fields APM queries hit most as accelerated. Net effect on
-          staging is roughly 1.5–2.3× faster queries on the hot path
-          (Service Detail, alerts, panel cache refreshes).
+          Optional for <code>otel</code> on a Lakehouse Engine. This flattens service names and
+          status codes on ingest and indexes five fields for faster searches.
+          APM can read the original spans without these changes.
         </p>
       </div>
 

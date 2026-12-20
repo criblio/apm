@@ -12,7 +12,7 @@ import { useDataset } from '@criblio/app-utils/dataset';
 import { useStore } from '@criblio/app-utils/store';
 import { settingsReady } from '../api/appSettings';
 import { pendingMetrics, planOnly, type PlanAction } from '../api/provisioner';
-import { getStatus as getDatasetStatus } from '../api/datasetProvisioner';
+import { accelerationTarget } from '../api/datasetProvisioner';
 import { CONFIGURATION_PATH } from '../routes/paths';
 import s from './ProvisioningBanners.module.css';
 
@@ -31,7 +31,16 @@ export default function ProvisioningBanners() {
       const http = createBrowserHttpClient();
       return [
         async () => {
-          const { actions } = await planOnly(http);
+          const plan = await planOnly(http).catch(() => null);
+          if (!plan) return {
+            id: 'setup-check', tone: 'info', title: 'Could not check scheduled searches',
+            body: 'Open Settings to retry the setup check and verify access.',
+          };
+          const { current, actions } = plan;
+          if (!current.length) return {
+            id: 'first-run', tone: 'info', title: 'Set up Cribl APM',
+            body: 'Choose your telemetry dataset, verify event storage and schedule searches in Settings.',
+          };
           const missing = actions.filter(
             (a: PlanAction) => a.kind === 'create' || a.kind === 'update',
           );
@@ -51,29 +60,14 @@ export default function ProvisioningBanners() {
           };
         },
         async () => {
-          const status = await getDatasetStatus(http);
-          if (status.kind === 'lake' && getEventDataset() === dataset && (location.pathname === '/alerts' || location.pathname.startsWith('/incident/'))) {
-            return { id: 'lake-events', tone: 'warning', title: 'Event history unavailable', body: status.detail };
-          }
-          if (status.kind !== 'managed') return null;
-          if (status.ruleset.reason === 'fetch-failed') {
-            return { id: 'dataset-access', tone: 'info', title: 'Could not check dataset acceleration',
-              body: 'Check access to the default dataset ruleset in App Settings → Permissions.' };
-          }
-          const needsAttention =
-            !status.ruleset.ok || !status.acceleratedFields.ok;
-          if (!needsAttention) return null;
-          return {
-            id: 'dataset-acceleration',
-            tone: 'info',
-            title: 'Dataset acceleration not configured',
-            body: (
-              <>
-                APM can read <code>{dataset}</code> without acceleration.
-                Review field flattening and accelerated fields in Settings to speed up queries.
-              </>
-            ),
-          };
+          // Acceleration is optional and belongs in Diagnostics. Only legacy
+          // event readers need to check the source type during navigation.
+          if (getEventDataset() !== dataset ||
+              (location.pathname !== '/alerts' && !location.pathname.startsWith('/incident/'))) return null;
+          const status = await accelerationTarget(http);
+          return status.kind === 'lake'
+            ? { id: 'lake-events', tone: 'warning', title: 'Event history unavailable', body: status.detail }
+            : null;
         },
       ];
     },

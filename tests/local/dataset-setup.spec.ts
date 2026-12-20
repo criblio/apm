@@ -42,7 +42,8 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByText(/Dataset acceleration not configured/)).toHaveCount(0);
     await page.getByRole('link', { name: 'Open settings' }).press('Enter');
     await expect(page.locator('#provisioning')).toContainText('Backend functions evaluate alerts.');
-    const setup = page.locator('#dataset-acceleration');
+    await expect(page.getByText('Dataset acceleration', { exact: true })).toHaveCount(0);
+    const setup = page.locator('#source-compatibility');
     await expect(setup).toContainText('Search Engine dataset');
     await expect(setup.getByRole('button')).toHaveCount(0);
     const history = page.locator('#metrics-backfill');
@@ -111,10 +112,17 @@ for (const mode of ['light', 'dark', 'blank', 'lost-response'] as const) {
       if (pathname.endsWith('/search/jobs')) return route.fulfill({ json: { items: [{ id: 'j', status: 'completed' }] } });
       return route.fulfill({ json: { items: [], status: 'completed' } });
     });
-    await page.goto('/configuration');
+    await page.goto(blank ? '/' : '/configuration');
     if (theme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
     const storage = page.locator('#event-storage');
     const preview = page.getByRole('button', { name: 'Preview plan' });
+    await expect(page.getByRole('heading', { name: 'Set up Cribl APM' })).toBeVisible();
+    await expect(page).toHaveURL(/\/configuration$/);
+    await expect(page.locator('#metrics-backfill, #provisioning, #event-storage, #dataset-acceleration')).toHaveCount(0);
+    expect(writes).toEqual([]);
+    if (process.env.APM_GUIDE_SHOTS) await page.screenshot({ path: process.env.APM_GUIDE_SHOTS + '/setup-' + theme + '.png' });
+    await page.getByRole('button', { name: 'Continue to event storage' }).press('Enter');
+    await expect(page.locator('#event-heading')).toBeFocused();
     await expect(storage.getByRole('alert')).toContainText(blank ? 'otel' : 'Permissions');
     await expect(preview).toHaveCount(0);
     if (blank) {
@@ -156,7 +164,8 @@ for (const mode of ['light', 'dark', 'blank', 'lost-response'] as const) {
     expect(saved).toMatchObject({ id: 'apm_events', engine: 'test', retentionPeriod: 30, type: 'cribl_search', provider: 'local' });
     await page.reload();
     await expect(storage).toContainText('Verified apm_events');
-    await expect(page.locator('#dataset-acceleration')).toContainText('Events use apm_events');
+    await expect(page.locator('#dataset-acceleration, #metrics-backfill')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Check recent runs' })).toHaveCount(0);
     await expect(setup).toHaveCount(0);
     saved = undefined;
     await page.reload();

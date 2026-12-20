@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { version } from '../../package.json';
 import s from './SettingsSetupStatus.module.css';
 
-export default function LifecycleStatus() {
+export default function LifecycleStatus({ refreshKey }: { refreshKey: string }) {
   const [attempt, setAttempt] = useState(0);
   const [checking, setChecking] = useState(true);
   const [ready, setReady] = useState(false);
@@ -51,13 +51,18 @@ export default function LifecycleStatus() {
         if (!controller.signal.aborted) setChecking(false);
       }
     }
-    void check();
-    return () => controller.abort();
-  }, [attempt]);
+    const timer = setTimeout(() => {
+      controller.abort();
+      setProblem('Backend check timed out. Retry to check the deployment now.');
+      setChecking(false);
+    }, 12_000);
+    void check().finally(() => clearTimeout(timer));
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [attempt, refreshKey]);
 
   const tone = checking ? 'loading' : problem || previewProblem ? 'warn' : 'ok';
   return (
-    <li className={`${s.check} ${s['check_' + tone]}`}>
+    <div className={`${s.check} ${s['check_' + tone]}`}>
       <span className={s.checkIcon} aria-hidden>{checking ? '…' : problem || previewProblem ? '!' : '✓'}</span>
       <div className={s.checkBody}>
         <div className={s.checkLabel}>App backend</div>
@@ -73,6 +78,6 @@ export default function LifecycleStatus() {
       <Button variant="secondary" size="sm" disabled={checking} onClick={() => setAttempt(n => n + 1)}>
         {problem ? 'Retry backend' : 'Check backend'}
       </Button>
-    </li>
+    </div>
   );
 }

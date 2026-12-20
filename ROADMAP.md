@@ -24,9 +24,11 @@ UI responsiveness as a regression check.
 
 ### 1. Get to a real trace without a developer
 
-[Guided setup](docs/sessions/2026-12-19-guided-setup.md) now includes a
-local example, a draft-source preview and a time-pinned link for authorized
-responders. [Setup verification](docs/sessions/2026-12-19-setup-verification.md)
+[First-run setup](docs/development.md#first-install) guides new installations
+through telemetry, event storage and scheduled searches. A stalled inventory
+check can be retried immediately. Acceleration and backfill are optional.
+[Trace preview](docs/sessions/2026-12-19-guided-setup.md) includes a local
+example, draft-source sampling and a time-pinned link for authorized responders. [Setup verification](docs/sessions/2026-12-19-setup-verification.md)
 shows the planned volume, visible owners and notification bindings, latest
 jobs, request samples, alert commits and incident memberships. An operator
 can check these without creating a failure or demo events.
