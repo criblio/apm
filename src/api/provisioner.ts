@@ -36,8 +36,8 @@ import { groupedLatency, latencyFamilies, selectLatencySchedules } from './laten
 import { detachLegacyAlert } from './legacyAlert';
 import { ProvisionPlanError } from '@criblio/app-utils/provision-guard';
 import { getSearchCadence } from '@criblio/app-utils/cadence';
-import { alertView, desiredPolicy, usesBackendAlerts } from './alertAuthority';
-import { eventSearches } from './eventStorage';
+import { alertView, desiredPolicy, backendAlertPolicy } from './alertAuthority';
+import { eventBindingConflict } from './eventBinding';
 import { getEventDataset } from './eventDataset';
 import { includeSchedule, installedGroups } from './scheduleOptions';
 import { sources } from './decisionInputs';
@@ -65,6 +65,12 @@ export function panelConfig(keepSeries: boolean, backend: boolean, installed = i
   };
 }
 
+export async function readInstalledBindings(http: HttpClient, destination: string) {
+  const current = await listProvisioned(http, CRIBLAPM_PREFIX, { requireComplete: true });
+  const policy = backendAlertPolicy(current);
+  return { current, backend: !!policy, conflict: eventBindingConflict(current, policy, destination) };
+}
+
 export async function planOnly(http: HttpClient) {
   // Snapshot the settings before the first await. Reading the installed
   // definition determines which writer to preserve, never which to enable.
@@ -73,16 +79,9 @@ export async function planOnly(http: HttpClient) {
   const split = splitLatencySchedules();
   const cadence = getSearchCadence();
   const policy = cadence === '5m' || cadence === '10m' ? desiredPolicy() : undefined;
-  const current = await listProvisioned(http, CRIBLAPM_PREFIX, { requireComplete: true });
-  const backend = usesBackendAlerts(current);
+  const { current, backend, conflict } = await readInstalledBindings(http, destination);
   // A settings edit must never silently start an empty alert history.
-  for (const row of current) {
-    if (!eventSearches.includes(row.id)) continue;
-    const target = row.id === sources.alerts && backend
-      ? /^dataset="([^"]+)"/.exec(row.query ?? '')?.[1]
-      : /\| export tee=true to search "([^"]+)"\s*$/.exec(row.query ?? '')?.[1];
-    if (target && target !== destination) throw Error('Event destination changed. Restore the installed binding before provisioning. Migrate event history separately.');
-  }
+  if (conflict) throw conflict;
   if (backend && !policy) throw Error('Backend alerts require a 5m or 10m cadence.');
   const plan = planForInventory(definitions, current.some(row => row.id === legacySeries), backend ? policy : undefined, installedGroups(current), split);
   const validation = validateProvisionerPlan(APM_PROVISIONER_CONFIG, plan);

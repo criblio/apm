@@ -92,6 +92,37 @@ async function setup(page: Page, installed = false, storageReady = installed) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
+  test('reconnect a previous installation without recreating searches in ' + theme, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    const { settings, writes, plan } = await setup(page, true);
+    const original = JSON.stringify(plan);
+    delete settings.dataset;
+    delete settings.eventDataset;
+    Object.assign(settings, { custom: 'preserve' });
+    await page.goto('/');
+    const card = page.getByRole('region', { name: 'Reconnect existing APM history' });
+    await expect(card).toContainText('APM expects events in otel');
+    await expect(card).toContainText('apm_events');
+    await expect(card).toContainText('warehouse');
+    await expect(page.locator('#provisioning, #event-storage')).toHaveCount(0);
+    await card.getByText('Installed searches and datasets').press('Enter');
+    await expect(card.getByText('criblapm__home_alerts')).toBeVisible();
+    await card.getByRole('button', { name: 'Review recovery' }).press('Enter');
+    await expect(card.getByRole('status')).toContainText('settings/app');
+    await card.getByRole('button', { name: 'Cancel' }).press('Enter');
+    expect(writes).toEqual([]);
+    await card.getByRole('button', { name: 'Review recovery' }).click();
+    await card.getByRole('button', { name: 'Confirm and reconnect' }).press('Enter');
+    await expect(page.locator('#dataset-input')).toHaveValue('warehouse');
+    await expect(page.locator('#event-storage')).toContainText('Verified apm_events');
+    await expect(page.locator('#provisioning').getByRole('button', { name: 'Preview plan' })).toBeEnabled();
+    await page.reload();
+    await expect(page.locator('#event-storage')).toContainText('Verified apm_events');
+    expect(settings).toEqual({ dataset: 'warehouse', eventDataset: 'apm_events', custom: 'preserve' });
+    expect(writes).toEqual(['PUT /api/v1/kvstore/settings/app']);
+    expect(JSON.stringify(plan)).toBe(original);
+  });
+
   test('sample a draft source and inspect its trace before any setup writes in ' + theme, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme });
     const { state, jobs, writes } = await setup(page);
@@ -273,6 +304,58 @@ test('setup retries immediately, preserves the draft and never infers a new inst
   expect(lists).toBe(4);
   expect(writes).toEqual([]);
   expect(await page.pageErrors()).toEqual([]);
+});
+
+test('recovery stops on changed writers, settings and denied storage access', async ({ page }) => {
+  const { settings, plan, writes } = await setup(page, true);
+  settings.eventDataset = 'other_history';
+  await page.reload();
+  const card = page.getByRole('region', { name: 'Reconnect existing APM history' });
+  const review = card.getByRole('button', { name: 'Review recovery' });
+  const confirm = card.getByRole('button', { name: 'Confirm and reconnect' });
+  const retry = card.getByRole('button', { name: 'Retry setup check' });
+  await review.click();
+  const deploy = plan.find(row => row.id === 'criblapm__deploy_events')!;
+  const original = deploy.query;
+  deploy.query = original.replaceAll('apm_events', 'split_output');
+  await confirm.click();
+  await expect(card.getByRole('alert')).toContainText('searches changed');
+  await retry.click();
+  await expect(card).toContainText('split_output');
+  await expect(review).toHaveCount(0);
+  deploy.query = original;
+  await retry.click();
+  await review.click();
+  await page.route('**/search/datasets/apm_events', route => route.fulfill({ status: 403 }));
+  await confirm.click();
+  await expect(card.getByRole('alert')).toContainText('Could not read apm_events');
+  await page.unroute('**/search/datasets/apm_events');
+  await retry.click();
+  await review.click();
+  settings.dataset = 'changed_elsewhere';
+  await confirm.click();
+  await expect(card.getByRole('alert')).toContainText('Dataset settings changed');
+  expect(writes).toEqual([]);
+});
+
+test('an unconfirmed settings write is never replayed during recovery', async ({ page }) => {
+  const { settings } = await setup(page, true);
+  delete settings.eventDataset;
+  let puts = 0;
+  await page.route('**/kvstore/settings/app', route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    puts++;
+    return route.fulfill({ json: {} });
+  });
+  await page.reload();
+  const card = page.getByRole('region', { name: 'Reconnect existing APM history' });
+  await card.getByRole('button', { name: 'Review recovery' }).click();
+  await card.getByRole('button', { name: 'Confirm and reconnect' }).click();
+  await expect(card.getByRole('alert')).toContainText('Could not confirm the update');
+  await expect(page.locator('#provisioning')).toHaveCount(0);
+  await card.getByRole('button', { name: 'Retry setup check' }).click();
+  await expect(card.getByRole('button', { name: 'Review recovery' })).toBeEnabled();
+  expect(puts).toBe(1);
 });
 
 test('a fresh install opens setup once without running dashboard searches or taking over deep links', async ({ page }) => {

@@ -4,6 +4,7 @@ import { installedGroups } from '../api/scheduleOptions';
 import { ownerSummary, workload } from '../api/setupReadiness';
 import { createBrowserHttpClient, legacySeries, planOnly } from '../api/provisioner';
 import { retiringAlert } from '../api/legacyAlert';
+import { EventBindingConflict } from '../api/eventBinding';
 
 async function inspect(signal: AbortSignal) {
   // The shared client has no abort option. Bind only the inventory reads
@@ -32,7 +33,8 @@ function explain(error: unknown) {
   if (/^Saved searches HTTP (401|403)$/.test(reason)) {
     return 'Saved search access denied. Ask an administrator to check saved search read access in App Settings → Permissions.';
   }
-  if (reason.startsWith('Event destination changed.') || reason.startsWith('Backend alerts require')) return reason;
+  if (error instanceof EventBindingConflict) return 'APM settings and existing searches use different event datasets. Review event history in Configuration.';
+  if (reason.startsWith('Backend alerts require') || reason.startsWith('Review the backend alert results')) return reason;
   if (error instanceof ProvisionPlanError) return 'The schedule plan failed validation. Check the saved dataset and cadence with an administrator.';
   if (reason.includes('inventory') || error instanceof SyntaxError) {
     return 'Search returned an incomplete or inconsistent list of saved searches. Retry, then ask an administrator to check Search pagination and visibility.';
@@ -40,8 +42,10 @@ function explain(error: unknown) {
   return 'Could not list saved searches. Check Search availability and retry.';
 }
 
-export function useSetupInventory(ready: boolean, key: string, refresh: number): { inventory?: Inventory; problem?: string } {
-  const [result, setResult] = useState<{ key: string; inventory?: Inventory; problem?: string }>();
+type Result = { inventory?: Inventory; problem?: string; conflict?: EventBindingConflict };
+
+export function useSetupInventory(ready: boolean, key: string, refresh: number): Result {
+  const [result, setResult] = useState<Result & { key: string }>();
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
@@ -52,7 +56,8 @@ export function useSetupInventory(ready: boolean, key: string, refresh: number):
     }, 10_000);
     void inspect(controller.signal).then(
       inventory => { if (!controller.signal.aborted) setResult({ key, inventory }); },
-      error => { if (!controller.signal.aborted) setResult({ key, problem: explain(error) }); },
+      error => { if (!controller.signal.aborted) setResult({ key, problem: explain(error),
+        conflict: error instanceof EventBindingConflict ? error : undefined }); },
     ).finally(() => clearTimeout(timer));
     return () => { clearTimeout(timer); controller.abort(); };
   }, [ready, key, refresh]);
