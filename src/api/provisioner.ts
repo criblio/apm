@@ -95,8 +95,11 @@ export async function planOnly(http: HttpClient) {
   return { plan, current, actions: diffProvisioned(plan, current), backend };
 }
 
-export async function plannedEmitters(http: HttpClient) {
-  const { plan } = await planOnly(http);
+export async function plannedEmitters(http: HttpClient, requireInstalled = false) {
+  const { plan, actions } = await planOnly(http);
+  if (requireInstalled && actions.some(action => action.kind !== 'noop')) {
+    throw Error('Scheduled searches changed. Review Configuration before backfilling.');
+  }
   return getMetricEmitters().filter(e => {
     // A grouped p95 schedule supplies all three independent coverage keys.
     const family = latencyFamilies.find(prefix => e.id.startsWith(prefix));

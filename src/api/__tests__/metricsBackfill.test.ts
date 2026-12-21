@@ -85,6 +85,18 @@ it('uses seconds for Search job bounds and milliseconds for coverage, over the s
   expect(res.emitters[0]).toMatchObject({ eventsOut: 25, unreportedExports: 0 });
 });
 
+it('prefers completed export totals over progress rows and rejects unverifiable totals', async () => {
+  const complete = { status: 'Exporting complete', totalEventsOut: 31, totalEventsDropped: 2 };
+  const run = (...rows: Record<string, unknown>[]) => makeApmRunExport({
+    post: async () => ({ items: [{ id: 'job', status: 'completed' }] }),
+    get: async () => rows,
+  })('query', 0, 60_000);
+  await expect(run({ eventsOut: 1 }, complete)).resolves.toMatchObject({ eventsOut: 31, eventsDropped: 2, reported: true });
+  await expect(run({ ...complete, totalEventsDropped: -1 })).rejects.toThrow('Missing export statistics');
+  await expect(run({ eventsOut: 1 }, { status: complete.status })).resolves.toMatchObject({ reported: false });
+  await expect(run(complete, complete)).resolves.toMatchObject({ reported: false });
+});
+
 describe('makeApmPlanWindows', () => {
   it('plans counters/gauges as contiguous fixed 6h windows over the gap', async () => {
     const plan = makeApmPlanWindows(noHttp, async () => { throw new Error('counters never count spans'); });

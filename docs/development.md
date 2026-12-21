@@ -116,9 +116,19 @@ workspace before running it. Preview reconciliation with
 
 ### First install
 
-A fresh install opens the setup guide from Overview. Deep links and
-existing installations keep their destination. Use **Configuration** to
-return to **Telemetry dataset**.
+A fresh install opens the dedicated `/setup` guide from Overview. Deep links and
+existing installations keep their destination. **Exit to Configuration** opens
+the regular settings page. **Open setup guide** or **Resume setup** returns
+to the next step based on shared settings, verified event storage and the
+current schedule inventory. An unsaved dataset name stays in the current tab.
+
+The last step offers **Metrics backfill** when metric exporters are enabled.
+Skipping it runs no coverage queries or exports. The guide and Configuration
+share the browser backfill runner and its progress within the tab. Confirming
+rechecks the source, event binding and scheduled plan before checking coverage.
+Separate tabs and CLI runs do not share this guard. Never run concurrent
+backfills for the same families. Reopening the guide never replays a write.
+
 Use [the collector guide](connect-opentelemetry.md) to route OTLP to
 Search. **Browse datasets** loads up to 100 dataset IDs with the member's
 list access. No new collection grant is required. A known ID can be typed
