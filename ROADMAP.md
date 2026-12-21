@@ -1,20 +1,45 @@
 # Cribl APM roadmap
 
-Reviewed December 19, 2026 after v0.22.0. Our primary user is an on-call
+Reviewed December 21, 2026 after [v0.22.13](https://github.com/criblio/apm/releases/tag/v0.22.13). Our primary user is an on-call
 engineer trying to identify the affected service and explain a change.
 We have exercised two applications. The next test is whether an operator
 unfamiliar with this project can set up a third, trust the results and
 hand the evidence to a colleague.
 
-**Next product investment — field validation of guided onboarding.** Run a backend cost and
+**Next product investment — multiple applications in one APM installation.** Run a backend cost and
 release-confidence track alongside it. Treat false recoveries, missing
 alerts, unauthorized access and data loss as release blockers. Keep current
 UI responsiveness as a regression check.
+
+## 0.30.0 — Application-aware APM
+
+Develop on **0.23.0**. Reserve **v0.30.0** for the complete, tested feature.
+The [session plan](docs/sessions/2026-12-21-application-foundation.md) links
+the decisions and test cases. These are implementation phases, not release tags.
+
+| Order | Work | Exit test |
+|---|---|---|
+| 1 · In progress | [Application registry, upgrade, switcher and routing](docs/decisions/0001-application-identity.md). One primary dataset or view per application. | Existing installation opens without rewriting any resource. Add a second source, switch in independent tabs, follow a bookmark and recover from an unknown ID or denied read. Preview cannot use the installed application's monitors. |
+| 2 | Isolate monitoring and bound backend workload. Scope searches, caches, derived metrics, event history, incident actions, policies, notifications and both Investigators. | Two applications share a service name. Only the injected one fires, groups and recovers. No leakage across refresh, restart or simultaneous evaluations. Compare 1, 2 and 10 applications against the single-app cost and latency baseline. |
+| 3 | Prove [Dataset View compatibility](docs/decisions/0002-telemetry-mapping.md) on supported Lake and engine inputs. | Verify time ranges, field access, permissions and the full scheduled and interactive query set on equivalent direct and view fixtures. Measure scan and latency cost. |
+| 4 | Add the embedded ARE Telemetry Mapper. Profile approved sources, propose mappings, validate and preview before creation. | An operator can review, reject or create a named view from a bounded sample of a mixed dataset. Verify the saved definition and coverage before binding. Edits and denied access fail safely. |
+| 5 | Map additional logs and native metrics to services. Support partial instrumentation and signal-specific experiences. | Show measured capabilities and gaps for logs alone, native metrics and full OTel. Avoid fabricated spans, topology and false zeroes. Validate the agreed portfolio experience. |
+| 6 | Validate mapping revisions, source drift, access boundaries, scale and operations. | Pass the complete gate below and document measured limits, rollback and recovery. |
+
+**0.30.0 release gate.** Complete all six phases. Test a clean install and an
+upgrade preserving IDs, ownership, notification bindings, history and active
+alerts. Run the isolation, permission, performance, failure and recovery
+matrix, the backend alert and client/server Investigator evaluations and
+the operator walkthrough below. Record results on both demo generations
+and an independent mixed-data application. Resolve material regressions
+and outstanding access decisions before tagging. A simulated pass alone
+does not establish live compatibility.
 
 ## What has landed
 
 | Capability | Evidence and remaining boundary |
 |---|---|
+| Guided setup | [v0.22.13](docs/sessions/2026-12-20-guided-onboarding.md) separates first run from Configuration. Backfill is optional. [Changing the installed source](docs/sessions/2026-12-20-start-over.md) still requires an explicit, irreversible reset. Switching applications must never trigger it. |
 | Change-based alerting | [Matched windows and pinned error references](src/api/errorBaseline.ts) distinguish steady errors from deterioration. The [backend cutover](docs/sessions/2026-12-18-alert-authority.md) matched 187 service decisions and produced one fire, one incident attachment and one resolution. Existing installs keep their writer until an operator transfers authority. The comparison endpoint is diagnostic. |
 | Event storage and recovery | [First-run setup](docs/development.md#first-install) creates or verifies `apm_events` on the metrics engine. Spans and logs can remain in Lake. [Staging](docs/sessions/2026-12-18-event-migration.md) verified 153,392 historical rows and 21 rebuilt memberships. Existing installations require a reviewed migration. |
 | Investigator and service diagnosis | [Paired trials](docs/sessions/2026-12-18-overnight-parity.md) covered 13 cases in both Copilot and Server, including metric attempts, p95 values and traces. These checks do not establish equal causal accuracy. Server sessions remain manual. Services, Metrics and the 3D Service Map have [browser and fault coverage](FAILURE-SCENARIOS.md). |
@@ -62,8 +87,8 @@ as regression fixtures alongside the new application.
   resolve it. Changing the dataset selector cannot restrict access.
 - **Verify Lake compatibility.** Recheck the integrated [Lake v2 peer fix](https://github.com/criblio/apm/pull/259)
   on an upgraded Lake installation. Verify database edges, messaging
-  metrics and all affected scheduled queries on both storage paths. Add split trace,
-  log and metric source mapping after the single-source walkthrough works.
+  metrics and all affected scheduled queries on both storage paths. Use
+  this evidence for phases 3 and 5 above.
   Reuse OTel semantic roles in provisioning, panels and Investigator.
 - **Separate application health from pipeline health.** A missing or stale
   measurement is unknown. Preserve the last trustworthy state and show

@@ -1,0 +1,45 @@
+# ADR 0002 · Telemetry mapping and Dataset Views
+
+Proposed December 21, 2026 for phases 3–5. No new agent or grant in phase 1.
+
+## Context
+
+A shared dataset such as `main` may contain multiple applications. The
+service names, units and correlation fields in logs and metrics vary.
+[Dataset Views](https://docs.cribl.io/search/dataset-views/) evaluate a
+saved query at read time. They can read supported federated v2 and
+engine-hosted Search datasets. They cannot read native Metrics Datasets or
+other views. View definitions exclude joins, unions, macros and indirect
+references. Results omit `_raw`. Retain `_time` and test effective ranges.
+
+## Proposed decision
+
+Keep one primary source per application and allow additional signal mappings.
+Have a separate, manually invoked **ARE Telemetry Mapper** propose typed
+mappings from bounded authorized samples. Treat telemetry as untrusted input.
+Show coverage, collisions, unmatched events, unit conversions, uncertainty
+and redacted examples. APM validates and compiles the proposal. Enforce
+source and time bounds and compare projected results to held-out samples.
+Use the existing Investigator for diagnosis.
+
+Prefer standard OTel attributes. Map native metrics through explicitly scoped
+[PromQL selectors](https://docs.cribl.io/search/build-a-metrics-query/)
+including application and service labels. Reject ambiguous series.
+Do not infer request counts from arbitrary log volume or invent trace IDs,
+span timing or dependency edges. Show which capabilities have evidence.
+
+The staging Leader catalog exposed `POST /m/default_search/search/dataset/views`
+with required `id` and `query` and optional `description`, `earliest`
+and `latest`. Recheck the target Leader before implementation. Require a
+named operator review before any write. Read back the view, exercise it under
+the intended principal and verify coverage before binding it. Keep definition
+and grant changes out of the Investigator. Decide the write principal and
+revision policy before enabling creation. Never silently replace a view.
+
+## Consequences
+
+One mapping can be reused across dashboards and alerting, but the view's
+query adds work on every read. Benchmark cost and correctness before choosing
+materialization. A view permission alone cannot constrain the current
+app-wide grants. A name-only join or a second unrestricted general KQL
+agent would let unrelated sources contaminate an investigation.
