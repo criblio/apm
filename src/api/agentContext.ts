@@ -1,3 +1,4 @@
+import { derivedName } from './eventDataset.js';
 import { getMetricsRead } from './metricsRead';
 import { serviceMetricPlan } from './serviceMetricPlan';
 import { ENTRY_SPAN_KIND_CLAUSE, serviceRequestSample } from './queries';
@@ -163,9 +164,9 @@ that trace directly.
 Key series (all \`criblapm_\` prefixed; core PromQL only — no
 \`label_replace\`, no vector \`or\`):
 
-- \`criblapm_requests_total{svc,operation,outcome}\` — **delta**
+- \`${derivedName('criblapm_requests_total')}{svc,operation,outcome}\` — **delta**
   counter; total with \`sum_over_time\`, NOT \`rate\`/\`increase\`:
-  \`sum(sum_over_time(criblapm_requests_total[15m])) by (svc)\`.
+  \`sum(sum_over_time(${derivedName('criblapm_requests_total')}[15m])) by (svc)\`.
   Error rate = the \`outcome="error"\` slice over the total.
   Only observed outcomes emit series. For complete totals grouped by
   operation and outcome with both outcomes allowed, N positive ok requests
@@ -173,15 +174,15 @@ Key series (all \`criblapm_\` prefixed; core PromQL only — no
   If the operation is absent, the response is partial or the selector
   filtered outcomes, report missing coverage instead. Compare the selected
   and previous windows explicitly for the same operation.
-- \`criblapm_request_latency_ms{svc,quantile}\` and
-  \`criblapm_op_latency_ms{svc,operation,quantile}\` — precomputed
+- \`${derivedName('criblapm_request_latency_ms')}{svc,quantile}\` and
+  \`${derivedName('criblapm_op_latency_ms')}{svc,operation,quantile}\` — precomputed
   latency **gauges** in ms, \`quantile\`∈{p50,p95,p99}; read with
   \`avg_over_time\`:
-  \`avg(avg_over_time(criblapm_request_latency_ms{svc="<service>",quantile="p95"}[15m]))\`.
-- \`criblapm_edge_calls_total{parent,child,outcome}\` +
-  \`criblapm_edge_latency_ms{parent,child,quantile}\` — service→service
+  \`avg(avg_over_time(${derivedName('criblapm_request_latency_ms')}{svc="<service>",quantile="p95"}[15m]))\`.
+- \`${derivedName('criblapm_edge_calls_total')}{parent,child,outcome}\` +
+  \`${derivedName('criblapm_edge_latency_ms')}{parent,child,quantile}\` — service→service
   RPC edges (downstream dependency health).
-- \`criblapm_status_class_total{svc,status_class}\` — HTTP/gRPC
+- \`${derivedName('criblapm_status_class_total')}{svc,status_class}\` — HTTP/gRPC
   status mix.
 
 Pass \`step\` (seconds) for a time series (trend/slope); omit it for
@@ -451,21 +452,21 @@ messaging metrics are optional. Missing data alone does not rule out a
 broker dependency. Check messaging spans before drawing that conclusion.
 
 - **"what does service X call, and how are those calls failing?"** →
-  \`sum(sum_over_time(criblapm_edge_calls_total{parent="X"}[1h])) by (child, outcome)\`
+  \`sum(sum_over_time(${derivedName('criblapm_edge_calls_total')}{parent="X"}[1h])) by (child, outcome)\`
   (error rate per child = its \`error\` slice ÷ total) and
-  \`avg(avg_over_time(criblapm_edge_latency_ms{parent="X",quantile="p95"}[1h])) by (child)\`.
-- **messaging edges** → \`criblapm_messaging_total\` / \`criblapm_msg_latency_ms\`.
-- **per-(svc, op) RED** → \`criblapm_requests_total{svc="X"}\` by \`operation\` /
-  \`criblapm_op_latency_ms{svc="X"}\`.
+  \`avg(avg_over_time(${derivedName('criblapm_edge_latency_ms')}{parent="X",quantile="p95"}[1h])) by (child)\`.
+- **messaging edges** → \`${derivedName('criblapm_messaging_total')}\` / \`${derivedName('criblapm_msg_latency_ms')}\`.
+- **per-(svc, op) RED** → \`${derivedName('criblapm_requests_total')}{svc="X"}\` by \`operation\` /
+  \`${derivedName('criblapm_op_latency_ms')}{svc="X"}\`.
 
 These KQL lookups are NOT in metrics — read them with \`run_search\`:
 
 | Lookup | What it has | Read pattern |
 |---|---|---|
-| \`criblapm_error_rate_history\` lookup | yesterday + 5 prior days of per-service error-rate %, pivoted one row per svc with columns \`d1_pct .. d6_pct\` | \`take 1 | project svc="X" | lookup criblapm_error_rate_history on svc\` |
-| \`criblapm_trace_originators\` lookup | per-root-service classification (user / service / unknown) | \`lookup criblapm_trace_originators on root_svc\` |
-| \`criblapm_attr_catalog\` lookup | per-(svc, attr_name) catalog of which attribute names exist on which service | \`lookup criblapm_attr_catalog on svc\` |
-| \`criblapm_op_baselines\` lookup | rolling 24h per-(svc, op) p50/p95/p99 baseline for the anomaly detector | \`lookup criblapm_op_baselines on svc, op\` |
+| \`${derivedName('criblapm_error_rate_history')}\` lookup | yesterday + 5 prior days of per-service error-rate %, pivoted one row per svc with columns \`d1_pct .. d6_pct\` | \`take 1 | project svc="X" | lookup ${derivedName('criblapm_error_rate_history')} on svc\` |
+| \`${derivedName('criblapm_trace_originators')}\` lookup | per-root-service classification (user / service / unknown) | \`lookup ${derivedName('criblapm_trace_originators')} on root_svc\` |
+| \`${derivedName('criblapm_attr_catalog')}\` lookup | per-(svc, attr_name) catalog of which attribute names exist on which service | \`lookup ${derivedName('criblapm_attr_catalog')} on svc\` |
+| \`${derivedName('criblapm_op_baselines')}\` lookup | rolling 24h per-(svc, op) p50/p95/p99 baseline for the anomaly detector | \`lookup ${derivedName('criblapm_op_baselines')} on svc, op\` |
 
 **Default:** start any per-service / per-operation investigation
 by reading the relevant cached panel or lookup. Only fall back
@@ -594,13 +595,13 @@ present, work the leak hypothesis BEFORE looking at flagd flags:
 
 1. **Smooth monotonic climb in error_rate.** **PREFERRED: read the
    pre-computed lookup.** The app provisions a daily snapshot
-   search that maintains \`criblapm_error_rate_history\` with the
+   search that maintains \`${derivedName('criblapm_error_rate_history')}\` with the
    last 6 *completed* days, **pivoted one row per service** (so
    \`lookup ... on svc\` returns the answer in one row, not seven).
    Read it like:
    \`\`\`kql
    dataset="${datasetId}" | take 1 | project svc="<implicated service>"
-     | lookup criblapm_error_rate_history on svc
+     | lookup ${derivedName('criblapm_error_rate_history')} on svc
      | project svc, d1_pct, d2_pct, d3_pct, d4_pct, d5_pct, d6_pct
    \`\`\`
    Columns: \`d1_pct\` = yesterday's error-rate %, \`d2_pct\` = 2
@@ -678,7 +679,7 @@ present, work the leak hypothesis BEFORE looking at flagd flags:
    you which attribute names exist per service:
    \`\`\`kql
    dataset="${datasetId}" | take 1 | project svc="<implicated service>"
-     | lookup criblapm_attr_catalog on svc
+     | lookup ${derivedName('criblapm_attr_catalog')} on svc
      | project attr_name, n_spans_with_key
      | sort by n_spans_with_key desc
    \`\`\`
@@ -749,22 +750,22 @@ trace render.
 1. **Read the dependency edges from metrics** with \`run_metrics_query\`
    (fast — ~100ms, no span scan):
    \`\`\`promql
-   sum(sum_over_time(criblapm_edge_calls_total{parent="<implicated service>"}[1h])) by (child, outcome)
+   sum(sum_over_time(${derivedName('criblapm_edge_calls_total')}{parent="<implicated service>"}[1h])) by (child, outcome)
    \`\`\`
    The error rate for each downstream \`child\` is its \`outcome="error"\`
    slice ÷ that child's total; the child(ren) with high error rate name
    the downstream responsible for the symptom. Add
-   \`avg(avg_over_time(criblapm_edge_latency_ms{parent="<implicated service>",quantile="p95"}[1h])) by (child)\`
+   \`avg(avg_over_time(${derivedName('criblapm_edge_latency_ms')}{parent="<implicated service>",quantile="p95"}[1h])) by (child)\`
    for per-edge p95. If the service makes no calls (a leaf), this
    returns empty — the service itself is the origin, not propagation.
 
 2. **Read the per-operation breakdown from metrics** with
    \`run_metrics_query\`:
    \`\`\`promql
-   sum(sum_over_time(criblapm_requests_total{svc="<implicated service>"}[1h])) by (operation, outcome)
+   sum(sum_over_time(${derivedName('criblapm_requests_total')}{svc="<implicated service>"}[1h])) by (operation, outcome)
    \`\`\`
    (error rate per operation = its \`error\` slice ÷ total); pair with
-   \`avg(avg_over_time(criblapm_op_latency_ms{svc="<implicated service>",quantile="p95"}[1h])) by (operation)\`
+   \`avg(avg_over_time(${derivedName('criblapm_op_latency_ms')}{svc="<implicated service>",quantile="p95"}[1h])) by (operation)\`
    for p95. This tells you which operations are the worst offenders.
 
 3. **Render one representative trace.** Look up a recent erroring
@@ -809,7 +810,7 @@ from data you already gather:
    telemetry (its server error rate, its p95, and the \`outcome="ok"\`
    edge counter) *structurally cannot show the failed requests*. "0
    downstream errors" then means "the downstream never saw the ones that
-   failed," not "the downstream is fine." \`criblapm_edge_calls_total\`
+   failed," not "the downstream is fine." \`${derivedName('criblapm_edge_calls_total')}\`
    under-counts timeouts the same way. The disambiguating signal is the
    **attempt-vs-success count gap on the upstream**: compare an
    upstream "started the call" marker (e.g. a \`Requesting quote\` log /

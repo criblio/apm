@@ -17,12 +17,13 @@ import LogsPage from './routes/LogsPage';
 import MetricsPage from './routes/MetricsPage';
 import InvestigatePage from './routes/InvestigatePage';
 import SettingsPage from './routes/SettingsPage';
+import SetupPage from './routes/SetupPage';
 import ServicesListPage from './routes/ServicesListPage';
 import AlertsPage from './routes/AlertsPage';
 import IncidentPage from './routes/IncidentPage';
 import ErrorsPage from './routes/ErrorsPage';
 import NotFoundPage from './routes/NotFoundPage';
-import { CONFIGURATION_PATH } from './routes/paths';
+import { CONFIGURATION_PATH, SETUP_PATH } from './routes/paths';
 import ResilienceBoundary from './components/ResilienceBoundary';
 
 function contained(name: string, page: ReactNode): ReactNode {
@@ -72,6 +73,7 @@ export default function App() {
             <Route path="/errors" element={contained('Errors', <ErrorsPage />)} />
             <Route path="/investigate/:sessionId?" element={contained('Investigator', <InvestigatePage />)} />
             <Route path={CONFIGURATION_PATH} element={contained('Configuration', <SettingsPage />)} />
+            <Route path={SETUP_PATH} element={contained('Guided setup', <SetupPage />)} />
             <Route path="/trace/:traceId" element={contained('Trace', <TraceView />)} />
             <Route path="/compare" element={contained('Trace Compare', <ComparePage />)} />
             <Route path="/compare/:idA/:idB" element={contained('Trace Compare', <ComparePage />)} />

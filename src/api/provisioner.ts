@@ -37,15 +37,20 @@ import { detachLegacyAlert } from './legacyAlert';
 import { ProvisionPlanError } from '@criblio/app-utils/provision-guard';
 import { getSearchCadence } from '@criblio/app-utils/cadence';
 import { alertView, desiredPolicy, backendAlertPolicy } from './alertAuthority';
-import { eventBindingConflict } from './eventBinding';
-import { getEventDataset } from './eventDataset';
+import { inspectEventBindings } from './eventBinding';
+import { derivedName, getEventDataset } from './eventDataset';
+import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { includeSchedule, installedGroups } from './scheduleOptions';
 import { sources } from './decisionInputs';
 
 export const APM_PROVISIONER_CONFIG: ProvisionerConfig = {
   prefix: CRIBLAPM_PREFIX,
   plan: getProvisioningPlan,
-  seedLookups: SEED_LOOKUPS,
+  get seedLookups() {
+    return SEED_LOOKUPS.map(({ name, seedQuery }) => ({
+      name: derivedName(name), seedQuery: seedQuery.replace(name, derivedName(name)),
+    }));
+  },
 };
 
 // Services reads its chart from Metrics or directly from telemetry. Keep
@@ -66,9 +71,10 @@ export function panelConfig(keepSeries: boolean, backend: boolean, installed = i
 }
 
 export async function readInstalledBindings(http: HttpClient, destination: string) {
+  const telemetry = getCurrentDataset();
   const current = await listProvisioned(http, CRIBLAPM_PREFIX, { requireComplete: true });
   const policy = backendAlertPolicy(current);
-  return { current, backend: !!policy, conflict: eventBindingConflict(current, policy, destination) };
+  return { current, backend: !!policy, conflict: inspectEventBindings(current, policy, destination, telemetry) };
 }
 
 export async function planOnly(http: HttpClient) {
@@ -89,8 +95,11 @@ export async function planOnly(http: HttpClient) {
   return { plan, current, actions: diffProvisioned(plan, current), backend };
 }
 
-export async function plannedEmitters(http: HttpClient) {
-  const { plan } = await planOnly(http);
+export async function plannedEmitters(http: HttpClient, requireInstalled = false) {
+  const { plan, actions } = await planOnly(http);
+  if (requireInstalled && actions.some(action => action.kind !== 'noop')) {
+    throw Error('Scheduled searches changed. Review Configuration before backfilling.');
+  }
   return getMetricEmitters().filter(e => {
     // A grouped p95 schedule supplies all three independent coverage keys.
     const family = latencyFamilies.find(prefix => e.id.startsWith(prefix));

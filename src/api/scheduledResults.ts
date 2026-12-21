@@ -16,14 +16,17 @@ export async function scheduledResults(http: HttpClient, id: string, cap: number
   return rows;
 }
 
+export function exportCount(row: Row, key: string) {
+  const n = row[key];
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) throw Error('Missing export statistics');
+  return n;
+}
+
 export async function metricExport(http: HttpClient, id: string) {
   const rows = await scheduledResults(http, id, 100);
   const finals = rows.filter(r => r.status === 'Exporting complete');
   if (finals.length !== 1 || rows.some(r => r.searchJobId !== id)) throw Error('Unverified export');
-  function count(key: string) {
-    const n = finals[0][key];
-    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) throw Error('Missing export statistics');
-    return n;
-  }
-  return { out: count('totalEventsOut'), bytes: count('totalBytesOut'), dropped: count('totalEventsDropped') };
+  const [final] = finals;
+  return { out: exportCount(final, 'totalEventsOut'), bytes: exportCount(final, 'totalBytesOut'),
+    dropped: exportCount(final, 'totalEventsDropped') };
 }

@@ -1,3 +1,4 @@
+import { derivedName } from './eventDataset.js';
 /**
  * Declarative inventory of every scheduled Cribl Saved Search that
  * Cribl APM provisions and relies on at runtime. Two categories:
@@ -174,7 +175,7 @@ function opBaselineQuery(): string {
       )
     | export mode=overwrite
              description="Cribl APM - rolling 24h per-op p95 baseline"
-             to lookup ${OP_BASELINES_LOOKUP}`;
+             to lookup ${derivedName(OP_BASELINES_LOOKUP)}`;
 }
 
 /**
@@ -194,7 +195,7 @@ function traceOriginatorsExportQuery(): string {
       )
     | export mode=overwrite
              description="Cribl APM - trace originator classification"
-             to lookup ${TRACE_ORIGINATORS_LOOKUP}`;
+             to lookup ${derivedName(TRACE_ORIGINATORS_LOOKUP)}`;
 }
 
 /**
@@ -238,7 +239,7 @@ function attrCatalogExportQuery(): string {
       )
     | export mode=overwrite
              description="Cribl APM - attribute name catalog"
-             to lookup ${ATTR_CATALOG_LOOKUP}`;
+             to lookup ${derivedName(ATTR_CATALOG_LOOKUP)}`;
 }
 
 /** 6-day per-service error-rate history snapshot. Runs once per
@@ -254,7 +255,7 @@ function errorRateHistoryExportQuery(): string {
       )
     | export mode=overwrite
              description="Cribl APM - 6-day per-service error-rate history (yesterday..-6d), pivoted one row per svc"
-             to lookup ${ERROR_RATE_HISTORY_LOOKUP}`;
+             to lookup ${derivedName(ERROR_RATE_HISTORY_LOOKUP)}`;
 }
 
 /**
@@ -296,7 +297,7 @@ function incidentsExportQuery(): string {
       )
     | export mode=overwrite
              description="Cribl APM - live incident membership (grouper join surface)"
-             to lookup ${INCIDENTS_LOOKUP}`;
+             to lookup ${derivedName(INCIDENTS_LOOKUP)}`;
 }
 
 /**
@@ -313,7 +314,7 @@ function incidentsExportQuery(): string {
  * The op-baseline runs hourly ("0 * * * *") over a 24-hour window.
  * Baselines move slowly; running more often is wasted worker time.
  */
-export function getProvisioningPlan(): ProvisionedSearch[] {
+export function getProvisioningPlan(metricsEmit = getMetricsEmit()): ProvisionedSearch[] {
   const cronSchedule = getSearchCadenceCron();
   const panelCadence = {
     enabled: true,
@@ -680,7 +681,7 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
   // search worker pool. Additive:
   // they run alongside the $vt_results caches, so turning emit on is
   // safe and reversible. See docs/metrics-migration-plan.md.
-  if (getMetricsEmit()) {
+  if (metricsEmit) {
     plan.push(
       {
         id: 'criblapm__metric_requests',
@@ -768,7 +769,7 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
       plan.push({
         id: byOperation ? 'criblapm__metric_op_lat_p95' : 'criblapm__metric_req_lat_p95',
         name: `Cribl APM - ${family} latency percentile gauges`,
-        description: `Cribl APM: emits ${byOperation ? METRIC_OP_LATENCY_MS : METRIC_REQUEST_LATENCY_MS} for p50, p95 and p99 per minute from one entry-span aggregation.`,
+        description: `Cribl APM: emits ${derivedName(byOperation ? METRIC_OP_LATENCY_MS : METRIC_REQUEST_LATENCY_MS)} for p50, p95 and p99 per minute from one entry-span aggregation.`,
         query: Q.metricLatencyPercentileExport('all', { byOperation }),
         earliest: settle ? '-' + (parseInt(cadence, 10) + 1) + 'm@m' : metricEmitEarliest,
         latest: settle ? '-1m@m' : '@m', sampleRate: 1,
@@ -782,8 +783,8 @@ export function getProvisioningPlan(): ProvisionedSearch[] {
 
 // Preserve the exact old definitions until the operator migrates. Keep
 // these builders available for restoration and per-quantile backfills.
-export function splitLatencySchedules(): ProvisionedSearch[] {
-  if (!getMetricsEmit()) return [];
+export function splitLatencySchedules(metricsEmit = getMetricsEmit()): ProvisionedSearch[] {
+  if (!metricsEmit) return [];
   const plan: ProvisionedSearch[] = [];
   const metricEmitEarliest = `-${getSearchCadence()}@m`;
   const panelCadence = { enabled: true, cronSchedule: getSearchCadenceCron(), tz: 'UTC', keepLastN: 2 } as const;
@@ -792,7 +793,7 @@ export function splitLatencySchedules(): ProvisionedSearch[] {
       id: `criblapm__metric_req_lat_${label}`,
       name: `Cribl APM - request latency ${label} gauge emitter`,
       description:
-        `Cribl APM: emits ${METRIC_REQUEST_LATENCY_MS} (gauge, labels svc + quantile="${label}") = percentile(dur_ms, ${q}) of entry spans per svc per minute. Read as a gauge (fast + accurate) instead of histogram_quantile.`,
+        `Cribl APM: emits ${derivedName(METRIC_REQUEST_LATENCY_MS)} (gauge, labels svc + quantile="${label}") = percentile(dur_ms, ${q}) of entry spans per svc per minute. Read as a gauge (fast + accurate) instead of histogram_quantile.`,
       query: Q.metricLatencyPercentileExport(q),
       earliest: metricEmitEarliest,
       latest: '@m',
@@ -803,7 +804,7 @@ export function splitLatencySchedules(): ProvisionedSearch[] {
       id: `criblapm__metric_op_lat_${label}`,
       name: `Cribl APM - operation latency ${label} gauge emitter`,
       description:
-        `Cribl APM: emits ${METRIC_OP_LATENCY_MS} (gauge, labels svc + operation + quantile="${label}") = percentile(dur_ms, ${q}) per (svc, operation) per minute. Powers the Top Operations table.`,
+        `Cribl APM: emits ${derivedName(METRIC_OP_LATENCY_MS)} (gauge, labels svc + operation + quantile="${label}") = percentile(dur_ms, ${q}) per (svc, operation) per minute. Powers the Top Operations table.`,
       query: Q.metricLatencyPercentileExport(q, { byOperation: true }),
       earliest: metricEmitEarliest,
       latest: '@m',
@@ -820,10 +821,10 @@ export function getMetricEmitters(): BackfillEmitter[] {
   // Duration histograms are no longer emitted/read — RED latency comes from
   // the precomputed percentile gauges below.
   return [
-    { id: 'criblapm__metric_requests', metricName: METRIC_REQUESTS_TOTAL, kind: 'counter', query: Q.metricRequestsExport() },
-    { id: 'criblapm__metric_edge_calls', metricName: METRIC_EDGE_CALLS_TOTAL, kind: 'counter', query: Q.metricEdgeCallsExport() },
-    { id: 'criblapm__metric_messaging', metricName: METRIC_MESSAGING_TOTAL, kind: 'counter', query: Q.metricMessagingExport() },
-    { id: 'criblapm__metric_status_class', metricName: METRIC_STATUS_CLASS_TOTAL, kind: 'counter', query: Q.metricStatusClassExport() },
+    { id: 'criblapm__metric_requests', metricName: derivedName(METRIC_REQUESTS_TOTAL), kind: 'counter', query: Q.metricRequestsExport() },
+    { id: 'criblapm__metric_edge_calls', metricName: derivedName(METRIC_EDGE_CALLS_TOTAL), kind: 'counter', query: Q.metricEdgeCallsExport() },
+    { id: 'criblapm__metric_messaging', metricName: derivedName(METRIC_MESSAGING_TOTAL), kind: 'counter', query: Q.metricMessagingExport() },
+    { id: 'criblapm__metric_status_class', metricName: derivedName(METRIC_STATUS_CLASS_TOTAL), kind: 'counter', query: Q.metricStatusClassExport() },
     // Latency-percentile gauges: aggregated (percentile-per-minute) emit, so
     // they backfill like counters (big windows) and probe with `count`, not
     // `histogram_quantile`. Each quantile is its own export AND its own
@@ -832,10 +833,10 @@ export function getMetricEmitters(): BackfillEmitter[] {
     // as covering an empty p99. `coverageLabels` probes this emitter's
     // quantile alone: `count(metric{quantile="pN"})`.
     ...LATENCY_QUANTILES.flatMap(({ q, label }) => [
-      { id: `criblapm__metric_req_lat_${label}`, metricName: METRIC_REQUEST_LATENCY_MS, coverageLabels: { quantile: label }, kind: 'counter' as const, query: Q.metricLatencyPercentileExport(q) },
-      { id: `criblapm__metric_op_lat_${label}`, metricName: METRIC_OP_LATENCY_MS, coverageLabels: { quantile: label }, kind: 'counter' as const, query: Q.metricLatencyPercentileExport(q, { byOperation: true }) },
+      { id: `criblapm__metric_req_lat_${label}`, metricName: derivedName(METRIC_REQUEST_LATENCY_MS), coverageLabels: { quantile: label }, kind: 'counter' as const, query: Q.metricLatencyPercentileExport(q) },
+      { id: `criblapm__metric_op_lat_${label}`, metricName: derivedName(METRIC_OP_LATENCY_MS), coverageLabels: { quantile: label }, kind: 'counter' as const, query: Q.metricLatencyPercentileExport(q, { byOperation: true }) },
     ]),
-    { id: 'criblapm__metric_edge_lat_p95', metricName: METRIC_EDGE_LATENCY_MS, coverageLabels: { quantile: 'p95' }, kind: 'counter', query: Q.metricEdgeLatencyP95Export() },
-    { id: 'criblapm__metric_msg_lat_p95', metricName: METRIC_MSG_LATENCY_MS, coverageLabels: { quantile: 'p95' }, kind: 'counter', query: Q.metricMessagingLatencyP95Export() },
+    { id: 'criblapm__metric_edge_lat_p95', metricName: derivedName(METRIC_EDGE_LATENCY_MS), coverageLabels: { quantile: 'p95' }, kind: 'counter', query: Q.metricEdgeLatencyP95Export() },
+    { id: 'criblapm__metric_msg_lat_p95', metricName: derivedName(METRIC_MSG_LATENCY_MS), coverageLabels: { quantile: 'p95' }, kind: 'counter', query: Q.metricMessagingLatencyP95Export() },
   ];
 }

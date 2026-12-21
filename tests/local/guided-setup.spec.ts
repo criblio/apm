@@ -21,7 +21,7 @@ async function setup(page: Page, installed = false, storageReady = installed) {
   const plan = installed ? getProvisioningPlan().filter(s => s.id !== legacySeries) : [];
   const jobs: { query: string; earliest: string; latest: string }[] = [];
   const writes: string[] = [];
-  const state = { drop: false, empty: false, denied: false, noSpans: false, history: 0, rejectFirst: false };
+  const state = { drop: false, empty: false, denied: false, noSpans: false, history: 0, rejectFirst: false, probes: 0 };
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const { pathname: path } = new URL(request.url());
@@ -41,8 +41,11 @@ async function setup(page: Page, installed = false, storageReady = installed) {
       if (state.denied) return route.fulfill({ status: 403 });
       return list([{ id: String(jobs.length), status: 'completed' }]);
     }
-    if (path.endsWith('/search/query')) return route.fulfill({ contentType: 'application/x-ndjson',
-      body: '{"isFinished":true,"totalEventCount":1}\n{"_kind":"sample","_time":1790000000,"_value":500}\n' });
+    if (path.endsWith('/search/query')) {
+      if (new URL(request.url()).searchParams.get('searchJobSource') === 'metrics') state.probes++;
+      return route.fulfill({ contentType: 'application/x-ndjson',
+        body: '{"isFinished":true,"totalEventCount":1}\n{"_kind":"sample","_time":1790000000,"_value":500}\n' });
+    }
     if (path.includes('/jobs/') && path.endsWith('/results')) {
       const id = path.split('/').at(-2)!;
       if (id.endsWith('.run')) {
@@ -52,6 +55,10 @@ async function setup(page: Page, installed = false, storageReady = installed) {
           persistedEventCount: rows.length }, ...rows].map(r => JSON.stringify(r)).join('\n') + '\n' });
       }
       const { query } = jobs[Number(path.split('/').at(-2)) - 1];
+      if (query.includes('| export to metrics')) {
+        const stats = { searchJobId: id, status: 'Exporting complete', totalEventsOut: 3, totalEventsDropped: 0, totalBytesOut: 2048 };
+        return route.fulfill({ body: '{"isFinished":true,"totalEventCount":1}\n' + JSON.stringify(stats) + '\n' });
+      }
       const rows = state.empty ? [] : state.noSpans ? (query.includes('project _time | limit 1') ? [{ _time: span._time }] : [])
         : query.includes('severity_text') ? []
         : query.includes('trace_id ==') || query.includes('trace_id in') ? [span, child]
@@ -85,7 +92,7 @@ async function setup(page: Page, installed = false, storageReady = installed) {
     if (path.includes('/datasets/')) return list([{ id: path.split('/').at(-1), type: 'cribl_lake' }]);
     return list([]);
   });
-  await page.goto('/configuration');
+  await page.goto(installed ? '/configuration' : '/setup');
   if (storageReady) await expect(page.getByRole('heading', { name: 'Review the workload' }).locator('..')).toContainText('6,486');
   else await expect(page.getByRole('button', { name: 'Continue to event storage' })).toBeVisible();
   return { state, jobs, writes, plan, settings };
@@ -280,7 +287,7 @@ test('setup retries immediately, preserves the draft and never infers a new inst
   await page.goto('/configuration');
   const source = page.locator('#dataset');
   const retry = source.getByRole('button', { name: 'Retry setup check' });
-  const next = source.getByRole('button', { name: 'Continue to event storage' });
+  const next = source.getByRole('button', { name: 'Open setup guide' });
   await expect(source.getByRole('alert')).toContainText('Saved search access denied');
   await expect(source).not.toContainText('private information');
   await source.getByLabel('Dataset name').fill('orders');
@@ -302,6 +309,9 @@ test('setup retries immediately, preserves the draft and never infers a new inst
   await expect(source.getByLabel('Dataset name')).toHaveValue('orders');
   await expect(next).toBeEnabled();
   expect(lists).toBe(4);
+  await next.press('Enter');
+  await expect(page).toHaveURL(/\/setup$/);
+  await expect(source.getByLabel('Dataset name')).toHaveValue('orders');
   expect(writes).toEqual([]);
   expect(await page.pageErrors()).toEqual([]);
 });
@@ -371,18 +381,22 @@ test('a fresh install opens setup once without running dashboard searches or tak
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Set up Cribl APM' })).toBeVisible();
-  await expect(page).toHaveURL(/\/configuration$/);
+  await expect(page).toHaveURL(/\/setup$/);
   expect(writes).toEqual([]);
-  const more = page.getByRole('button', { name: 'Show all settings' });
-  await more.press('Enter');
+  const sections = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(sections).toHaveCount(0);
+  await page.getByRole('button', { name: 'Exit to Configuration' }).press('Enter');
+  await expect(page).toHaveURL(/\/configuration$/);
+  await expect(sections).toBeVisible();
   await expect(page.locator('#setup-status')).toBeVisible();
-  await page.getByRole('button', { name: 'Show setup only' }).press('Enter');
-  await expect(page.locator('#setup-status')).toBeHidden();
+  await page.getByRole('button', { name: 'Open setup guide' }).press('Enter');
+  await expect(page).toHaveURL(/\/setup$/);
+  await expect(sections).toHaveCount(0);
   await page.getByText('Overview', { exact: true }).click();
-  await expect(page.getByRole('link', { name: 'Open settings' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open setup guide' })).toBeVisible();
   await expect(page).toHaveURL(/\/$/);
   await page.goto('/traces');
-  await expect(page.getByRole('link', { name: 'Open settings' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open setup guide' })).toBeVisible();
   await expect(page).toHaveURL(/\/traces$/);
 });
 
@@ -416,7 +430,13 @@ test('a new operator can discover a Lake source, preview a request and verify th
   expect(writes).toEqual(['PUT /api/v1/kvstore/settings/app']);
   await page.getByRole('button', { name: 'Preview plan' }).press('Enter');
   await page.getByRole('button', { name: 'Create 30 searches' }).press('Enter');
+  await expect(page.locator('#metrics-heading')).toBeFocused();
+  await expect(page.locator('#metrics-backfill')).toBeVisible();
+  if (process.env.APM_GUIDE_SHOTS) await page.screenshot({ path: process.env.APM_GUIDE_SHOTS + '/setup-metrics.png' });
+  await page.getByRole('button', { name: 'Skip for now' }).press('Enter');
+  expect(state.probes).toBe(0);
   await expect(page.getByRole('heading', { name: 'Setup complete' })).toBeFocused();
+  await expect(page.getByText(/Backfill skipped/)).toBeVisible();
   if (process.env.APM_GUIDE_SHOTS) await page.screenshot({ path: process.env.APM_GUIDE_SHOTS + '/complete.png' });
   expect(new Set(plan.map(p => p.id)).size).toBe(30);
   expect(writes.slice(1)).toEqual(Array(30).fill('POST /api/v1/m/default_search/search/saved'));
@@ -428,6 +448,99 @@ test('a new operator can discover a Lake source, preview a request and verify th
   await expect(page.locator('#event-storage')).toBeHidden();
   await expect(page.locator('#dataset-acceleration')).toHaveCount(0);
   expect(await page.pageErrors()).toEqual([]);
+});
+
+test('backfill needs confirmation and fills only the missing history before the first sample', async ({ page }) => {
+  const { writes, jobs } = await setup(page, true);
+  const probes: string[] = [];
+  let resume!: () => void;
+  const pause = new Promise<void>(resolve => { resume = resolve; });
+  await page.route('**/search/query?**', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('searchJobSource')).toBe('metrics');
+    expect(params.get('datasetId')).toBe('metrics');
+    probes.push(params.get('query')!);
+    if (probes.length === 1) await pause;
+    // Only the requests family needs an export, covering its first 10 minutes.
+    const sample = { _kind: 'sample', _time: 1789913580 + (probes.length === 1 ? 600 : 0), _value: 1 };
+    await route.fulfill({ contentType: 'application/x-ndjson',
+      body: '{"isFinished":true,"totalEventCount":1}\n' + JSON.stringify(sample) + '\n' });
+  });
+  await page.getByRole('button', { name: 'Open setup guide' }).press('Enter');
+  await expect(page.locator('#metrics-heading')).toBeFocused();
+  const backfill = page.getByRole('button', { name: 'Backfill last 24h' });
+  await backfill.press('Enter');
+  const panel = page.locator('#metrics-backfill');
+  await expect(panel.getByRole('status')).toContainText('warehouse');
+  await expect(panel.getByRole('status')).toContainText('can’t be undone');
+  await panel.getByRole('button', { name: 'Cancel' }).press('Enter');
+  await backfill.press('Enter');
+  expect(probes).toEqual([]);
+  expect(jobs).toEqual([]);
+  await panel.getByRole('button', { name: 'Write metrics' }).click();
+  await expect(panel.getByRole('status')).toContainText('Checking metric 1');
+  await expect(panel.getByRole('button', { name: 'Skip for now' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Backfilling…' })).toBeDisabled();
+  resume();
+  await expect(panel.getByRole('status')).toContainText('Exported 3 metric samples');
+  expect(probes.length).toBeGreaterThan(1);
+  expect(jobs).toEqual([{ query: expect.stringContaining('dataset="warehouse"'), earliest: '1789913580', latest: '1789914180' }]);
+  expect(jobs[0].query).toContain('| export to metrics');
+  await page.getByRole('button', { name: 'Finish setup' }).press('Enter');
+  await expect(page.locator('#finish-heading')).toBeFocused();
+  expect(writes).toEqual([]);
+});
+
+for (const change of ['source', 'schedule']) {
+  test('backfill refuses a changed ' + change + ' and directs the operator to Configuration', async ({ page }) => {
+    const { settings, plan, jobs, writes, state } = await setup(page, true);
+    await page.goto('/setup');
+    await page.getByRole('button', { name: 'Backfill last 24h' }).click();
+    if (change === 'source') settings.dataset = 'changed';
+    else plan[0].query += ' | limit 1';
+    await page.getByRole('button', { name: 'Write metrics' }).click();
+    await expect(page.locator('#metrics-backfill').getByRole('alert')).toContainText('No backfill jobs started');
+    await page.getByRole('button', { name: 'Review configuration' }).click();
+    await expect(page).toHaveURL(/\/configuration$/);
+    expect(state.probes).toBe(0);
+    expect(jobs).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+}
+
+test('a narrow guide shows optional progress and leaves missing export stats unverified', async ({ page }) => {
+  const { jobs } = await setup(page, true);
+  await page.setViewportSize({ width: 390, height: 840 });
+  let requests = 0;
+  await page.route('**/search/query?**', async route => {
+    const sample = { _kind: 'sample', _time: 1789913580 + (requests++ === 0 ? 60 : 0), _value: 1 };
+    await route.fulfill({ body: '{"isFinished":true,"totalEventCount":1}\n' + JSON.stringify(sample) + '\n' });
+  });
+  await page.route('**/search/jobs/*/results?**', route => route.fulfill({ body: '{"isFinished":true,"totalEventCount":0}\n' }));
+  await page.goto('/setup');
+  await expect(page.getByText('Step 4 of 4 · Metrics (optional)')).toBeVisible();
+  if (process.env.APM_GUIDE_SHOTS) await page.screenshot({ path: process.env.APM_GUIDE_SHOTS + '/narrow.png' });
+  expect(await page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.getByRole('button', { name: 'Backfill last 24h' }).click();
+  await page.getByRole('button', { name: 'Write metrics' }).click();
+  await expect(page.getByRole('alert')).toContainText('could not be verified');
+  await expect(page.getByText(/unverified: no stats/)).toBeVisible();
+  await page.getByRole('button', { name: 'Finish setup' }).click();
+  await expect(page.locator('#finish-heading')).toBeFocused();
+  expect(jobs).toHaveLength(1);
+});
+
+test('disabled metric export skips the optional step', async ({ page }) => {
+  const { settings, plan, jobs, writes, state } = await setup(page, true);
+  Object.assign(settings, { metricsEmit: false });
+  configureProvisioning(settings);
+  plan.splice(0, plan.length, ...getProvisioningPlan().filter(row => row.id !== legacySeries));
+  await page.goto('/setup');
+  await expect(page.locator('#finish-heading')).toBeFocused();
+  await expect(page.locator('#metrics-backfill')).toHaveCount(0);
+  expect(state.probes).toBe(0);
+  expect(jobs).toEqual([]);
+  expect(writes).toEqual([]);
 });
 
 test('first-install confirmation cannot apply a changed source', async ({ page }) => {
@@ -449,4 +562,152 @@ test('a partial install shows the failed ID and never reports success or replays
   await expect(page.getByRole('heading', { name: 'Setup complete' })).toHaveCount(0);
   expect(plan).toHaveLength(29);
   expect(writes).toHaveLength(30);
+});
+
+async function existingWorkspace(page: Page) {
+  const fixture = await setup(page, true);
+  const { plan, writes } = fixture;
+  const state = { binding: false, denied: false, oldReads: 0 };
+  let created: { id: string } | undefined;
+  await page.route('**/api/v1/**', async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const id = path.split('/').at(-1)!;
+    const list = (items: unknown[]) => route.fulfill({ json: { items, count: items.length, totalCount: items.length, offset: 0 } });
+    if (path.endsWith('/notifications')) {
+      return list(state.binding ? [{ id: 'bound', conf: { savedQueryId: plan[0].id } }] : []);
+    }
+    if (path.includes('/search/saved/')) {
+      const index = plan.findIndex(row => row.id === id);
+      if (index >= 0) {
+        if (req.method() !== 'DELETE') return list([plan[index]]);
+        writes.push('DELETE ' + id);
+        if (state.denied) return route.fulfill({ status: 403 });
+        plan.splice(index, 1);
+        return list([]);
+      }
+    }
+    if (path.endsWith('/search/datasets') && req.method() === 'POST') {
+      created = req.postDataJSON();
+      writes.push('CREATE ' + created!.id);
+      return list([created]);
+    }
+    if (path.endsWith('/engines/test')) return list([{ id: 'test', effectiveStatus: 'ready', metricsDatasetId: 'metrics' }]);
+    if (path.includes('/datasets/apm_events_r')) {
+      if (created?.id === id) return list([created]);
+      return route.fulfill({ status: 404, json: { status: 'error', message: "Item '" + id + "' not found" } });
+    }
+    if (path.endsWith('/datasets/warehouse')) {
+      state.oldReads++;
+      return route.fulfill({ status: 403 });
+    }
+    return route.fallback();
+  });
+  return { ...fixture, state };
+}
+
+for (const mode of ['existing', 'reinstall', 'already saved', 'settings only', 'partial reinstall'] as const) {
+  test('change the source and complete a fresh setup from ' + mode, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: mode === 'existing' ? 'dark' : 'light' });
+    const { settings, plan, writes, state, jobs } = await existingWorkspace(page);
+    const ids = plan.map(row => row.id);
+    if (mode === 'reinstall') {
+      delete settings.dataset;
+      delete settings.eventDataset;
+    }
+    if (mode === 'already saved') settings.dataset = 'new_lake';
+    if (mode === 'settings only') {
+      plan.length = ids.length = 0;
+      delete settings.eventDataset;
+    }
+    if (mode === 'partial reinstall') {
+      const i = plan.findIndex(s => s.id === 'criblapm__deploy_events');
+      plan.splice(i, 1);
+      ids.splice(i, 1);
+      delete settings.eventDataset;
+    }
+    Object.assign(settings, { custom: 'preserve' });
+    await page.reload();
+    const input = page.locator('#dataset-input');
+    const review = page.getByRole('button', { name: 'Review changes' });
+    const confirm = page.getByRole('button', { name: 'Start over with new_lake' });
+    if (mode === 'reinstall') {
+      await expect(page.locator('#dataset ~ #event-recovery')).toBeVisible();
+      await expect(input).toHaveValue('warehouse');
+    }
+    if (mode !== 'already saved') await input.fill('new_lake');
+    await expect(input).toHaveValue('new_lake');
+    await expect(review).toBeVisible();
+    state.oldReads = 0;
+    await review.press('Enter');
+    await expect(confirm).toBeEnabled();
+    await expect(page.locator('#event-recovery, #event-storage, #provisioning')).toHaveCount(0);
+    await expect(page.getByRole('list', { name: 'Searches to delete' }).getByRole('listitem')).toHaveCount(ids.length);
+    if (process.env.APM_GUIDE_SHOTS && mode === 'reinstall') {
+      await page.locator('#dataset').screenshot({ path: process.env.APM_GUIDE_SHOTS + '/change-source.png' });
+    }
+    await input.fill('another_source');
+    await expect(confirm).toHaveCount(0);
+    await input.fill('new_lake');
+    await expect(confirm).toHaveCount(0);
+    await review.click();
+    await expect(confirm).toBeEnabled();
+    expect(writes).toEqual([]);
+    await confirm.press('Enter');
+    await expect(page.locator('#workload-heading')).toBeFocused();
+    expect(settings).toEqual({ dataset: 'new_lake', eventDataset: expect.stringMatching(/^apm_events_r[0-9a-f]{16}$/), custom: 'preserve' });
+    expect(writes[0]).toBe('CREATE ' + settings.eventDataset);
+    if (ids.length) expect(writes[1]).toBe('DELETE criblapm__home_alerts');
+    expect(writes.slice(1, -1).sort()).toEqual(ids.map(id => 'DELETE ' + id).sort());
+    expect(writes.at(-1)).toBe('PUT /api/v1/kvstore/settings/app');
+    expect(plan).toEqual([]);
+    await page.reload();
+    await expect(page).toHaveURL(/\/setup$/);
+    await expect(page.locator('#workload-heading').locator('..')).toContainText('new_lake');
+    await page.getByRole('button', { name: 'Preview plan' }).click();
+    await page.getByRole('button', { name: 'Create 30 searches' }).click();
+    await page.getByRole('button', { name: 'Skip for now' }).press('Enter');
+    await expect(page.getByRole('heading', { name: 'Setup complete' })).toBeFocused();
+    const suffix = settings.eventDataset!.slice('apm_events'.length);
+    expect(plan).toHaveLength(30);
+    expect(JSON.stringify(plan)).not.toContain('warehouse');
+    expect(plan.find(row => row.id === 'criblapm__home_alerts')?.query).toContain('to search "' + settings.eventDataset + '"');
+    expect(plan.find(row => row.id === 'criblapm__metric_requests')?.query).toContain('criblapm_requests_total' + suffix);
+    expect(jobs.filter(job => job.query.includes('lookup')).every(job => job.query.includes(suffix))).toBe(true);
+    expect(state.oldReads).toBe(0);
+    expect(await page.pageErrors()).toEqual([]);
+  });
+}
+
+test('start over refuses notification bindings, allows cancellation and detects changes at confirmation', async ({ page }) => {
+  const { plan, settings, writes, state } = await existingWorkspace(page);
+  const input = page.locator('#dataset-input');
+  const review = page.getByRole('button', { name: 'Review changes' });
+  await input.fill('new_lake');
+  state.binding = true;
+  await review.click();
+  await expect(page.locator('#dataset').getByRole('alert')).toContainText('Notifications');
+  state.binding = false;
+  await review.click();
+  await page.locator('#dataset').getByRole('button', { name: 'Cancel' }).click();
+  await expect(input).toHaveValue('warehouse');
+  await input.fill('new_lake');
+  await review.click();
+  await expect(page.getByRole('button', { name: 'Start over with new_lake' })).toBeEnabled();
+  plan[1].query += ' | limit 1';
+  await page.getByRole('button', { name: 'Start over with new_lake' }).click();
+  await expect(page.locator('#dataset').getByRole('alert')).toContainText('searches changed');
+  expect(writes).toEqual([]);
+  expect(settings.dataset).toBe('warehouse');
+});
+
+test('a denied deletion stops the reset without changing shared settings or retrying', async ({ page }) => {
+  const { settings, writes, state } = await existingWorkspace(page);
+  state.denied = true;
+  await page.locator('#dataset-input').fill('new_lake');
+  await page.getByRole('button', { name: 'Review changes' }).click();
+  await page.getByRole('button', { name: 'Start over with new_lake' }).click();
+  await expect(page.locator('#dataset').getByRole('alert')).toContainText('Could not confirm removal of criblapm__home_alerts');
+  expect(writes).toHaveLength(2);
+  expect(settings).toEqual({ dataset: 'warehouse', eventDataset: 'apm_events' });
 });

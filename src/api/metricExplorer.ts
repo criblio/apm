@@ -1,3 +1,4 @@
+import { derivedName } from './eventDataset.js';
 import { browserMetricsCatalog } from '@criblio/app-utils/metrics-catalog';
 import { listMetricMetadata, listSeries } from './metrics';
 import { METRIC_REQUESTS_TOTAL, METRIC_EDGE_CALLS_TOTAL, METRIC_MESSAGING_TOTAL, METRIC_STATUS_CLASS_TOTAL } from './metricNames';
@@ -19,7 +20,7 @@ const labelPattern = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const serviceLabels = ['service_name', 'svc', 'service', 'k8s_deployment_name'];
 // These APM counters contain independent minute bins. Applying rate() to
 // them treats each smaller bin as a reset and invents traffic.
-const deltas = new Set([METRIC_REQUESTS_TOTAL, METRIC_EDGE_CALLS_TOTAL, METRIC_MESSAGING_TOTAL, METRIC_STATUS_CLASS_TOTAL]);
+const deltas = [METRIC_REQUESTS_TOTAL, METRIC_EDGE_CALLS_TOTAL, METRIC_MESSAGING_TOTAL, METRIC_STATUS_CLASS_TOTAL];
 
 export function parseMetricType(raw: string): MetricType {
   if (raw === 'counter' || raw === 'gauge') return raw;
@@ -53,7 +54,10 @@ export async function nativeCatalog(signal: AbortSignal): Promise<ExplorerMetric
     if (metadata.status === 'rejected') throw metadata.reason;
     if (summary.status === 'rejected' && /403|denied|forbidden/i.test(String(summary.reason))) throw summary.reason;
   }
-  return [...metrics.values()];
+  return [...metrics.values()].filter(({ name }) => {
+    if (!name.startsWith('criblapm_')) return true;
+    return name === derivedName(name.replace(/_r[a-f0-9]{16}$/, ''));
+  });
 }
 
 export function describeLabels(rows: Record<string, string>[]) {
@@ -91,7 +95,7 @@ export function promAggQuery(params: MetricSeriesParams, type: MetricType = 'unk
     return `histogram_quantile(${q ?? 0.5}, sum(rate(${selector}[${Math.max(300, binSeconds * 2)}s])) by (${labels}))`;
   }
   if (agg === 'rate') {
-    if (deltas.has(metric)) {
+    if (deltas.some(name => derivedName(name) === metric)) {
       const seconds = Math.max(60, binSeconds);
       return `sum(sum_over_time(${selector}[${seconds}s]))${by} / ${seconds}`;
     }
@@ -113,7 +117,7 @@ const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4 })
 export function formatMetric(metric: ExplorerMetric, agg: MetricAgg, v: number): string {
   if (!Number.isFinite(v)) return '—';
   if (agg === 'count') return number.format(v);
-  const unit = metric.unit || metric.name.match(/(?:^|[_.])(milliseconds|seconds|bytes|ms)(?:_total)?$/)?.[1];
+  const unit = metric.unit || metric.name.match(/(?:^|[_.])(milliseconds|seconds|bytes|ms)(?:_total)?(?:_r[a-f0-9]{16})?$/)?.[1];
   const suffix = agg === 'rate' ? '/s' : '';
   if (unit === 'bytes' || unit === 'By' || unit === 'B') {
     const power = Math.min(4, Math.max(0, Math.floor(Math.log10(Math.abs(v) || 1) / 3)));

@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configureProvisioning } from '../provisioningSettings';
-import { getProvisioningPlan } from '../provisionedSearches';
+import { getMetricEmitters, getProvisioningPlan, SEED_LOOKUPS } from '../provisionedSearches';
 import { alertView, desiredPolicy, installedPolicy } from '../alertAuthority';
 import { inspectEventStorage, prepareEventDataset, provisionEventStorage } from '../eventStorage';
-import { getEventDataset } from '../eventDataset';
-import { planOnly, readInstalledBindings } from '../provisioner';
+import { getEventDataset, newEventDataset } from '../eventDataset';
+import { APM_PROVISIONER_CONFIG, planOnly, readInstalledBindings } from '../provisioner';
+import { metricReads, serviceMetricPlan } from '../serviceMetricPlan';
+import { buildSeedPrompt } from '../agentContext';
+import { investigationTools } from '../agentToolDefs';
 import { applyAppSettings } from '../appSettings';
 import { alertEvaluator, alertHistory, alertObservations, incidentEvents, incidentStateFold,
   investigationEvents, noiseBudgetByService, recentDeployEvents } from '../queries';
@@ -139,6 +142,53 @@ describe('APM event storage provisioning', () => {
 });
 
 describe('independent telemetry and event datasets', () => {
+  it('starts with isolated lookups, history and metrics even on a return to the same source', () => {
+    configureProvisioning(split);
+    const original = getProvisioningPlan();
+    const first = newEventDataset();
+    const second = newEventDataset();
+    expect(first).not.toBe(second);
+    for (const eventDataset of [first, second]) {
+      const suffix = eventDataset.slice('apm_events'.length);
+      configureProvisioning({ ...split, eventDataset });
+      const plan = getProvisioningPlan();
+      const all = plan.map(row => row.query).join('\n');
+      expect(all).toContain('to search "' + eventDataset + '"');
+      expect(all).not.toContain('"apm_events"');
+      for (const { name } of SEED_LOOKUPS) {
+        const seed = APM_PROVISIONER_CONFIG.seedLookups?.find(s => s.name === name + suffix);
+        expect(seed?.seedQuery).toContain('to lookup ' + name + suffix);
+        expect(all).toContain('to lookup ' + name + suffix);
+        expect(all).not.toMatch(new RegExp('\\b' + name + '\\b'));
+      }
+      for (const { metricName, query } of getMetricEmitters()) {
+        expect(metricName.endsWith(suffix)).toBe(true);
+        expect(query).toContain(metricName);
+        expect(all).toContain(metricName);
+      }
+      const policy = desiredPolicy();
+      const row = { ...alertView(policy), appOwner: { appId: 'apm', installationId: 'one' } };
+      expect(installedPolicy(row, 'one')).toEqual(policy);
+      for (const read of metricReads(serviceMetricPlan('store', '-1h', 'now')!)) expect(read.query).toContain(suffix);
+      const prompt = buildSeedPrompt({ question: 'Check the service' });
+      expect(prompt).toContain('criblapm_op_baselines' + suffix);
+      expect(prompt).toContain('criblapm_requests_total' + suffix);
+      expect(JSON.stringify(investigationTools())).toContain('criblapm_requests_total' + suffix);
+    }
+    configureProvisioning(split);
+    expect(getProvisioningPlan()).toEqual(original);
+    expect(APM_PROVISIONER_CONFIG.seedLookups).toEqual(SEED_LOOKUPS);
+  });
+
+  it('blocks in-place provisioning when only the saved telemetry source has changed', async () => {
+    configureProvisioning(split);
+    const items = getProvisioningPlan();
+    configureProvisioning({ ...split, dataset: 'new_lake' });
+    const http = { ...fixture().http, get: async () => ({ items, count: items.length, totalCount: items.length, offset: 0 }) };
+    await expect(planOnly(http)).rejects.toThrow('Installed searches use federated');
+    expect(http.del).not.toHaveBeenCalled();
+  });
+
   it('routes event readers, writers, replay and mixed queries without affecting telemetry or metrics', () => {
     configureProvisioning({ dataset: split.dataset });
     const legacy = getProvisioningPlan();

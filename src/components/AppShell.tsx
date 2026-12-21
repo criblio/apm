@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
-import { CONFIGURATION_PATH } from '../routes/paths';
+import { CONFIGURATION_PATH, SETUP_PATH } from '../routes/paths';
 import { useSetupInventory } from '../routes/useSetupInventory';
 import Sidebar from './Sidebar';
 import ProvisioningBanners from './ProvisioningBanners';
@@ -24,7 +24,8 @@ export default function AppShell() {
   const firstVisit = ready && !error && !saved && location.key === entry &&
     location.pathname === '/' && !location.search && !location.hash;
   const { inventory, problem, conflict } = useSetupInventory(firstVisit, dataset, 0);
-  if (firstVisit && (inventory?.fresh || conflict)) return <Navigate to={CONFIGURATION_PATH} replace />;
+  if (firstVisit && inventory?.fresh) return <Navigate to={SETUP_PATH} replace />;
+  if (firstVisit && conflict) return <Navigate to={CONFIGURATION_PATH} replace />;
   const checking = firstVisit && !inventory && !problem;
   return (
     <div className={s.shell}>

@@ -88,17 +88,25 @@ stands up the OpenTelemetry Demo and ships it into Cribl Cloud.
 
 ### 3. Point it at your data and provision
 
-On a fresh installation, opening APM takes you to **Set up Cribl APM**.
-Use **Configuration** to return to setup or **Show all settings** to
-reach workspace options and diagnostics. Deep links still open their target.
+On a fresh installation, APM opens **Set up Cribl APM** in a separate guide.
+Choose **Exit to Configuration** for workspace options and diagnostics.
+Return with **Open setup guide** or **Resume setup**. APM checks what you
+have already saved before offering the next step. Deep links still open their target.
 
-**Reinstalling with existing searches?** If Configuration shows **Reconnect
-existing APM history**, expand **Installed searches and datasets**. Verify
-the trace and event datasets, then select **Review recovery** and **Confirm
-and reconnect**. This restores two shared dataset settings. Existing
-searches and history stay in place. [Recovery checks and limits](docs/development.md#reconnect-existing-apm-history)
+**Already have an installation?** Pick your **Telemetry dataset** first.
 
-1. Under **Telemetry dataset**, use **Browse datasets** or enter the
+- **Changing sources starts over for everyone.** Choose **Review changes**.
+  Check the list of searches that will be permanently deleted. Confirm
+  **Start over with** your selected dataset, then finish step 3 below.
+  Alerting pauses until you recreate the searches. APM keeps the old datasets
+  and starts fresh event history, baselines and derived metrics.
+  [Reset details and permissions](docs/development.md#change-the-telemetry-dataset)
+- **Keeping the same source after reinstalling?** If you see **Reconnect
+  existing APM history**, verify **Installed searches and datasets**, then
+  select **Review recovery** and **Confirm and reconnect**. Existing searches
+  and history stay in place. [Recovery checks](docs/development.md#reconnect-existing-apm-history)
+
+1. In **Telemetry**, use **Browse datasets** or enter the
    ID receiving your spans and logs. The suggested ID is `otel`.
    Choose **Check last 15 minutes** or **Check last hour** for sparse data.
    Review the sample and select **Preview trace** to see the request path
@@ -110,9 +118,8 @@ searches and history stay in place. [Recovery checks and limits](docs/developmen
    Confirm both dataset names. APM creates
    `apm_events` on the engine serving `metrics` with 30 days of retention,
    verifies it and saves both settings together. If a previous attempt already
-   created it, review the proposed reuse. On existing installations, use
-   **Telemetry dataset** to change telemetry. Upgrades keep history and
-   writers in place.
+   created it, review the proposed reuse. Upgrading the app alone leaves
+   history and writers in place.
 3. Choose **Preview plan**. Review the searches and lookups, then
    choose **Create 30 searches**. The number reflects your plan.
    Existing installations use **Apply**. With five-minute panels and all derived metrics
@@ -128,10 +135,17 @@ searches and history stay in place. [Recovery checks and limits](docs/developmen
    reduces that to 31 active searches and 6,774 starts. Backend work is additional. Schedules run with the browser closed.
    Operators can check the installed plan with `npm run search:load`
    from the matching repository checkout.
+4. **Metrics backfill** is optional. Choose **Skip for now** to start exploring
+   immediately. To populate earlier charts, choose **Backfill last 24h**,
+   check the source and confirm **Write metrics**. Keep the tab open until
+   the results appear. APM fills history before each metric's first sample.
+   It leaves gaps between existing samples alone. Historical writes use Search
+   capacity and cannot be undone. Avoid overlapping runs.
 
-Under **Diagnostics and optional tools**, APM offers dataset acceleration
+You can also run **Metrics backfill** later from **Configuration → Diagnostics**.
+APM offers dataset acceleration
 only for the supported `otel` Lakehouse Engine source. Cribl Lake sources
-skip acceleration. Backfill is optional for historical metrics. New metrics
+skip acceleration. New metrics
 arrive automatically as scheduled searches run.
 
 ### 4. Verify the first trace

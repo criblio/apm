@@ -6,7 +6,7 @@
  *
  * Spans are identified by isnotnull(end_time_unix_nano).
  */
-import { getEventDataset } from './eventDataset';
+import { derivedName, getEventDataset } from './eventDataset';
 import { getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { alertStateKql } from '@criblio/app-utils/alert-state';
 import {
@@ -250,7 +250,7 @@ function errorClassificationJoins(opts?: QueryOpts): string {
         | where tostring(parent_span_id) == ""
         | extend root_svc=${svcExpr(opts)}
         | project trace_id, root_svc
-        | lookup criblapm_trace_originators on root_svc
+        | lookup ${derivedName('criblapm_trace_originators')} on root_svc
       ) on trace_id
     | extend trace_origin=coalesce(type, "unknown")${propagationJoin}
     | extend has_error_child=isnotnull(n_error_children)`;
@@ -598,7 +598,7 @@ export function prevWindowSummary(): string {
     | extend baseline_at=toreal(now())
     | export mode=overwrite
              description="Cribl APM - previous window service summary"
-             to lookup criblapm_alert_prev`;
+             to lookup ${derivedName('criblapm_alert_prev')}`;
 }
 
 /**
@@ -746,7 +746,7 @@ function serviceMeasurements(): string {
         | project svc, curr_requests=toreal(0), curr_errors=toreal(0), curr_p95=toreal(0)
       )
     | extend curr_error_rate=iff(curr_requests > 0, curr_errors/curr_requests, 0.0)
-    | lookup criblapm_alert_prev on svc
+    | lookup ${derivedName('criblapm_alert_prev')} on svc
     // Discard a failed/stale refresh after two of the slowest (10m) cycles.
     // The sentinel, incomplete rows and pre-upgrade lookup lack a usable sample.
     | extend reference_age=toreal(now()) - toreal(baseline_at)
@@ -804,7 +804,7 @@ function operationMeasurements(): string {
             | project svc, op="", alert_id,
                       curr_p95_us=toreal(0), curr_requests=toreal(0)
           )
-        | lookup criblapm_op_baselines on svc, op
+        | lookup ${derivedName('criblapm_op_baselines')} on svc, op
         | extend prev_p95_us=iff(isnotnull(p95_us), toreal(p95_us), 0.0),
                  prev_op_requests=iff(isnotnull(requests), toreal(requests), 0.0)`;
 }
@@ -1033,7 +1033,7 @@ function incidentGrouperBase(): string {
     | extend svc=tostring(svc)
     | summarize fire_time=max(_time)
       by trigger_event_id=tostring(event_id), svc
-    | lookup criblapm_incidents on svc
+    | lookup ${derivedName('criblapm_incidents')} on svc
     | extend direct_incident_id=iff(isnotempty(incident_id) and tostring(incident_id) != "__init__",
                                     tostring(incident_id), "")
     | project fire_time, trigger_event_id, svc, direct_incident_id
@@ -1046,7 +1046,7 @@ function incidentGrouperBase(): string {
             | where jobName == "criblapm__sysarch_dependencies"
             | project fire_svc=tostring(parent), svc=tostring(child)
           )
-        | lookup criblapm_incidents on svc
+        | lookup ${derivedName('criblapm_incidents')} on svc
         | where isnotempty(incident_id) and tostring(incident_id) != "__init__"
         // Adjacency attaches only to OPEN incidents. A resolved-not-
         // closed incident stays reachable through its own members (a
@@ -2439,7 +2439,7 @@ export function metricRequestsExport(): string {
     ${streamFilterSpanKqlClause()}
     | summarize value=count() by bin(_time, 1m), svc, operation, outcome
     | project-rename _time=bin_time_1m
-    | extend name="${METRIC_REQUESTS_TOTAL}"
+    | extend name="${derivedName(METRIC_REQUESTS_TOTAL)}"
     | export to metrics type=counter timeField=_time nameField=name valueField=value labelFields=[svc, operation, outcome]`;
 }
 
@@ -2471,7 +2471,7 @@ export function metricStatusClassExport(): string {
         "ok")
     | summarize value=count() by bin(_time, 1m), svc, status_class
     | project-rename _time=bin_time_1m
-    | extend name="${METRIC_STATUS_CLASS_TOTAL}"
+    | extend name="${derivedName(METRIC_STATUS_CLASS_TOTAL)}"
     | export to metrics type=counter timeField=_time nameField=name valueField=value labelFields=[svc, status_class]`;
 }
 
@@ -2487,7 +2487,7 @@ export function metricLatencyPercentileExport(
   opts?: { byOperation?: boolean },
 ): string {
   const byOp = !!opts?.byOperation;
-  const name = byOp ? METRIC_OP_LATENCY_MS : METRIC_REQUEST_LATENCY_MS;
+  const name = derivedName(byOp ? METRIC_OP_LATENCY_MS : METRIC_REQUEST_LATENCY_MS);
   const groupBy = byOp ? 'bin(_time, 1m), svc, operation' : 'bin(_time, 1m), svc';
   const labels = byOp ? '[svc, operation, quantile]' : '[svc, quantile]';
   const opExtend = byOp ? '\n            operation=tostring(name),' : '';
@@ -2536,7 +2536,7 @@ export function metricDurationExport(opts?: { sampleRate?: number }): string {
     ${sampleFirstHexClause(opts?.sampleRate ?? 1)}
     ${streamFilterSpanKqlClause()}
     | project _time, svc, operation, dur_ms
-    | extend name="${METRIC_REQUEST_DURATION_MS}"
+    | extend name="${derivedName(METRIC_REQUEST_DURATION_MS)}"
     | export to metrics type=histogram timeField=_time nameField=name valueField=dur_ms labelFields=[svc, operation]`;
 }
 
@@ -2568,7 +2568,7 @@ export function metricEdgeCallsExport(): string {
       ) on trace_id, $left.parent_sid == $right.psid
     | where svc != psvc
     | summarize value=countif(isnotempty(parent_sid)) by _time, parent=psvc, child=svc, outcome
-    | extend name="${METRIC_EDGE_CALLS_TOTAL}"
+    | extend name="${derivedName(METRIC_EDGE_CALLS_TOTAL)}"
     | export to metrics type=counter timeField=_time nameField=name valueField=value labelFields=[parent, child, outcome]`;
 }
 
@@ -2591,7 +2591,7 @@ export function metricEdgeDurationExport(): string {
       ) on trace_id, $left.parent_sid == $right.psid
     | where svc != psvc
     | project _time, parent=psvc, child=svc, dur_ms
-    | extend name="${METRIC_EDGE_DURATION_MS}"
+    | extend name="${derivedName(METRIC_EDGE_DURATION_MS)}"
     | export to metrics type=histogram timeField=_time nameField=name valueField=dur_ms labelFields=[parent, child]`;
 }
 
@@ -2615,7 +2615,7 @@ export function metricEdgeLatencyP95Export(): string {
       ) on trace_id, $left.parent_sid == $right.psid
     | where svc != psvc
     | summarize value=percentile(dur_ms, 95) by _time, parent=psvc, child=svc
-    | extend name="${METRIC_EDGE_LATENCY_MS}", quantile="p95"
+    | extend name="${derivedName(METRIC_EDGE_LATENCY_MS)}", quantile="p95"
     | export to metrics type=gauge timeField=_time nameField=name valueField=value labelFields=[parent, child, quantile]`;
 }
 
@@ -2633,7 +2633,7 @@ export function metricMessagingExport(): string {
     ${streamFilterSpanKqlClause()}
     | summarize value=count() by bin(_time, 1m), svc, dest, op, system, outcome
     | project-rename _time=bin_time_1m
-    | extend name="${METRIC_MESSAGING_TOTAL}"
+    | extend name="${derivedName(METRIC_MESSAGING_TOTAL)}"
     | export to metrics type=counter timeField=_time nameField=name valueField=value labelFields=[svc, dest, op, system, outcome]`;
 }
 
@@ -2650,7 +2650,7 @@ export function metricMessagingDurationExport(): string {
     | where isnotempty(dest) and isnotempty(op) and dur_ms >= 0
     ${streamFilterSpanKqlClause()}
     | project _time, svc, dest, op, system, dur_ms
-    | extend name="${METRIC_MESSAGING_DURATION_MS}"
+    | extend name="${derivedName(METRIC_MESSAGING_DURATION_MS)}"
     | export to metrics type=histogram timeField=_time nameField=name valueField=dur_ms labelFields=[svc, dest, op, system]`;
 }
 
@@ -2668,7 +2668,7 @@ export function metricMessagingLatencyP95Export(): string {
     | where isnotempty(dest) and isnotempty(op) and dur_ms >= 0
     ${streamFilterSpanKqlClause()}
     | summarize value=percentile(dur_ms, 95) by _time, svc, dest, op, system
-    | extend name="${METRIC_MSG_LATENCY_MS}", quantile="p95"
+    | extend name="${derivedName(METRIC_MSG_LATENCY_MS)}", quantile="p95"
     | export to metrics type=gauge timeField=_time nameField=name valueField=value labelFields=[svc, dest, op, system, quantile]`;
 }
 
@@ -2990,7 +2990,7 @@ export function operationAnomaliesFromLookup(
     | summarize curr_p95_us=percentile(dur_us, 95),
                 curr_count=count()
       by svc, op=name
-    | lookup criblapm_op_baselines on svc, op
+    | lookup ${derivedName('criblapm_op_baselines')} on svc, op
     | extend prev_p95_us=toreal(p95_us),
              prev_requests=toreal(requests)
     | where isnotnull(prev_p95_us) and prev_p95_us > 0

@@ -12,6 +12,7 @@
  * clear provisioning.
  */
 export const CONFIGURATION_PATH = '/configuration';
+export const SETUP_PATH = '/setup';
 
 export function investigationPath(sessionId?: string) {
   return sessionId ? '/investigate/' + encodeURIComponent(sessionId) : '/investigate';

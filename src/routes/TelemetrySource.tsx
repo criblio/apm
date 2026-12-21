@@ -63,7 +63,8 @@ export function TelemetrySource({ draft, saving, eventDataset, onChange }: Props
       const { items, totalCount } = await response.json();
       if (!Array.isArray(items)) throw Error();
       const ids = items.filter(row => typeof row?.id === 'string' && validSource(row.id) &&
-        row.id !== (eventDataset ?? DEFAULT_EVENT_DATASET) && !row.engineDeleted && row.managedBy !== 'lhe_metrics')
+        row.id !== eventDataset && row.id !== DEFAULT_EVENT_DATASET && !/^apm_events_r[a-f0-9]{16}$/.test(row.id) &&
+        !row.engineDeleted && row.managedBy !== 'lhe_metrics')
         .map(row => row.id as string).sort();
       if (controller.signal.aborted) return;
       if (!ids.length) setMessage('No source suggestions on this page. Enter a dataset ID from Search.');

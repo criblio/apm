@@ -116,9 +116,19 @@ workspace before running it. Preview reconciliation with
 
 ### First install
 
-A fresh install opens the setup guide from Overview. Deep links and
-existing installations keep their destination. Use **Configuration** to
-return to **Telemetry dataset**.
+A fresh install opens the dedicated `/setup` guide from Overview. Deep links and
+existing installations keep their destination. **Exit to Configuration** opens
+the regular settings page. **Open setup guide** or **Resume setup** returns
+to the next step based on shared settings, verified event storage and the
+current schedule inventory. An unsaved dataset name stays in the current tab.
+
+The last step offers **Metrics backfill** when metric exporters are enabled.
+Skipping it runs no coverage queries or exports. The guide and Configuration
+share the browser backfill runner and its progress within the tab. Confirming
+rechecks the source, event binding and scheduled plan before checking coverage.
+Separate tabs and CLI runs do not share this guard. Never run concurrent
+backfills for the same families. Reopening the guide never replays a write.
+
 Use [the collector guide](connect-opentelemetry.md) to route OTLP to
 Search. **Browse datasets** loads up to 100 dataset IDs with the member's
 list access. No new collection grant is required. A known ID can be typed
@@ -205,6 +215,36 @@ dataset must have the expected APM description and placement for first-install
 reuse. A missing configured dataset stops provisioning. Recover it before
 continuing. Removing APM or its searches does not remove the event dataset.
 
+### Change the telemetry dataset
+
+Changing sources in **Configuration** starts a new installation for everyone.
+Use an administrator with access to the APM searches and notification inventory,
+permission to create datasets, delete and create saved searches, and write
+the shared app settings. Coordinate with other administrators before starting.
+
+1. Choose **Telemetry dataset** first. Enter the new source or use **Browse
+   datasets**. Preview a trace if needed. The previous source can be offline.
+2. Select **Review changes**. Check the exact search IDs and proposed event
+   dataset. Cancel or edit the source to discard the review. Resolve any
+   notification bindings in Search before trying again.
+3. **Start over with** the selected source is irreversible. APM creates and
+   verifies a fresh log dataset on the metrics engine, deletes the listed
+   searches, then saves both dataset IDs in `settings/app`. Other preferences
+   survive. Custom edits, cached results, schedules and ownership can be lost.
+   If setup stops, reload Configuration and inspect the remaining searches
+   and any newly created dataset before retrying. These steps are separate
+   API calls and cannot be rolled back together.
+4. Select **Preview plan** and **Create … searches**. Alerting pauses until
+   schedules run. Fresh provisioning uses the scheduled Search evaluator.
+   An administrator can opt back into backend evaluation through the usual
+   ownership handoff. Reload other open APM tabs.
+
+Each reset uses a new `apm_events_r<id>` dataset and the same unique suffix
+on its APM metrics and lookups. Returning to a former source starts fresh
+again. Existing datasets, metrics and lookups remain subject to their own
+retention and may still incur charges. Native metrics remain workspace-wide.
+Review any external dashboards that query APM series directly.
+
 ### Reconnect existing APM history
 
 After a reinstall, Search can still have APM schedules even when the app's
@@ -212,7 +252,8 @@ settings are gone. Configuration pauses provisioning if the installed event
 destination differs from the active setting. A missing event setting falls
 back to the telemetry dataset, which defaults to `otel`.
 
-1. Open **Configuration → Reconnect existing APM history**. Expand **Installed
+1. In **Configuration**, keep the original **Telemetry dataset** selected.
+   Under **Reconnect existing APM history**, expand **Installed
    searches and datasets**. Verify the names against the installation you
    intend to keep. APM checks `criblapm__home_alerts`, `criblapm__incident_grouper`
    and `criblapm__deploy_events`. For backend alerts the verified publication
@@ -237,10 +278,8 @@ migration.
 ### Upgrades and migration boundary
 
 A missing `eventDataset` preserves existing query text and the original event
-destination. When moving telemetry from a compatible Search log dataset to
-Lake in Configuration, APM pins history to that original dataset. Reconcile
-the searches after the edit. Review the source and destination in the dry
-run. The active backend takes both from the exact app-owned alert definition,
+destination. To switch telemetry, use [Start over](#change-the-telemetry-dataset).
+The active backend takes both from the exact app-owned alert definition,
 so changing shared KV alone cannot redirect its exports.
 
 Upgrading does not move history. A legacy installation already pointing at

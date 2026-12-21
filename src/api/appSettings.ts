@@ -95,18 +95,23 @@ export async function saveAppSettings(partial: AppSettings): Promise<void> {
   await saveSettings(next as FrameworkSettings, { key: SETTINGS_KEY, merge: true });
 }
 
-// Repair only these two keys. Keep even legacy and unknown fields intact.
+// Save only these two keys. Keep even legacy and unknown fields intact.
 // The KV API has no conditional PUT. Merge the latest validated read, then
 // verify both values without retrying a write whose outcome is unknown.
-export async function reconnectDatasets(previous: Pick<AppSettings, 'dataset' | 'eventDataset'>, next: DatasetPair) {
+export async function saveDatasetPair(previous: Pick<AppSettings, 'dataset' | 'eventDataset'>, next: DatasetPair) {
   const current = await loadAppSettings().catch(() => { throw Error('Could not read settings/app. Check app permissions and reload.'); });
   if ((current.dataset ?? 'otel') !== previous.dataset || current.eventDataset !== previous.eventDataset) {
-    throw Error('Dataset settings changed. Reload Configuration before reconnecting.');
+    throw Error('Dataset settings changed. Reload Configuration before saving.');
   }
   try {
     await saveSettings({ ...current, ...next }, { key: SETTINGS_KEY });
     const result = await loadAppSettings();
-    if (result.dataset === next.dataset && result.eventDataset === next.eventDataset) return;
+    if (result.dataset === next.dataset && result.eventDataset === next.eventDataset) {
+      hasSavedSource.set(true);
+      eventDatasetStore.set(next.eventDataset);
+      setCurrentDataset(next.dataset);
+      return;
+    }
   } catch { /* A lost response can follow a successful write. */ }
   throw Error('Could not confirm the update to settings/app. Reload Configuration and check both datasets before trying again.');
 }

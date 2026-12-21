@@ -1,3 +1,4 @@
+import { derivedName } from '../api/eventDataset.js';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { errorRateIncreased } from '../api/errorBaseline';
@@ -1033,7 +1034,7 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
           </button>
         ))}
         <Link className={s.metricsLink} to={'/metrics?' + new URLSearchParams({
-          range, service: serviceName, metric: METRIC_REQUESTS_TOTAL, group: 'outcome',
+          range, service: serviceName, metric: derivedName(METRIC_REQUESTS_TOTAL), group: 'outcome',
         })}>Explore metrics →</Link>
       </nav>
 
