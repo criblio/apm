@@ -306,7 +306,19 @@ test('activate monitoring separately, browse the registered source and fail clos
   // The original installation can persist only its event destination.
   Reflect.deleteProperty(flags.settings, 'dataset');
   await page.goto('/applications');
-  await page.getByRole('button', { name: shop.name }).press('Enter');
+  // Enter the grid through its tab stop. Forcing focus on a nested
+  // button can race the grid's initial focus on the installed row.
+  const enterStorefront = async (direction: 'ArrowRight' | 'ArrowLeft') => {
+    await page.getByRole('button', { name: 'Add application' }).press('Tab');
+    await expect(page.getByRole('row', { name: /Installed/ })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('row', { name: /Storefront/ })).toBeFocused();
+    await page.keyboard.press(direction);
+  };
+  await enterStorefront('ArrowRight');
+  await expect(page.getByRole('button', { name: shop.name })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Storefront settings' })).toBeVisible();
   await page.getByRole('button', { name: 'Set up monitoring' }).press('Enter');
   expect(writes).toEqual([]);
   await page.getByRole('button', { name: 'Confirm monitoring setup' }).press('Enter');
@@ -314,7 +326,9 @@ test('activate monitoring separately, browse the registered source and fail clos
   const path = link(shop.id) + '/monitor/';
   await expect(open).toHaveAttribute('href', new URL(path, page.url()).href);
   expect(flags.registry).toMatchObject({ version: 2, applications: [{ ...shop, monitoring: true }, orders] });
-  await open.press('Enter');
+  await enterStorefront('ArrowLeft');
+  await expect(open).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(page).toHaveURL(path + 'setup');
   await expect(page.getByText(/Registered telemetry dataset/)).toContainText('shop');
   flags.registry = existing();

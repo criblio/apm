@@ -184,6 +184,29 @@ read-back checks as the eval runner. Both use flagd-ui's HTTP API
 write triggers flagd's file-watch reload, so changes take effect in
 under a second with no pod restart.
 
+## Verify an error-rate episode
+
+After an approved exercise, replay a completed window of up to six hours.
+Use five-minute UTC boundaries. Include at least one steady healthy cycle
+before activation and another after recovery. Choose a window inside event
+retention. Use the primary as the affected application. Use the opaque
+`app-<32 hexadecimal digits>` from the healthy application's monitoring URL
+as the optional final argument.
+
+```bash
+node --env-file=.env --import tsx eval/replay.ts --episode "$START" "$END" "$SERVICE" "$CONTROL_APP_ID"
+```
+
+The CLI runs one private Search per event store. No fault or notification
+is triggered. Expect `isolation` to be `passed` only with complete recorded
+decisions and traffic on both sides, exactly one error-rate fire, one
+matching attachment and a stable recovery on the primary. A control that
+alerts, loses traffic or misses a cycle fails the check. Omitting the final
+argument checks the primary alone and reports `untested` for isolation.
+A successful exit on that single history cannot certify a pair. Verify
+the notification receipt and incident state independently. See the
+[recorded exercise](docs/sessions/2026-12-22-application-alert-replay.md).
+
 ## Best practices for observing a scenario
 
 - **Wait ~2 minutes after turning on.** Telemetry needs to flow through
