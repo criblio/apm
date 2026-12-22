@@ -46,6 +46,27 @@ separate test producer. Both sides matched all ten decisions. Moving the
 attachment to the control failed both sides. Dropping one control cycle
 also failed. This simulation does not establish independent scheduling.
 
+## Publication and notification checks
+
+Replaying the publication filter over ten buckets returned 170 decisions.
+All ten had results, four had a firing payment status, and exactly one
+had `event_type == "firing"` for payment. A results-count rule on the
+full snapshot would match every cycle. Select only fresh transitions for
+the intended application and verify receipt separately.
+
+On December 22 the five normal cycles starting at 04:05 through 04:25 UTC
+each had 17 unique decisions with event timestamps 27–28 seconds after
+the bucket boundary. The two cycles with all three job completions visible
+published at +122 seconds, grouped at +197 and +217 seconds and finished
+incident state at +256 and +286 seconds. At 04:27 UTC the operator's
+`provision:alerts -- --verify` check matched all 17 scheduled and stored
+decisions. These offsets measure scheduling under normal traffic.
+
+The installed Copilot and Server dry runs prepared the historical question
+and window. Server also prepared its metric calls. The browser blocked
+submission. Neither test created a session, submitted a Search or used
+the model.
+
 ## Repeat on a live pair
 
 Use the [operator steps](../../FAILURE-SCENARIOS.md#verify-an-error-rate-episode).
