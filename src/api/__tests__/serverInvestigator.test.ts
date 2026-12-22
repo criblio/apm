@@ -1,7 +1,8 @@
 import { metricCalls, serviceMetricPlan } from '../serviceMetricPlan';
 import { ENTRY_SPAN_KIND_CLAUSE, serviceRequestSample } from '../queries';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSeedPrompt, buildTelemetryPreamble, eventWindow } from '../agentContext';
+import { eventDatasetStore } from '../eventDataset';
 import { setMetricsRead } from '../metricsRead';
 import { setCurrentDataset } from '@criblio/app-utils/dataset';
 import { decideApproval, interruptAnswer, listSessions, parseReport, sendFollowUp, sessionResult, startSession, waitForReport } from '../serverInvestigator';
@@ -23,7 +24,7 @@ const snapshot = { state: 'idle', lastSettled: 2, turns: [first, last] };
 
 function mockApi(...results: (Response | Promise<Response>)[]) {
   vi.stubGlobal('window', { CRIBL_API_URL: '/api/v1' });
-  const api = vi.fn(async () => {
+  const api = vi.fn<typeof fetch>(async () => {
     const next = results.shift();
     if (!next) throw new Error('Unexpected request');
     return next;
@@ -31,7 +32,9 @@ function mockApi(...results: (Response | Promise<Response>)[]) {
   vi.stubGlobal('fetch', api);
   return api;
 }
+beforeEach(() => setCurrentDataset('my_spans'));
 afterEach(() => {
+  eventDatasetStore.set(undefined);
   vi.unstubAllGlobals();
 });
 
@@ -48,7 +51,6 @@ describe('manual APM server sessions', () => {
     }));
     const message = JSON.parse(result.message!);
     expect(message).toEqual({ metricsRead: true, datasetId: 'my_spans', preamble: buildTelemetryPreamble('my_spans'), question, earliest: '-30m', latest: 'now' });
-    setCurrentDataset('my_spans');
     expect(buildSeedPrompt({ question })).toContain(message.preamble);
     expect(message.preamble).toContain("tostring(resource.attributes['service.name'])");
     expect(message.preamble).toContain('dataset="my_spans"');
@@ -75,7 +77,6 @@ describe('manual APM server sessions', () => {
   it('supplies the same trends and instant selectors to Copilot and ARE without transcribing query parameters', async () => {
     mockApi(Response.json({ dataset: 'my_spans', areInvestigations: true }),
       Response.json({ items: [{ sessionId: 'one' }] }, { status: 202 }));
-    setCurrentDataset('my_spans');
     const seed = { service: 'a+b & "east"', question: 'Compare', earliest: '1797524700', latest: '1797525600', serviceReview: {} };
     const result = await startSession('my_spans', seed.question, new AbortController().signal, seed);
     const sent = JSON.parse(result.message!).metricPlan;
@@ -166,6 +167,35 @@ describe('manual APM server sessions', () => {
     await expect(startSession('A', 'question', signal)).rejects.toThrow(/confirm/);
     expect(api).toHaveBeenCalledTimes(2);
     expect(api).toHaveBeenLastCalledWith('/api/v1/kvstore/settings/app', expect.anything());
+  });
+
+  it('keeps primary sessions with their original dataset and start-over generation', async () => {
+    const eventDataset = 'apm_events_r1234567890abcdef';
+    const current = () => Response.json({ dataset: 'my_spans', eventDataset, areInvestigations: true });
+    const api = mockApi(current(), current(), Response.json({ items: [{ sessionId: 'one' }] }, { status: 202 }),
+      current(), Response.json({ items: [{ messageId: 'next' }] }, { status: 202 }), current());
+    const signal = new AbortController().signal;
+    setCurrentDataset('somewhere_else');
+    expect(() => sessionResult(snapshot)).toThrow(/another application/);
+    setCurrentDataset('my_spans');
+    expect(sessionResult(snapshot)?.report).toEqual(report);
+    // Another tab switched away and back. The source name still matches.
+    await expect(startSession('my_spans', 'Review', signal)).rejects.toThrow(/confirm/);
+    expect(api).toHaveBeenCalledTimes(1);
+    eventDatasetStore.set(eventDataset);
+    expect(() => sessionResult(snapshot)).toThrow(/another application/);
+    const { message } = await startSession('my_spans', 'Review', signal);
+    const applicationId = 'primary-r1234567890abcdef';
+    expect(JSON.parse(message!)).toMatchObject({ applicationId });
+    const fresh = { ...snapshot, turns: [{ ...first, transcript: [{ role: 'user', content: message }] }, last] };
+    expect(sessionResult(fresh)?.report).toEqual(report);
+    await sendFollowUp('one', 'my_spans', 'Compare', signal);
+    const body = api.mock.lastCall?.[1]?.body;
+    expect(JSON.parse(JSON.parse(String(body)).message)).toMatchObject({ applicationId, followUp: true });
+    eventDatasetStore.set('apm_events_rfedcba0987654321');
+    expect(() => sessionResult(fresh)).toThrow(/another application/);
+    await expect(sendFollowUp('one', 'my_spans', 'Compare', signal)).rejects.toThrow(/confirm/);
+    expect(api).toHaveBeenCalledTimes(6);
   });
 
   it('waits for the completed message and only renders the final report', () => {

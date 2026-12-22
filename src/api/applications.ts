@@ -5,7 +5,7 @@ import { loadInstallationSettings } from './storedSettings';
 import { activeId, applicationIdPattern as generated } from './applicationScope';
 import { viewId } from './viewCoverage';
 import { validSource } from './setupPreview';
-import { DEFAULT_EVENT_DATASET } from './eventDataset';
+import { DEFAULT_EVENT_DATASET, primaryGeneration } from './eventDataset';
 import { DEFAULT_DATASET } from '../datasetDefault';
 
 export const REGISTRY_KEY = 'applications/registry';
@@ -20,13 +20,12 @@ export type Application = {
 export type Registry = { version: 1 | 2; applications: Application[] };
 export type Binding = { dataset: string; eventDataset?: string };
 const installedId = /^primary(?:-r[0-9a-f]{16})?$/;
-const history = /^apm_events_(r[0-9a-f]{16})$/;
 const invalid = 'The application registry is invalid or uses an unsupported version. Ask an administrator to review it.';
 
 // No identity write on upgrade. A deliberate start-over already issues a
 // new event namespace, so links to that earlier installation expire.
 export function installedApplication(binding: Binding): Application {
-  const generation = history.exec(binding.eventDataset ?? '')?.[1];
+  const generation = primaryGeneration(binding.eventDataset);
   return { id: generation ? 'primary-' + generation : 'primary', name: binding.dataset,
     kind: 'dataset', dataset: binding.dataset };
 }
@@ -36,7 +35,7 @@ function validName(name: string) {
 }
 
 export function validDataset(id: string, kind: Application['kind'], existing = false) {
-  return validSource(id) && id !== DEFAULT_EVENT_DATASET && !history.test(id) && !/^apm_events_a[0-9a-f]{32}$/.test(id) &&
+  return validSource(id) && id !== DEFAULT_EVENT_DATASET && !primaryGeneration(id) && !/^apm_events_a[0-9a-f]{32}$/.test(id) &&
     (kind === 'dataset' || viewId(id) || (existing && /^[a-zA-Z0-9_]+$/.test(id)));
 }
 

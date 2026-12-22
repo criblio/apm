@@ -1,8 +1,11 @@
 import { metricCalls, serviceMetricPlan } from '../serviceMetricPlan';
-import { describe, expect, it, vi } from 'vitest';
+import { setCurrentDataset } from '@criblio/app-utils/dataset';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { serverEvidence, traceEvidence } from '../serverEvidence';
 import { reviewGaps, sessionResult, waitForReport } from '../serverInvestigator';
 import { reviewTraceTemplate } from '../queries';
+
+beforeEach(() => setCurrentDataset('spans'));
 
 const jobs = '/m/default_search/search/jobs';
 const query = 'dataset="spans" | project service_name, name, trace_id, span_id, parent_span_id, start_time_unix_nano, end_time_unix_nano, status_code | limit 25';
@@ -45,6 +48,14 @@ describe('server evidence replay', () => {
     query: template.replace('{trace_id}', request.trace_id).replace('{span_id}', request.span_id),
     earliest: '1699999940', latest: '1700000060',
   };
+  it('skips a stored Search response from the shared results cache', async () => {
+    const entries = [
+      ...rest('new', jobs, [{ items: [job] }], { ...lookup, query: 'dataset="$vt_results" | limit 1' }),
+      ...rest('read', jobs + '/job1/results?offset=0&limit=1', [{ isFinished: true, totalEventCount: 1, job }, request]),
+    ];
+    expect((await serverEvidence(entries, 'spans')).cards).toEqual([]);
+  });
+
   it('binds the larger second approval to the exact sampled span, fields, time and verified service review', () => {
     function approval(patch: Partial<typeof lookup> = {}, evidence = sample, traceTemplate = template) {
       const body = JSON.stringify({ ...lookup, ...patch });

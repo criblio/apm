@@ -3,7 +3,7 @@ import { scopedMetricQuery } from './serviceMetricPlan';
 // model-supplied chart data, or expose the raw transcript to the component.
 import { createRunMetricsQueryTool, type ToolResultUi } from '@criblio/app-utils/agent-tools';
 import type { InvestigatorToolCallEntry } from '@criblio/app-utils/investigator';
-import { assertReadOnlyKql } from './kqlSafety';
+import { investigationKql } from './investigationKql';
 import type { RunSearchUi } from './agentTools';
 import { reviewTraceLimit, reviewTraceTemplate } from './queries';
 
@@ -219,7 +219,7 @@ function* evidence(entries: unknown[], dataset: string, created: Map<string, Job
     if (path === jobs && args.method === 'POST') {
       const request = object(args.body);
       if (!request || typeof request.query !== 'string' || !request.earliest || !request.latest) continue;
-      try { assertReadOnlyKql(request.query, [dataset]); } catch { continue; }
+      try { investigationKql(request.query, [dataset]); } catch { continue; }
       created.set(id, { query: request.query, earliest: String(request.earliest), latest: String(request.latest) });
     } else if (args.method !== 'GET' || path !== jobs + '/' + id) continue;
     const job = created.get(id);
