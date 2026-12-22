@@ -160,7 +160,7 @@ These are modeled starts. The live control had a smaller schedule. The
 trial did not establish ten-application capacity or separation among
 multiple secondary writers.
 
-## Acceptance result
+## First acceptance result
 
 **The strict episode check failed continuity.** The complete 04:55–05:55
 UTC replay requires 12 five-minute decisions in each event store. The
@@ -168,8 +168,8 @@ primary had 11 and matched 11. The control had 12 and matched 12. The
 primary produced one error-rate fire, one linked attachment and one
 resolution. The control produced zero of each. The only missing decision
 was after the primary resolution. Keep the original result even though
-the next observation was healthy. Repeat on an upgraded pair with a
-freshly approved exercise before accepting continuity.
+the next observation was healthy. The [repeat on 0.23.6](#repeat-on-installed-0236)
+below tests continuity across a new outage.
 
 Search History gave a different measure of reliability. For the same
 eight scheduled roles on each side, 95 of 96 primary jobs and all 98
@@ -199,3 +199,68 @@ and six backend endpoints. All 144 Chromium cases passed. One setup
 reload failed during a concurrent rebuild, then passed ten consecutive
 repeats and the complete suite with the build held fixed. The final
 backend timer change has separate execution tests.
+
+## Repeat on installed 0.23.6
+
+On December 22 we repeated the exercise after confirming that the two
+temporary datasets were empty. Search retained rows from the earlier
+test. We checked the new schedule times, job IDs and exact cache-to-store
+matches before enabling the fault. The first partial control evaluation at
+06:26 UTC had no reference traffic. The one-hour replay starts at 06:30,
+the first full cycle with both windows populated, before activation.
+The test used the same eight control schedules and no notification
+binding. The delivery result above belongs to the first run.
+
+| UTC | Observed result |
+|---|---|
+| 06:30–06:32 | Healthy baseline. The primary recorded 1,100 current and 898 reference requests. The control recorded 156 and 180. |
+| 06:32:36 | Enabled 50% payment failures. The first failed inbound Charge span followed 4.5 seconds later. |
+| 06:35:26 | Primary pending with 32 errors in 1,123 service spans. |
+| 06:40:27 | Primary firing with 128 errors in 1,121 spans, 7 minutes 51 seconds after activation. Control clear with 156 spans. |
+| 06:42:02 | Primary publication completed. Both caches matched their respective stores under the same logical event ID. |
+| 06:42:34–06:42:45 | Two open service tabs showed 479 and 136 requests. Only the primary displayed a firing badge. No wrong-source or denied reads. |
+| 06:43:45 | Primary grouper completed. |
+| 06:45:05–06:45:06 | The primary membership export finished just before the state fold. The current fold passed the exact fire, attachment and open membership checks. The lookup still carried an earlier fire time. |
+| 06:47:52 | Restored the flag to off. During injection 238 of 470 inbound Charge requests failed. This operation count uses the exact injection interval. The service alert uses a rolling 15-minute window over service traffic. |
+| 06:52 | The next export had caught up to the correct fire time. Only one attachment existed. The control still had no membership. |
+| 07:05:27 | First clear observation, zero errors in 1,092 service spans. The alert entered resolving. |
+| 07:10:27 | Second clear observation, zero errors in 1,096 spans. |
+| 07:15:27 | Third clear observation resolved the alert, 27 minutes 35 seconds after restoration. Zero errors in 1,136 spans. |
+| 07:17:02 | Resolution published. All 17 service snapshots matched durable history. |
+| 07:20:27 | First stable cycle after resolution. The previous test missed this step. All 17 snapshots matched again. |
+| 07:22 | Membership resolved only on the primary. The service tabs showed 460 and 134 requests with no firing badges, denied reads or wrong-source queries. |
+| 07:25:26 | Second stable cycle. Both caches matched durable decisions and the control remained clear. |
+
+**The 06:30–07:30 UTC replay passed.** For payment, each store recorded
+and matched all 12 expected decisions. The primary had one error-rate
+fire, one matching system attachment and one resolution. The control had
+none. The backend logged 12 exports at the early slot. All 12 ordinary
+invocations declined the slot as expected. Across 17 primary services
+all 204 decisions had complete inputs and matched the replay. The
+all-service totals include a latency fire on a different service at
+06:50:26 and its resolution. Both fires had exactly one link. This checks consistency with the recorded inputs. It
+cannot establish whether every signal warranted a page.
+
+Search History showed 96 of 96 jobs completed on each side for the eight
+roles in the test, including all 48 lookup publications. Median and p95
+delays from nominal time to start were 12.0 and 57.0 seconds on the
+primary and 34.0 and 60.3 seconds on the control, including jitter. The
+06:45 overlap is a reminder that a successful export can still publish
+the previous fold. Keep the timestamp check in future reliability tests.
+
+After stopping the feed, we verified 1,668 synthetic spans and 13 healthy
+control decisions including the partial warm-up. We removed and verified
+the eight temporary schedules, four lookup files and both temporary
+datasets. The payment flag was off and the engine ready. The original
+System Messages receipt remains. No incident was manually closed.
+
+For v0.24.0, all 35 primary definitions compared unchanged. Acceleration
+was current and the app and agent grants matched v0.22.13. Local checks
+passed for lint, 964 unit tests, TypeScript and package inspection. After
+normalizing version strings and generated asset filenames, the 48 files
+other than the updated README matched the installed 0.23.6 build.
+
+This control used synthetic traffic, a browser-only registration and
+no second metric export. Test operator provisioning, independent metric
+exports, restricted roles and higher load against the
+[full release gate](../../ROADMAP.md) before v0.30.0.

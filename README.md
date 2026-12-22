@@ -170,7 +170,13 @@ incidents. The scheduled backend writer requires an explicit ownership and
 authority transfer. An upgrade keeps the existing writer. Verify the first
 completed evaluation before relying on alert coverage.
 
-## Manage applications on the 0.23.x development line
+## Manage applications in the v0.24.0 pilot
+
+Use the pilot in a **trusted workspace**. All members can see the registry,
+and selecting an application does not restrict Cribl permissions. Have one
+operator edit registrations or monitoring settings at a time. Review the
+[validation results and limits](docs/sessions/2026-12-22-live-application-isolation.md#repeat-on-installed-0236)
+before enabling a second monitor.
 
 Open **Applications → Manage applications**. Your existing source appears
 as **Installed**. The name initially matches its dataset. Renaming it leaves
@@ -197,7 +203,7 @@ Each tab has its own selection. For continuous monitoring of a second
 registration. Choose **Open** to check telemetry, prepare event storage
 and review the scheduled workload. The first confirmation reserves the
 application ID. You still need to approve storage and create the searches.
-Dataset Views remain available for previews pending compatibility tests.
+Dataset Views support previews only. Read-time transformation is deferred.
 
 The [monitoring pilot](docs/decisions/0003-application-monitoring.md)
 keeps the installed writer and uses scheduled Search for other applications.
@@ -207,9 +213,9 @@ original application. In an additional application choose **Monitoring
 settings and source change** to review a reset. Old links to the retired
 ID expire. A reset keeps the display name of an additional application.
 
-Allow one trusted operator to edit registrations or change monitoring at a
-time. Application selection cannot restrict Cribl permissions. All members
-can see the registry. See the [operational limits and workload estimates](docs/sessions/2026-12-22-application-monitoring.md).
+Review the [operational limits](docs/sessions/2026-12-22-application-monitoring.md)
+and [scheduled workload estimates](docs/sessions/2026-12-22-live-application-isolation.md)
+before adding monitors. The registration limit does not guarantee capacity.
 
 ## What you get
 

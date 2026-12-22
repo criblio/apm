@@ -1,6 +1,6 @@
 # Cribl APM roadmap
 
-Reviewed December 22, 2026 after [v0.22.13](https://github.com/criblio/apm/releases/tag/v0.22.13). Our primary user is an on-call
+Reviewed December 22, 2026 for the v0.24.0 pilot. Our primary user is an on-call
 engineer trying to identify the affected service and explain a change.
 We have exercised two applications. The next test is whether an operator
 unfamiliar with this project can set up a third, trust the results and
@@ -13,8 +13,10 @@ UI responsiveness as a regression check.
 
 ## 0.30.0 — Application-aware APM
 
-Develop on **0.23.x**, incrementing the untagged patch for each staging
-upgrade. Reserve **v0.30.0** for the complete, tested feature.
+**v0.24.0 is a pilot for trusted workspaces.** It covers direct OTel datasets
+and leaves 0.23.x untagged. Use one operator for changes. Application
+selection does not restrict permissions. Reserve **v0.30.0** for the
+complete, tested feature.
 The [session plan](docs/sessions/2026-12-21-application-foundation.md) links
 the decisions and test cases. [Direct source checks and same-name
 replay](docs/sessions/2026-12-22-direct-application-validation.md) passed
@@ -24,9 +26,14 @@ simulation. The [live pair](docs/sessions/2026-12-22-live-application-isolation.
 isolated a payment fault and verified delivery to System Messages. The
 control used synthetic traffic, eight schedules and a browser-only
 registration. A concurrent lookup export failed and the next run recovered.
-The replay flagged a missing post-resolution primary cycle. Exercise the
-timer correction across repeated early slots and rerun the full fault
-before claiming uninterrupted coverage.
+The original replay flagged a missing post-resolution primary cycle.
+After the timer correction, [the full-hour rerun](docs/sessions/2026-12-22-live-application-isolation.md#repeat-on-installed-0236)
+matched all 12 payment cycles in each application and all 204 primary
+decisions. Only the affected application fired and linked a payment incident.
+All 192 comparable jobs completed. One lookup briefly reflected an older
+fire because its export finished before the current fold. Check lookup
+freshness as well as job completion.
+
 **Next, verify two complete operator-installed monitors**, including
 independent metric exports, cold restart, source access changes and lookup
 reliability under load. Check ten-monitor capacity before expanding the
@@ -35,7 +42,7 @@ Keep the existing phase numbers for traceability.
 
 | Order | Work | Exit test |
 |---|---|---|
-| 1 · Implemented for review | [Application registry, upgrade, switcher and routing](docs/decisions/0001-application-identity.md). Each monitored application uses one direct OTel dataset. Existing Dataset Views support preview only. | Existing installation opens without rewriting any resource. Add a second source, switch in independent tabs, follow a bookmark and recover from an unknown ID or denied read. Preview cannot use the installed application's monitors. |
+| 1 · In the pilot | [Application registry, upgrade, switcher and routing](docs/decisions/0001-application-identity.md). Each monitored application uses one direct OTel dataset. Existing Dataset Views support preview only. | Existing installation opens without rewriting any resource. Add a second source, switch in independent tabs, follow a bookmark and recover from an unknown ID or denied read. Preview cannot use the installed application's monitors. |
 | 2 · Direct dataset pilot | [Opt-in monitoring and workload review](docs/sessions/2026-12-22-application-monitoring.md). Extend the [isolation pilot](docs/decisions/0003-application-monitoring.md) to two fully monitored applications in one installation. Scope searches, caches, derived metrics, event history, incident actions, policies, notifications and both Investigators. | Two applications share a service name. Only the injected one fires, groups and recovers. No leakage across refresh, restart or simultaneous evaluations. Compare 1, 2 and 10 applications against the single-app cost and latency baseline. |
 | 5 · Direct signals | Support partial instrumentation where existing OTel fields or native metric labels identify the application and service. | Show measured coverage and gaps for logs, native metrics and spans. Exclude ambiguous series. Avoid fabricated spans, topology and false zeroes. Validate the agreed portfolio experience. |
 | 6 · Release validation | Validate source drift, access boundaries, scale and operations for direct datasets. | Pass the complete gate below and document measured limits, rollback and recovery. |

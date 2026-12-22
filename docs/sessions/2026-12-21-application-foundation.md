@@ -9,8 +9,9 @@ The release introduced no additional grants.
 
 ## Product agreement
 
-Develop on untagged 0.23.x builds and reserve v0.30.0 for the complete,
-tested direct-dataset experience. On December 22 we
+Keep the 0.23.x development builds untagged. On December 22 the operator
+approved a [trusted-workspace pilot](2026-12-22-live-application-isolation.md#repeat-on-installed-0236)
+as v0.24.0. Reserve v0.30.0 for the complete, tested direct-dataset experience. On December 22 we
 [deferred read-time transformation](2026-12-22-dataset-views.md#december-22-scope-decision).
 The [roadmap](../../ROADMAP.md) owns the sequence and release gate.
 The first deliverable is a registry, non-destructive adoption of the

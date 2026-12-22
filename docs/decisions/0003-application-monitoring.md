@@ -1,7 +1,9 @@
 # ADR 0003 · Independent monitoring
 
 December 22, 2026. Extends [ADR 0001](0001-application-identity.md).
-Pilot decision for direct datasets on the untagged 0.23.x line.
+The untagged 0.23.x builds implement this decision. **v0.24.0** makes the
+pilot available for direct datasets in trusted workspaces. Keep v0.30.0
+reserved for the [full validation matrix](../../ROADMAP.md).
 
 ## Context
 
