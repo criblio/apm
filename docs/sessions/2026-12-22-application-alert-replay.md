@@ -70,10 +70,10 @@ the model.
 ## Repeat on a live pair
 
 Use the [operator steps](../../FAILURE-SCENARIOS.md#verify-an-error-rate-episode).
-The current workspace has one monitored application, no visible APM
-notification bindings and no common service across the two sampled direct
-sources. The remaining live exercise needs independent monitors with
-overlapping service names and traffic on both sides.
+The [live exercise](2026-12-22-live-application-isolation.md) added a
+temporary independent monitor with matching service names because the
+two sampled direct sources had none in common. For a repeat, confirm
+both monitors have traffic in the current and reference windows.
 
 1. Record the target, application IDs, two source bindings, enabled
    schedules, approval scope and healthy baseline. Observe the same
