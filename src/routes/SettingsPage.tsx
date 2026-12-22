@@ -1,3 +1,4 @@
+import { activeId, scheduledId, scope as resources } from '../api/applicationScope';
 import { useCallback, useEffect, useState } from 'react';
 import { Breadcrumb, Breadcrumbs, Button, PageHeader, Switch } from '@capra/core';
 import { useStore } from '@criblio/app-utils/store';
@@ -258,8 +259,9 @@ export default function SettingsPage() {
     {
       title: 'Diagnostics',
       items: [
-        ...(ready && !changingSource ? [{ id: 'setup-status', label: 'Backend check' }] : []),
-        ...(canCheckRuns ? [{ id: 'recent-runs', label: 'Scheduled results' }, { id: 'ownership', label: 'Search ownership' }] : []),
+        ...(!activeId && ready && !changingSource ? [{ id: 'setup-status', label: 'Backend check' }] : []),
+        ...(canCheckRuns ? [{ id: 'recent-runs', label: 'Scheduled results' }] : []),
+        ...(!activeId && canCheckRuns ? [{ id: 'ownership', label: 'Search ownership' }] : []),
         ...(canCheckRuns && !scheduleUncertain ? [{ id: 'metrics-backfill', label: 'Metrics backfill' }] : []),
         { id: 'originators', label: 'Trace originators' },
       ],
@@ -319,7 +321,7 @@ export default function SettingsPage() {
             </div>}
           </section>
 
-          {reconnect && <EventRecovery key={JSON.stringify([scope, trimmed])} conflict={reconnect} current={currentDataset}
+          {!activeId && reconnect && <EventRecovery key={JSON.stringify([scope, trimmed])} conflict={reconnect} current={currentDataset}
             selected={valid ? trimmed : ''} configured={configuredEvents} saving={saving}
             onSaving={setSaving} onRetry={() => setRetry(n => n + 1)} />}
           {scheduled && !dirty && <StatusBanner kind="info">
@@ -364,7 +366,7 @@ export default function SettingsPage() {
                 }
                 dangerHelpText={
                   <>
-                    Deletes every <code>criblapm__*</code> saved search from the
+                    Deletes every <code>{resources.searchPrefix}*</code> saved search from the
                     workspace. Metrics and alert history will stop updating.
                   </>
                 }
@@ -373,7 +375,7 @@ export default function SettingsPage() {
           </>}
 
           <div id="more-settings" className={s.more} inert={saving}>
-          <h2 className={s.groupHeading}>Workspace</h2>
+          <h2 className={s.groupHeading}>{activeId ? 'Application settings' : 'Workspace'}</h2>
           <InvestigationSetup />
 
       <div id="cadence" className={s.card}>
@@ -523,7 +525,7 @@ export default function SettingsPage() {
 
       {/* ── Diagnostics ──────────────────────────────────── */}
       <h2 className={s.groupHeading}>Diagnostics and optional tools</h2>
-      {ready && !changingSource && <section id="setup-status" className={s.card} aria-labelledby="setup-status-heading">
+      {!activeId && ready && !changingSource && <section id="setup-status" className={s.card} aria-labelledby="setup-status-heading">
         <h2 id="setup-status-heading" className={s.sectionTitle}>Setup status</h2>
         <p className={s.sectionHelp}>Check the backend directly. Its search counts reflect the app’s access.
           Setup checks the full list separately before changing anything.</p>
@@ -533,7 +535,7 @@ export default function SettingsPage() {
         <section id="recent-runs" className={s.card}>
           <RecentRuns key={planKey} />
         </section>
-        <SearchOwnership />
+        {!activeId && <SearchOwnership />}
       </>}
       {canCheckRuns && <DatasetProvisioningPanel />}
       {canCheckRuns && !scheduleUncertain && <div id="metrics-backfill" className={s.card}>
@@ -565,7 +567,7 @@ export default function SettingsPage() {
           <>
         <p className={s.sectionHelp}>
           Auto-detected from each captured trace's root span by the
-          <code> criblapm__trace_originators </code> scheduled search.
+          <code> {scheduledId('trace_originators')} </code> scheduled search.
           Classifications drive the user-trace filter rules above. See{' '}
           <code>HEURISTICS.md</code> for the signal priority.
         </p>

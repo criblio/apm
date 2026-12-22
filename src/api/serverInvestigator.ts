@@ -1,3 +1,5 @@
+import { activeId } from './applicationScope';
+import { getCurrentDataset } from '@criblio/app-utils/dataset';
 import { traceEvidence, serverEvidence, matchesSampledTrace } from './serverEvidence';
 import { reviewTraceTemplate } from './queries';
 import { isProbeOperation } from './telemetry';
@@ -203,7 +205,7 @@ export async function startSession(dataset: string, input: string, signal: Abort
     requestedAt: Math.floor(Date.now() / 1000),
   } : undefined;
   const message = JSON.stringify({
-    datasetId, question, serviceReview,
+    datasetId, question, serviceReview, applicationId: activeId,
     earliest, latest, service: seed?.service, operation: seed?.operation,
     metricsRead, metricPlan: metricPlan && metricCalls(metricPlan),
     knownSignals: seed?.knownSignals?.slice(0, 10).map(line => line.slice(0, 240)),
@@ -227,7 +229,7 @@ export async function sendFollowUp(sessionId: string, dataset: string, input: st
   if (!question || question.length > questionLimit) throw new Error('Enter a question of up to 2,000 characters.');
   const datasetId = await verifyScope(dataset, signal);
   const messageKey = crypto.randomUUID();
-  const message = JSON.stringify({ datasetId, question, followUp: true, messageKey, metricsRead: getMetricsRead() });
+  const message = JSON.stringify({ datasetId, question, applicationId: activeId, followUp: true, messageKey, metricsRead: getMetricsRead() });
   const rows = await request('Sending your follow-up', sessions + '/' + sessionId + '/messages', signal, { message });
   if (rows.length !== 1 || !validId(rows[0].messageId)) {
     throw new Error('Cribl did not confirm your message. Check this session before resending.');
@@ -399,10 +401,15 @@ function conversation(snapshot: Record<string, unknown>, sent?: string): {
         if (!groups.length) {
           if (sent && message !== sent) throw new Error('Could not verify that this session matches the submitted question.');
           dataset = questionScope(message).dataset;
+          const original = parseJson(message);
+          if ((record(original) ? original.applicationId : undefined) !== activeId ||
+              (activeId && dataset !== getCurrentDataset())) {
+            throw Error('This session belongs to another application. Switch applications before opening it.');
+          }
           groups.push({ message, entries: [], done: false });
         } else {
           if (!record(follow) || follow.followUp !== true || !validId(follow.messageKey) || keys.has(follow.messageKey) ||
-              !dataset || follow.datasetId !== dataset || !text(follow.question) || follow.question.length > questionLimit) {
+              !dataset || follow.datasetId !== dataset || follow.applicationId !== activeId || !text(follow.question) || follow.question.length > questionLimit) {
             throw new Error('Could not verify multiple questions against the original dataset.');
           }
           if (pendingId) historyOnly = 'A new question overlaps an unresolved tool decision.';

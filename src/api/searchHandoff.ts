@@ -1,3 +1,4 @@
+import { scope } from './applicationScope.js';
 import { listProvisioned, savedSearchBody, savedSearchesPath, type HttpClient } from '@criblio/app-utils/provisioner';
 import { notificationsPath, savedSearchNotificationId } from '@criblio/app-utils/notifications';
 import { version } from '../../package.json';
@@ -46,7 +47,7 @@ export async function reviewHandoff({ http, endpoint }: Options, id: string): Pr
   const plan = getHandoffPlan(endpoint === '/a/apm/endpoints/searchHandoff');
   const want = plan.find(row => row.id === id);
   if (!want) throw Error('This search is outside the migration plan.');
-  const inventory = await listProvisioned(http, 'criblapm__', { requireComplete: true }) as SearchRow[];
+  const inventory = await listProvisioned(http, scope.searchPrefix, { requireComplete: true }) as SearchRow[];
   const current = inventory.find(row => row.id === id);
   if (!current) throw Error('Search missing or hidden. Review provisioning before continuing.');
   const info = await http.post(endpoint, { id, action: 'inspect', version }) as {

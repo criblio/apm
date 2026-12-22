@@ -1,3 +1,4 @@
+import { activeId } from '../api/applicationScope';
 import { derivedName } from '../api/eventDataset.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -186,6 +187,7 @@ export default function MetricsPage() {
   return <div className={s.page}>
     <div className={s.row}>
       <h1>Metrics</h1>
+      {activeId && <p>Showing this application’s derived metrics and dataset. Shared engine metrics have no application mapping.</p>}
       <div className={s.row}>
         <TimeRangePicker value={range} onChange={setRange} />
         <Button size="sm" variant="secondary" onClick={retry}>Refresh now</Button>

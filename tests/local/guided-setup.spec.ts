@@ -10,7 +10,15 @@ const span = {
 };
 const child = { ...span, span_id: 'b'.repeat(16), parent_span_id: span.span_id, service_name: 'inventory',
   name: 'check stock', kind: 'SPAN_KIND_SERVER', start_time_unix_nano: '1790000000005000000', end_time_unix_nano: '1790000000010000000' };
-async function setup(page: Page, installed = false, storageReady = installed) {
+const secondary = { id: 'app-' + '3'.repeat(32), dataset: 'orders', name: 'Orders', kind: 'dataset', monitoring: true };
+const secondaryPath = '/applications/' + secondary.id + '/monitor';
+const eventId = 'apm_events_a' + secondary.id.slice(4);
+async function setup(page: Page, installed = false, storageReady = installed, additional = false) {
+  if (additional) await page.route('**/applications/**', async route => {
+    if (!route.request().isNavigationRequest()) return route.fallback();
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace('<head>', '<head><base href="/">') });
+  });
   const now = 1790000012000;
   await page.clock.setFixedTime(new Date(now));
   await page.addInitScript(() => {
@@ -66,6 +74,16 @@ async function setup(page: Page, installed = false, storageReady = installed) {
       return route.fulfill({ body: [JSON.stringify({ isFinished: true }), ...rows.map(r => JSON.stringify(r))].join('\n') + '\n' });
     }
     if (request.method() !== 'GET') writes.push(request.method() + ' ' + path);
+    if (additional) {
+      if (path.endsWith('/kvstore/applications/registry')) return route.fulfill({ json: { version: 2, applications: [secondary] } });
+      if (path.endsWith('/kvstore/settings/app')) return route.fulfill({ json: { dataset: 'warehouse', eventDataset: 'apm_events' } });
+      if (path.endsWith('/kvstore/applications/' + secondary.id + '/settings')) {
+        if (request.method() === 'PUT') Object.assign(settings, request.postDataJSON());
+        return route.fulfill({ json: settings });
+      }
+      if (path.endsWith('/datasets/' + eventId)) return list([{ id: eventId, engine: 'test', type: 'cribl_search',
+        provider: 'local', retentionPeriod: 30, description: 'Cribl APM - alert, incident and deployment history' }]);
+    }
     if (path.endsWith('/kvstore/applications/registry')) return route.fulfill({ status: 404, json: { message: 'Key not found' } });
     if (path.endsWith('/kvstore/settings/app')) {
       if (request.method() === 'PUT') Object.assign(settings, request.postDataJSON());
@@ -93,7 +111,7 @@ async function setup(page: Page, installed = false, storageReady = installed) {
     if (path.includes('/datasets/')) return list([{ id: path.split('/').at(-1), type: 'cribl_lake' }]);
     return list([]);
   });
-  await page.goto(installed ? '/configuration' : '/setup');
+  await page.goto(additional ? secondaryPath + '/setup' : installed ? '/configuration' : '/setup');
   if (storageReady) await expect(page.getByRole('heading', { name: 'Review the workload' }).locator('..')).toContainText('6,486');
   else await expect(page.getByRole('button', { name: 'Continue to event storage' })).toBeVisible();
   return { state, jobs, writes, plan, settings };
@@ -565,8 +583,8 @@ test('a partial install shows the failed ID and never reports success or replays
   expect(writes).toHaveLength(30);
 });
 
-async function existingWorkspace(page: Page) {
-  const fixture = await setup(page, true);
+async function existingWorkspace(page: Page, existing?: Awaited<ReturnType<typeof setup>>) {
+  const fixture = existing ?? await setup(page, true);
   const { plan, writes } = fixture;
   const state = { binding: false, denied: false, oldReads: 0 };
   let created: { id: string } | undefined;
@@ -594,7 +612,7 @@ async function existingWorkspace(page: Page) {
       return list([created]);
     }
     if (path.endsWith('/engines/test')) return list([{ id: 'test', effectiveStatus: 'ready', metricsDatasetId: 'metrics' }]);
-    if (path.includes('/datasets/apm_events_r')) {
+    if (path.includes('/datasets/apm_events_r') || (path.includes('/datasets/apm_events_a') && id !== eventId)) {
       if (created?.id === id) return list([created]);
       return route.fulfill({ status: 404, json: { status: 'error', message: "Item '" + id + "' not found" } });
     }
@@ -732,4 +750,86 @@ test('a denied deletion stops the reset without changing shared settings or retr
   await expect(page.locator('#dataset').getByRole('alert')).toContainText('Could not confirm removal of criblapm__home_alerts');
   expect(writes).toHaveLength(2);
   expect(settings).toEqual({ dataset: 'warehouse', eventDataset: 'apm_events' });
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test('additional monitoring isolates settings, schedules and telemetry in ' + theme, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    const { writes, plan, jobs, settings } = await setup(page, false, false, true);
+    await page.evaluate(theme => window.postMessage({ type: 'CRIBL_APP_LAYOUT', theme }, location.origin), theme);
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe(theme);
+    await expect(page.locator('#dataset-input')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Continue to event storage' }).press('Enter');
+    await page.getByRole('button', { name: 'Set up event storage' }).press('Enter');
+    await expect(page.getByRole('region', { name: 'APM event storage' })).toContainText(eventId);
+    expect(writes).toEqual([]);
+    await page.getByRole('button', { name: 'Use existing dataset' }).press('Enter');
+    await expect(page.locator('#workload-heading')).toBeFocused();
+    expect(settings).toMatchObject({ dataset: 'orders', eventDataset: eventId });
+    await expect(page.getByRole('heading', { name: 'Review the workload' }).locator('..')).toContainText('5,334');
+    if (process.env.APM_GUIDE_SHOTS) await page.screenshot({ path: process.env.APM_GUIDE_SHOTS + '/monitor-' + theme + '.png' });
+    await page.getByRole('button', { name: 'Preview plan' }).press('Enter');
+    await page.getByRole('button', { name: 'Create 26 searches' }).press('Enter');
+    await expect(page.locator('#metrics-heading')).toBeFocused();
+    expect(plan).toHaveLength(26);
+    expect(plan.every(p => p.id.startsWith('apm_' + secondary.id.slice(4) + '__'))).toBe(true);
+    const queries = plan.map(p => p.query).join('\n');
+    expect(queries).toContain('dataset="orders"');
+    expect(queries).toContain('to search "' + eventId + '"');
+    expect(queries).not.toMatch(/criblapm__|warehouse/);
+    expect(jobs.every(job => job.query.includes('_a' + secondary.id.slice(4)))).toBe(true);
+    expect(writes).toEqual(['PUT /api/v1/kvstore/applications/' + secondary.id + '/settings',
+      ...Array(26).fill('POST /api/v1/m/default_search/search/saved')]);
+    await page.goto(secondaryPath + '/configuration');
+    await expect(page.getByRole('heading', { name: 'Scheduled results' })).toBeVisible();
+    await expect(page.locator('#ownership, #setup-status')).toHaveCount(0);
+    expect(await page.pageErrors()).toEqual([]);
+  });
+}
+
+test('reset one monitored application, preserve its neighbors and expire old links', async ({ page }) => {
+  const fixture = await setup(page, false, false, true);
+  const { plan, writes, settings } = fixture;
+  await page.getByRole('button', { name: 'Continue to event storage' }).click();
+  await page.getByRole('button', { name: 'Set up event storage' }).click();
+  await page.getByRole('button', { name: 'Use existing dataset' }).click();
+  await page.getByRole('button', { name: 'Preview plan' }).click();
+  await page.getByRole('button', { name: 'Create 26 searches' }).click();
+  await expect(page.locator('#metrics-heading')).toBeFocused();
+  writes.length = 0;
+  const { state } = await existingWorkspace(page, fixture);
+  const other = { ...secondary, id: 'app-' + '4'.repeat(32), dataset: 'shipping', name: 'Shipping' };
+  let registry = { version: 2, applications: [secondary, other] };
+  await page.route('**/kvstore/applications/registry', async route => {
+    if (route.request().method() === 'PUT') {
+      writes.push('PUT registry');
+      registry = route.request().postDataJSON();
+    }
+    return route.fulfill({ json: registry });
+  });
+  await page.goto(secondaryPath + '/configuration');
+  await page.locator('#dataset-input').fill('new_lake');
+  const review = page.getByRole('button', { name: 'Review changes' });
+  state.binding = true;
+  await review.click();
+  await expect(page.getByText(/Check Notifications in Search/)).toBeVisible();
+  state.binding = false;
+  await review.click();
+  await expect(page.getByLabel('Searches to delete').getByRole('listitem')).toHaveCount(26);
+  expect(writes).toEqual([]);
+  const previous = plan.map(row => row.id);
+  await page.getByRole('button', { name: 'Start over with new_lake' }).click();
+  const next = page.getByRole('link', { name: 'Continue setup' });
+  await expect(next).toBeVisible();
+  const changed = registry.applications.find(row => row.dataset === 'new_lake')!;
+  expect(changed.name).toBe(secondary.name);
+  expect(changed.id).not.toBe(secondary.id);
+  expect(registry.applications).toContainEqual(other);
+  expect(settings).toEqual({ dataset: 'orders', eventDataset: eventId });
+  expect(writes[0]).toBe('CREATE apm_events_a' + changed.id.slice(4));
+  expect(writes.slice(1, -1).sort()).toEqual(previous.map(id => 'DELETE ' + id).sort());
+  expect(writes.at(-1)).toBe('PUT registry');
+  await expect(next).toHaveAttribute('href', new URL('/applications/' + changed.id + '/monitor/setup', page.url()).href);
+  await page.reload();
+  await expect(page.getByText(/Could not verify this application/)).toBeVisible();
 });

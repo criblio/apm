@@ -1,5 +1,6 @@
 import { createStore, getCurrentDataset } from '@criblio/app-utils/backend-state';
 import { kqlDatasetId } from './kqlSafety.js';
+import { scope } from './applicationScope.js';
 
 export const DEFAULT_EVENT_DATASET = 'apm_events';
 
@@ -11,11 +12,19 @@ export function newEventDataset() {
 }
 
 export function derivedSuffix() {
+  if (scope.suffix) return scope.suffix;
   return /^apm_events(_r[a-f0-9]{16})$/.exec(eventDatasetStore.get() ?? '')?.[1] ?? '';
 }
 
 export function derivedName(name: string) {
   return name + derivedSuffix();
+}
+
+// Workspace-native series have no binding to an additional application.
+// Only the primary keeps the legacy workspace catalog.
+export function metricInScope(name: string) {
+  if (!name.startsWith('criblapm_')) return !scope.suffix;
+  return name === derivedName(name.replace(/_(?:r[0-9a-f]{16}|a[0-9a-f]{32})$/, ''));
 }
 
 // Absence means a pre-split installation. Preserve its exact queries until
@@ -31,5 +40,5 @@ export function eventDatasetSetting(value: unknown): string | undefined {
 }
 
 export function getEventDataset(): string {
-  return eventDatasetStore.get() ?? kqlDatasetId(getCurrentDataset());
+  return eventDatasetStore.get() ?? scope.events ?? kqlDatasetId(getCurrentDataset());
 }

@@ -1,3 +1,4 @@
+import { metricInScope } from './eventDataset';
 import { PROM_METRIC_RE, parseMetricType, promAggQuery, promSelector } from './metricExplorer';
 import { sessionGroups } from './telemetry';
 /**
@@ -1174,7 +1175,7 @@ export async function listMetrics(
   }
   if (native.status === 'fulfilled') {
     for (const { name, type } of native.value) {
-      if (name) metrics.set(name, { name, samples: 0, services: 0, type: parseMetricType(type) });
+      if (name && metricInScope(name)) metrics.set(name, { name, samples: 0, services: 0, type: parseMetricType(type) });
     }
   }
   if (metrics.size) return [...metrics.values()];
@@ -1201,7 +1202,7 @@ export async function getServiceMetricLatest(
   latest = 'now',
 ): Promise<number | undefined> {
   if (!service || !metric) return undefined;
-  if (PROM_METRIC_RE.test(metric)) {
+  if (metricInScope(metric) && PROM_METRIC_RE.test(metric)) {
     try {
       const metadata = await listCriblMetricMetadata(metric);
       const type = parseMetricType(metadata.find((item) => item.name === metric)?.type ?? '');
@@ -1244,7 +1245,7 @@ export async function getServiceMetricDelta(
   latest = 'now',
 ): Promise<number> {
   if (!service || !metric) return 0;
-  if (PROM_METRIC_RE.test(metric)) {
+  if (metricInScope(metric) && PROM_METRIC_RE.test(metric)) {
     try {
       const samples = await queryCriblMetricsInstant(
         `sum(increase(${promSelector(metric, service)}[${promWindow(earliest, latest)}]))`,
@@ -1282,7 +1283,7 @@ export async function getServiceMetricsBatch(
   if (!service || metrics.length === 0) return out;
   const metadata = await listCriblMetricMetadata().catch(() => []);
   const types = new Map(metadata.map(item => [item.name, parseMetricType(item.type)]));
-  const native = metrics.filter(name => PROM_METRIC_RE.test(name) && types.has(name));
+  const native = metrics.filter(name => metricInScope(name) && PROM_METRIC_RE.test(name) && types.has(name));
   const legacy = metrics.filter(name => !native.includes(name));
   const [prom, lake] = await Promise.allSettled([
     runWithLimit(native, SEARCH_FANOUT_LIMIT, async metric => {
@@ -1336,7 +1337,7 @@ export async function getServiceMetricSeries(
   latest = 'now',
 ): Promise<Array<{ t: number; v: number }>> {
   if (!service || !metric) return [];
-  if (PROM_METRIC_RE.test(metric)) {
+  if (metricInScope(metric) && PROM_METRIC_RE.test(metric)) {
     try {
       const metadata = await listCriblMetricMetadata(metric);
       const type = parseMetricType(metadata.find((item) => item.name === metric)?.type ?? '');
@@ -1376,6 +1377,7 @@ export async function getMetricSeries(
 ): Promise<MetricSeries> {
   const { nativeType, serviceLabel, signal } = options;
   if (nativeType) {
+    if (!metricInScope(params.metric)) throw Error('Choose a metric from this application.');
     const query = promAggQuery(params, nativeType, serviceLabel);
     if (!query) throw new Error('Invalid Cribl Metrics query. Check the metric and label names.');
     const series = await queryCriblMetricsRange(query, { earliest, latest, step: params.binSeconds, signal });

@@ -1,3 +1,4 @@
+import { scheduledId } from './applicationScope.js';
 import { groupedLatency } from './latencySchedules';
 import { sources } from './decisionInputs';
 import type { SearchRow } from './handoffPlan';
@@ -29,13 +30,13 @@ export function workload({ plan, backend }: Pick<Preview, 'plan' | 'backend'>) {
 }
 
 const stages: Record<string, string> = {
-  criblapm__home_service_summary: 'Service summary',
-  criblapm__svc_operations: 'Operations',
+  [scheduledId('home_service_summary')]: 'Service summary',
+  [scheduledId('svc_operations')]: 'Operations',
   [sources.edges]: 'Dependencies',
   [sources.alerts]: 'Alert results',
   [sources.attachments]: 'Incident grouping',
   [sources.members]: 'Incident state',
-  criblapm__incidents_export: 'Incident lookup',
+  [scheduledId('incidents_export')]: 'Incident lookup',
 };
 
 // History is bounded and subject to visibility. Absence is inconclusive.
@@ -45,7 +46,7 @@ export function runChecks({ plan, actions }: Pick<Preview, 'plan' | 'actions'>, 
   return plan.filter(row => row.schedule.enabled && (stages[row.id] || row.query.includes('| export to metrics'))).map(row => {
     const label = stages[row.id] ?? (groupedLatency(row)
       ? 'Metrics · ' + (row.id.includes('_op_') ? 'operation' : 'service') + ' latency p50, p95, p99'
-      : row.id.replace('criblapm__metric_', 'Metrics · ').replaceAll('_', ' '));
+      : row.id.replace(scheduledId('metric_'), 'Metrics · ').replaceAll('_', ' '));
     const runs = jobs.filter(job => job.id.startsWith(row.id + '.'));
     const job = runs[0]; // recentScheduledJobs checks newest-first ordering
     const starts = scheduleStartsPerDay(row.schedule);

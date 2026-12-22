@@ -1,3 +1,4 @@
+import { scheduledId, scope } from './applicationScope.js';
 import { derivedName } from './eventDataset.js';
 /**
  * Declarative inventory of every scheduled Cribl Saved Search that
@@ -60,7 +61,7 @@ export type { ProvisionedSearch };
 /** Stable prefix for every app-managed saved search ID. Used by
  * the provisioner to find and reconcile rows without stomping
  * user-created searches. */
-export const CRIBLAPM_PREFIX = 'criblapm__';
+export const CRIBLAPM_PREFIX = scope.searchPrefix;
 
 /** Name of the workspace lookup the op-baseline search writes to.
  * The live anomaly detector joins against this via
@@ -234,7 +235,7 @@ function attrCatalogExportQuery(): string {
   return `print svc="__sentinel__", attr_name="__sentinel__", n_spans_with_key=tolong(0)
     | union (
         dataset="$vt_results"
-        | where jobName == "criblapm__attr_catalog"
+        | where jobName == "${scheduledId('attr_catalog')}"
         | project svc, attr_name, n_spans_with_key
       )
     | export mode=overwrite
@@ -282,10 +283,10 @@ function incidentsExportQuery(): string {
   return `print incident_id="__init__", svc="__init__", status="closed", severity="sev4", root_service="__init__", opened_at=tolong(0), last_fire_at=tolong(0), title="__init__"
     | union (
         dataset="$vt_results"
-        | where jobName == "criblapm__incidents_state"
+        | where jobName == "${scheduledId('incidents_state')}"
         | join kind=inner (
             dataset="$vt_results"
-            | where jobName == "criblapm__incidents_state"
+            | where jobName == "${scheduledId('incidents_state')}"
             | summarize jobId=max(tostring(jobId))
           ) on jobId
         | where tostring(status) != "closed"
@@ -361,7 +362,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
   const plan: ProvisionedSearch[] = [
     // ── Home panel caches ───────────────────────────────────
     {
-      id: 'criblapm__home_service_summary',
+      id: scheduledId('home_service_summary'),
       name: 'Cribl APM - home service summary',
       description:
         'Cribl APM: per-service rate / errors / p50 / p95 / p99 for the Home catalog. Read via $vt_results.',
@@ -372,7 +373,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       schedule: { ...panelCadence },
     },
     {
-      id: 'criblapm__home_service_time_series',
+      id: scheduledId('home_service_time_series'),
       name: 'Cribl APM - home service time series',
       description:
         'Cribl APM: per-service request/error/p95 buckets for Home sparklines (60s bins). Read via $vt_results.',
@@ -383,7 +384,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       schedule: { ...panelCadence },
     },
     {
-      id: 'criblapm__home_slow_traces',
+      id: scheduledId('home_slow_traces'),
       name: 'Cribl APM - home slow trace classes',
       description:
         'Cribl APM: raw slow-trace rows (root svc/op + trace duration) for the Slowest Trace Classes panel. Read via $vt_results.',
@@ -394,7 +395,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       schedule: { ...panelCadence },
     },
     {
-      id: 'criblapm__home_error_spans',
+      id: scheduledId('home_error_spans'),
       name: 'Cribl APM - home error spans',
       description:
         'Cribl APM: recent error spans for the Home Error Classes panel. Read via $vt_results.',
@@ -405,7 +406,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       schedule: { ...panelCadence },
     },
     {
-      id: 'criblapm__error_propagation',
+      id: scheduledId('error_propagation'),
       name: 'Cribl APM - error propagation rollup',
       description:
         'Cribl APM: per-(trace_id, parent_span_id) rollup of error-status spans with a non-empty parent. Used by errorClassificationJoins (via opts.cachedPropagation = true) to skip the 3rd full-dataset scan that the inline path requires. Output stays in $vt_results, read by UI callers of rawRecentErrorSpans / serviceSummary. See HEURISTICS.md §"Error propagation detection".',
@@ -423,7 +424,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     // so that the exact committed rows also populate $vt_results for the
     // UI. No same-cron consumer can race a mutable state lookup.
     {
-      id: 'criblapm__home_alerts_prev',
+      id: scheduledId('home_alerts_prev'),
       name: 'Cribl APM - previous window summary',
       description:
         'Cribl APM: 15-minute service summary ending an hour ago. Exports to the criblapm_alert_prev lookup so the alert evaluator can compare current vs previous without a pivot.',
@@ -436,7 +437,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       schedule: { ...panelCadence },
     },
     {
-      id: 'criblapm__home_alerts',
+      id: scheduledId('home_alerts'),
       name: 'Cribl APM - alert evaluator',
       description:
         'Cribl APM: computes health and debounce state from the latest immutable evaluator event, exports a versioned snapshot to the dataset, and retains that exact commit in $vt_results via export tee=true to search.',
@@ -452,7 +453,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     },
     decisionInputs,
     {
-      id: 'criblapm__alert_history',
+      id: scheduledId('alert_history'),
       name: 'Cribl APM - alert history rollup',
       description:
         'Cribl APM: -7d rollup of alert firing/resolved transitions (the "Alert incidents" timeline). Read via $vt_results by the Alerts page instead of a live 24h search on every load; transitions are sparse curated events, so the wide window is cheap. See ROADMAP P4.5.',
@@ -469,7 +470,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     // in queries.ts and docs/research/server-investigations/
     // incidents-and-lifecycle.md.
     {
-      id: 'criblapm__incident_grouper',
+      id: scheduledId('incident_grouper'),
       name: 'Cribl APM - incident grouper',
       description:
         'Cribl APM: groups firing alert transitions into incidents (attach via the criblapm_incidents lookup + dependency-graph adjacency, else open a new time-binned incident) and appends opened/attached incident events to the dataset. Deterministic event ids + leftanti dedup make re-runs no-ops. Runs 3 min after the panels so the evaluator commit is visible.',
@@ -485,7 +486,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       },
     },
     {
-      id: 'criblapm__incidents_state',
+      id: scheduledId('incidents_state'),
       name: 'Cribl APM - incidents state fold',
       description:
         'Cribl APM: incrementally folds incident events into the current read model — one row per (incident_id, svc) with derived status/severity (human events win). Merges its own previous $vt_results output with a -1h event delta (high-water dedup) instead of replaying history, keeping every dataset scan short. Read via $vt_results by the Incidents list; the companion export search copies non-closed rows into the criblapm_incidents lookup.',
@@ -501,7 +502,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       },
     },
     {
-      id: 'criblapm__incidents_export',
+      id: scheduledId('incidents_export'),
       name: 'Cribl APM - incidents lookup export',
       description:
         'Cribl APM: copies the latest incidents state-fold run from $vt_results into the criblapm_incidents lookup (non-closed rows only) so the grouper can attach follow-on fires. Split from the fold because a search cannot both leave rows in $vt_results and export them.',
@@ -513,7 +514,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     },
     // ── System Architecture panel caches ────────────────────
     {
-      id: 'criblapm__sysarch_dependencies',
+      id: scheduledId('sysarch_dependencies'),
       name: 'Cribl APM - system architecture RPC dependencies',
       description:
         'Cribl APM: service→service RPC edges via parent_span_id self-join. Read via $vt_results.',
@@ -524,7 +525,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       schedule: { ...panelCadence },
     },
     {
-      id: 'criblapm__sysarch_messaging_deps',
+      id: scheduledId('sysarch_messaging_deps'),
       name: 'Cribl APM - system architecture messaging dependencies',
       description:
         'Cribl APM: kafka / messaging edges aggregated by (service, topic, operation). Read via $vt_results.',
@@ -536,7 +537,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     },
     // ── Service Detail panel cache ──────────────────────────
     {
-      id: 'criblapm__svc_operations',
+      id: scheduledId('svc_operations'),
       name: 'Cribl APM - per-service top operations',
       description:
         'Cribl APM: per-(service, operation) request/error/percentile rollup for the ServiceDetail Top Operations table. Read via $vt_results, client-filtered to the viewed service.',
@@ -548,7 +549,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     },
     // ── Metric catalog ──────────────────────────────────────
     {
-      id: 'criblapm__metric_catalog',
+      id: scheduledId('metric_catalog'),
       name: 'Cribl APM - metric name catalog',
       description:
         'Cribl APM: pre-computed metric name catalog with sample counts and service coverage. Reads the _metric field on each generic_metrics record and summarizes by name. Read via $vt_results by the Metrics page picker. Hourly cadence — metric names rarely appear/disappear within an hour.',
@@ -561,7 +562,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     },
     // ── Op baseline lookup ──────────────────────────────────
     {
-      id: 'criblapm__op_baselines',
+      id: scheduledId('op_baselines'),
       name: 'Cribl APM - per-op 24h latency baselines',
       description:
         'Cribl APM: rolling 24h per-(service, operation) p50/p95/p99 baseline, materialized as the criblapm_op_baselines lookup for the anomaly detector. Every 6h — baselines move slowly, and this is the second-heaviest search in the pack (~43s p50).',
@@ -574,7 +575,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     },
     // ── Trace originator classification ─────────────────────
     {
-      id: 'criblapm__trace_originators',
+      id: scheduledId('trace_originators'),
       name: 'Cribl APM - trace originator classification',
       description:
         'Cribl APM: classifies each captured trace-root service as user-origin (real or synthetic user) or service-origin (cron, queue consumer) by kind, user-agent, synthetic request hints, sessions and protocol attributes. Output goes to the criblapm_trace_originators lookup, joined by the error filter at query time. See docs/research/error-filter-design.md. Runs hourly.',
@@ -594,10 +595,10 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     // minutes later, reads $vt_results and writes the lookup with
     // no mv-expand in the export pipeline.
     {
-      id: 'criblapm__attr_catalog',
+      id: scheduledId('attr_catalog'),
       name: 'Cribl APM - attribute name catalog compute',
       description:
-        'Cribl APM: enumerates the attribute names observed on spans per service via bag_keys + mv-expand on a recent sample. Result lands in $vt_results; companion criblapm__attr_catalog_export writes the lookup.',
+        `Cribl APM: enumerates the attribute names observed on spans per service via bag_keys + mv-expand on a recent sample. Result lands in $vt_results; companion ${scheduledId('attr_catalog_export')} writes the lookup.`,
       query: attrCatalogComputeQuery(),
       earliest: '-5m',
       latest: 'now',
@@ -607,10 +608,10 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       schedule: { ...hourly },
     },
     {
-      id: 'criblapm__attr_catalog_export',
+      id: scheduledId('attr_catalog_export'),
       name: 'Cribl APM - attribute name catalog export',
       description:
-        'Cribl APM: reads the latest criblapm__attr_catalog run from $vt_results and writes the criblapm_attr_catalog lookup. Split from the compute step to work around the mv-expand → export-to-lookup planner bug.',
+        `Cribl APM: reads the latest ${scheduledId('attr_catalog')} run from $vt_results and writes the criblapm_attr_catalog lookup. Split from the compute step to work around the mv-expand → export-to-lookup planner bug.`,
       query: attrCatalogExportQuery(),
       earliest: '-10m',
       latest: 'now',
@@ -629,7 +630,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     // becomes correlatable within at most 30 minutes — fast enough
     // for the "what changed?" RCA question without taxing workers.
     {
-      id: 'criblapm__deploy_events',
+      id: scheduledId('deploy_events'),
       name: 'Cribl APM - deploy change correlation events',
       description:
         'Cribl APM: detects new (service.name, service.version) tuples in the last hour and emits criblapm_deploy events via `export to search` so the deploy history is searchable from the dataset. Read by Investigator context and (eventually) Service Detail RED-chart markers.',
@@ -649,7 +650,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     // aggregation is over completed days and is immutable once the
     // day has passed.
     {
-      id: 'criblapm__noise_budget',
+      id: scheduledId('noise_budget'),
       name: 'Cribl APM - alert noise budget',
       description:
         'Cribl APM: counts alert-firing events per (service, day) over the last 7 days, separating persistent fires (real problems) from noisy fires (over-sensitive thresholds). Read by the eval harness as the acceptance metric for threshold changes (P1.1). Output in $vt_results; runs daily at 00:35 UTC.',
@@ -661,7 +662,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     },
     // ── 6-day per-service error-rate history (drift) ─────────
     {
-      id: 'criblapm__error_rate_history',
+      id: scheduledId('error_rate_history'),
       name: 'Cribl APM - 6-day per-service error-rate history',
       description:
         'Cribl APM: per-service error-rate snapshot for yesterday + 5 prior days, pivoted one row per service (d1..d6 columns). Read by the Investigator playbook (leak signature, ingredient #1) to compute multi-day slope in ONE cheap lookup query. Runs ONCE per day at 00:30 UTC — completed-day rows are immutable, so hourly recompute was wasted work (was 134s/hr; now 134s/day).',
@@ -684,7 +685,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
   if (metricsEmit) {
     plan.push(
       {
-        id: 'criblapm__metric_requests',
+        id: scheduledId('metric_requests'),
         name: 'Cribl APM - request and error metric emitter',
         description:
           'Cribl APM: emits criblapm_requests_total (per-minute DELTA counter, labels svc + outcome∈{ok,error}) to the fast metrics store via `export to metrics`. Read totals with sum_over_time — NOT rate() (delta storage). Minute-aligned non-overlapping window (store is not idempotent).',
@@ -701,7 +702,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       // unread, so it's dropped. Same for the edge/messaging duration
       // histograms further down.
       {
-        id: 'criblapm__metric_edge_calls',
+        id: scheduledId('metric_edge_calls'),
         name: 'Cribl APM - RPC edge call metric emitter',
         description:
           'Cribl APM: emits criblapm_edge_calls_total (counter, labels parent + child + outcome) via the parent_span_id self-join. Drives the System Architecture graph. Heaviest emitter (self-join) but incremental-window only.',
@@ -712,7 +713,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
         schedule: { ...panelCadence },
       },
       {
-        id: 'criblapm__metric_edge_lat_p95',
+        id: scheduledId('metric_edge_lat_p95'),
         name: 'Cribl APM - RPC edge latency p95 gauge emitter',
         description:
           'Cribl APM: emits criblapm_edge_latency_ms (gauge, labels parent + child + quantile="p95") = percentile(dur_ms, 95) per edge per minute. Replaces the edge-duration histogram read.',
@@ -723,7 +724,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
         schedule: { ...panelCadence },
       },
       {
-        id: 'criblapm__metric_messaging',
+        id: scheduledId('metric_messaging'),
         name: 'Cribl APM - messaging edge metric emitter',
         description:
           'Cribl APM: emits criblapm_messaging_total (counter, labels svc + dest + op + system + outcome) for kafka/messaging edges. Read side pairs producer/consumer per topic.',
@@ -734,7 +735,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
         schedule: { ...panelCadence },
       },
       {
-        id: 'criblapm__metric_msg_lat_p95',
+        id: scheduledId('metric_msg_lat_p95'),
         name: 'Cribl APM - messaging latency p95 gauge emitter',
         description:
           'Cribl APM: emits criblapm_msg_latency_ms (gauge, labels svc + dest + op + system + quantile="p95") = percentile(dur_ms, 95) per messaging edge per minute. Replaces the messaging-duration histogram read.',
@@ -745,7 +746,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
         schedule: { ...panelCadence },
       },
       {
-        id: 'criblapm__metric_status_class',
+        id: scheduledId('metric_status_class'),
         name: 'Cribl APM - HTTP and gRPC status-class metric emitter',
         description:
           'Cribl APM: emits criblapm_status_class_total (counter, labels svc + status_class∈{ok,4xx,500,502,503,504,other_5xx,grpc_err}) for the Service Detail Status mix chart. Read with sum_over_time (delta storage).',
@@ -767,7 +768,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     for (const byOperation of [false, true]) {
       const family = byOperation ? 'operation' : 'request';
       plan.push({
-        id: byOperation ? 'criblapm__metric_op_lat_p95' : 'criblapm__metric_req_lat_p95',
+        id: byOperation ? scheduledId('metric_op_lat_p95') : scheduledId('metric_req_lat_p95'),
         name: `Cribl APM - ${family} latency percentile gauges`,
         description: `Cribl APM: emits ${derivedName(byOperation ? METRIC_OP_LATENCY_MS : METRIC_REQUEST_LATENCY_MS)} for p50, p95 and p99 per minute from one entry-span aggregation.`,
         query: Q.metricLatencyPercentileExport('all', { byOperation }),
@@ -790,7 +791,7 @@ export function splitLatencySchedules(metricsEmit = getMetricsEmit()): Provision
   const panelCadence = { enabled: true, cronSchedule: getSearchCadenceCron(), tz: 'UTC', keepLastN: 2 } as const;
   for (const { q, label } of LATENCY_QUANTILES) {
     plan.push({
-      id: `criblapm__metric_req_lat_${label}`,
+      id: scheduledId('metric_req_lat_' + label),
       name: `Cribl APM - request latency ${label} gauge emitter`,
       description:
         `Cribl APM: emits ${derivedName(METRIC_REQUEST_LATENCY_MS)} (gauge, labels svc + quantile="${label}") = percentile(dur_ms, ${q}) of entry spans per svc per minute. Read as a gauge (fast + accurate) instead of histogram_quantile.`,
@@ -801,7 +802,7 @@ export function splitLatencySchedules(metricsEmit = getMetricsEmit()): Provision
       schedule: { ...panelCadence },
     });
     plan.push({
-      id: `criblapm__metric_op_lat_${label}`,
+      id: scheduledId('metric_op_lat_' + label),
       name: `Cribl APM - operation latency ${label} gauge emitter`,
       description:
         `Cribl APM: emits ${derivedName(METRIC_OP_LATENCY_MS)} (gauge, labels svc + operation + quantile="${label}") = percentile(dur_ms, ${q}) per (svc, operation) per minute. Powers the Top Operations table.`,
@@ -821,10 +822,10 @@ export function getMetricEmitters(): BackfillEmitter[] {
   // Duration histograms are no longer emitted/read — RED latency comes from
   // the precomputed percentile gauges below.
   return [
-    { id: 'criblapm__metric_requests', metricName: derivedName(METRIC_REQUESTS_TOTAL), kind: 'counter', query: Q.metricRequestsExport() },
-    { id: 'criblapm__metric_edge_calls', metricName: derivedName(METRIC_EDGE_CALLS_TOTAL), kind: 'counter', query: Q.metricEdgeCallsExport() },
-    { id: 'criblapm__metric_messaging', metricName: derivedName(METRIC_MESSAGING_TOTAL), kind: 'counter', query: Q.metricMessagingExport() },
-    { id: 'criblapm__metric_status_class', metricName: derivedName(METRIC_STATUS_CLASS_TOTAL), kind: 'counter', query: Q.metricStatusClassExport() },
+    { id: scheduledId('metric_requests'), metricName: derivedName(METRIC_REQUESTS_TOTAL), kind: 'counter', query: Q.metricRequestsExport() },
+    { id: scheduledId('metric_edge_calls'), metricName: derivedName(METRIC_EDGE_CALLS_TOTAL), kind: 'counter', query: Q.metricEdgeCallsExport() },
+    { id: scheduledId('metric_messaging'), metricName: derivedName(METRIC_MESSAGING_TOTAL), kind: 'counter', query: Q.metricMessagingExport() },
+    { id: scheduledId('metric_status_class'), metricName: derivedName(METRIC_STATUS_CLASS_TOTAL), kind: 'counter', query: Q.metricStatusClassExport() },
     // Latency-percentile gauges: aggregated (percentile-per-minute) emit, so
     // they backfill like counters (big windows) and probe with `count`, not
     // `histogram_quantile`. Each quantile is its own export AND its own
@@ -833,10 +834,10 @@ export function getMetricEmitters(): BackfillEmitter[] {
     // as covering an empty p99. `coverageLabels` probes this emitter's
     // quantile alone: `count(metric{quantile="pN"})`.
     ...LATENCY_QUANTILES.flatMap(({ q, label }) => [
-      { id: `criblapm__metric_req_lat_${label}`, metricName: derivedName(METRIC_REQUEST_LATENCY_MS), coverageLabels: { quantile: label }, kind: 'counter' as const, query: Q.metricLatencyPercentileExport(q) },
-      { id: `criblapm__metric_op_lat_${label}`, metricName: derivedName(METRIC_OP_LATENCY_MS), coverageLabels: { quantile: label }, kind: 'counter' as const, query: Q.metricLatencyPercentileExport(q, { byOperation: true }) },
+      { id: scheduledId('metric_req_lat_' + label), metricName: derivedName(METRIC_REQUEST_LATENCY_MS), coverageLabels: { quantile: label }, kind: 'counter' as const, query: Q.metricLatencyPercentileExport(q) },
+      { id: scheduledId('metric_op_lat_' + label), metricName: derivedName(METRIC_OP_LATENCY_MS), coverageLabels: { quantile: label }, kind: 'counter' as const, query: Q.metricLatencyPercentileExport(q, { byOperation: true }) },
     ]),
-    { id: 'criblapm__metric_edge_lat_p95', metricName: derivedName(METRIC_EDGE_LATENCY_MS), coverageLabels: { quantile: 'p95' }, kind: 'counter', query: Q.metricEdgeLatencyP95Export() },
-    { id: 'criblapm__metric_msg_lat_p95', metricName: derivedName(METRIC_MSG_LATENCY_MS), coverageLabels: { quantile: 'p95' }, kind: 'counter', query: Q.metricMessagingLatencyP95Export() },
+    { id: scheduledId('metric_edge_lat_p95'), metricName: derivedName(METRIC_EDGE_LATENCY_MS), coverageLabels: { quantile: 'p95' }, kind: 'counter', query: Q.metricEdgeLatencyP95Export() },
+    { id: scheduledId('metric_msg_lat_p95'), metricName: derivedName(METRIC_MSG_LATENCY_MS), coverageLabels: { quantile: 'p95' }, kind: 'counter', query: Q.metricMessagingLatencyP95Export() },
   ];
 }

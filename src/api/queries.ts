@@ -1,3 +1,4 @@
+import { scheduledId } from './applicationScope.js';
 /**
  * KQL query builders for the Jaeger-clone views.
  *
@@ -237,7 +238,7 @@ function errorClassificationJoins(opts?: QueryOpts): string {
     ? `
     | join kind=leftouter (
         dataset="$vt_results"
-        | where jobName == "criblapm__error_propagation"
+        | where jobName == "${scheduledId('error_propagation')}"
         | project trace_id, child_parent, n_error_children
       ) on trace_id, $left.sid == $right.child_parent`
     : `
@@ -709,12 +710,12 @@ function serviceMeasurements(): string {
     // after its alert has already fired.
     | union (
         dataset="$vt_results"
-        | where jobName == "criblapm__home_service_summary"
+        | where jobName == "${scheduledId('home_service_summary')}"
         // Latest run only — keepLastN retains two runs; a service
         // present only in the stale run must not drive a false silent.
         | join kind=inner (
             dataset="$vt_results"
-            | where jobName == "criblapm__home_service_summary"
+            | where jobName == "${scheduledId('home_service_summary')}"
             | summarize jobId=max(tostring(jobId))
           ) on jobId
         | extend svc=tostring(svc)
@@ -729,10 +730,10 @@ function serviceMeasurements(): string {
         // rows would mass-fire silent alerts for a telemetry hiccup.
         | join kind=inner (
             dataset="$vt_results"
-            | where jobName == "criblapm__home_service_summary"
+            | where jobName == "${scheduledId('home_service_summary')}"
             | join kind=inner (
                 dataset="$vt_results"
-                | where jobName == "criblapm__home_service_summary"
+                | where jobName == "${scheduledId('home_service_summary')}"
                 | summarize jobId=max(tostring(jobId))
               ) on jobId
             | extend jkey=1
@@ -765,12 +766,12 @@ function serviceMeasurements(): string {
 
 function operationMeasurements(): string {
   return `dataset="$vt_results"
-        | where jobName == "criblapm__svc_operations"
+        | where jobName == "${scheduledId('svc_operations')}"
         // Latest run only — keepLastN retains two runs, and reading both
         // emitted two rows per op with the same alert_id/event_id.
         | join kind=inner (
             dataset="$vt_results"
-            | where jobName == "criblapm__svc_operations"
+            | where jobName == "${scheduledId('svc_operations')}"
             | summarize jobId=max(tostring(jobId))
           ) on jobId
         | project svc=tostring(svc), op=tostring(name),
@@ -793,10 +794,10 @@ function operationMeasurements(): string {
             | where driver_status != "ok"
             | join kind=leftanti (
                 dataset="$vt_results"
-                | where jobName == "criblapm__svc_operations"
+                | where jobName == "${scheduledId('svc_operations')}"
                 | join kind=inner (
                     dataset="$vt_results"
-                    | where jobName == "criblapm__svc_operations"
+                    | where jobName == "${scheduledId('svc_operations')}"
                     | summarize jobId=max(tostring(jobId))
                   ) on jobId
                 | extend alert_id=strcat("auto:latency:", tostring(svc), ":", tostring(name))
@@ -834,7 +835,7 @@ export function alertObservations(): string {
     | extend low_volume=${getLowVolumeMode()}
     | union (
         dataset="$vt_results"
-        | where jobName in ("criblapm__home_service_summary", "criblapm__svc_operations")
+        | where jobName in ("${scheduledId('home_service_summary')}", "${scheduledId('svc_operations')}")
         | summarize source_run=max(tostring(jobId)) by source_job=tostring(jobName)
       )
     | limit 1001`;
@@ -923,7 +924,7 @@ export function alertEvaluator(): string {
     | where not(is_retry)
     | extend evaluated_at=bin(now(), 5m),
              schema_version=tolong(${GENERATED_EVENT_SCHEMA_VERSION}),
-             producer="criblapm__home_alerts", record_kind="evaluation",
+             producer="${scheduledId('home_alerts')}", record_kind="evaluation",
              event_type=iff(transitioned_to != "", transitioned_to, "evaluated")
     | extend event_id=strcat("criblapm:alert:", evaluation_id, ":", alert_id)
     | project _time=now(), dataset="${getEventDataset()}",
@@ -1040,11 +1041,11 @@ function incidentGrouperBase(): string {
     | project fire_time, trigger_event_id, svc, direct_incident_id
     | join kind=leftouter (
         dataset="$vt_results"
-        | where jobName == "criblapm__sysarch_dependencies"
+        | where jobName == "${scheduledId('sysarch_dependencies')}"
         | project fire_svc=tostring(child), svc=tostring(parent)
         | union (
             dataset="$vt_results"
-            | where jobName == "criblapm__sysarch_dependencies"
+            | where jobName == "${scheduledId('sysarch_dependencies')}"
             | project fire_svc=tostring(parent), svc=tostring(child)
           )
         | lookup ${derivedName('criblapm_incidents')} on svc
@@ -1205,10 +1206,10 @@ export function incidentStateFold(mode: 'incremental' | 'recovery' = 'incrementa
         | summarize first_seen=min(_time), last_fire_at=max(_time), fire_n=count() by incident_id, svc
         | extend opened_at=toreal(0), title="", root_service="",
                  o_status="", o_status_time=toreal(0), o_severity=""` : `dataset="$vt_results"
-        | where jobName == "criblapm__incidents_state"
+        | where jobName == "${scheduledId('incidents_state')}"
         | join kind=inner (
             dataset="$vt_results"
-            | where jobName == "criblapm__incidents_state"
+            | where jobName == "${scheduledId('incidents_state')}"
             | summarize jobId=max(tostring(jobId))
           ) on jobId
         | project incident_id=tostring(incident_id), svc=tostring(svc),
@@ -1235,10 +1236,10 @@ export function incidentStateFold(mode: 'incremental' | 'recovery' = 'incrementa
   // from the STALE run (observed 2026-08-19: frontend ok in the newest
   // run, firing in the prior one — held an all-clear incident open).
   const liveBadBySvc = `dataset="$vt_results"
-        | where jobName == "criblapm__home_alerts"
+        | where jobName == "${scheduledId('home_alerts')}"
         | join kind=inner (
             dataset="$vt_results"
-            | where jobName == "criblapm__home_alerts"
+            | where jobName == "${scheduledId('home_alerts')}"
             | summarize jobId=max(tostring(jobId))
           ) on jobId
         | extend svc=tostring(svc)
@@ -1499,7 +1500,7 @@ export function deployEventsSend(): string {
     // ~ -1h) never trips this filter again after its first emission.
     | where first_seen >= datetime_add('minute', -30, now())
     | extend schema_version=tolong(${GENERATED_EVENT_SCHEMA_VERSION}),
-             producer="criblapm__deploy_events", record_kind="deploy",
+             producer="${scheduledId('deploy_events')}", record_kind="deploy",
              event_id=strcat("criblapm:deploy:", svc, ":", version, ":", tostring(first_seen))
     | project _time=now(), dataset="${ds}",
               datatype="${DEPLOY_EVENT_DATATYPE}", schema_version,

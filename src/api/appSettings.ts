@@ -3,9 +3,8 @@
  * through the framework's `/settings` module at APM's own key. Keeps the
  * helpers out of a component file so the react-refresh rule holds.
  *
- * Every deployed APM keeps its settings under `settings/app` (not the
- * framework default `settings`), and `scripts/provision.ts` reads them from
- * there, so the key is passed explicitly on every call.
+ * The primary installation and CLI keep using settings/app. Additional
+ * applications always use their own registration's settings key.
  *
  * Absence (the store's own `{"message":"Key not found"}` 404) is "nothing
  * saved yet" and reads as `{}`. Anything else — notably an HTML 404 from an
@@ -29,7 +28,9 @@ import { createStore } from '@criblio/app-utils/store';
 
 import { optionsStore, scheduleOptions } from './scheduleOptions.js';
 import { eventDatasetSetting, eventDatasetStore } from './eventDataset.js';
-import { SETTINGS_KEY, loadAppSettings } from './storedSettings.js';
+import { SETTINGS_KEY, loadAppSettings, bindRegisteredSource } from './storedSettings.js';
+import { activeId, scope } from './applicationScope.js';
+import { monitoringSource, verifySource } from './applications.js';
 import type { DatasetPair } from './eventBinding.js';
 export { SETTINGS_KEY, loadAppSettings };
 
@@ -88,6 +89,7 @@ const RETIRED_KEYS = ['alertNotificationTargets', 'forceUserOriginators', 'force
  * misrouted read aborts with `KvError` and writes nothing.
  */
 export async function saveAppSettings(partial: AppSettings): Promise<void> {
+  if (activeId) await loadAppSettings();
   const next: Record<string, unknown> = { ...partial };
   // An `undefined` field is dropped by the JSON write, so naming the
   // retired keys here deletes them from the merged object.
@@ -99,7 +101,10 @@ export async function saveAppSettings(partial: AppSettings): Promise<void> {
 // The KV API has no conditional PUT. Merge the latest validated read, then
 // verify both values without retrying a write whose outcome is unknown.
 export async function saveDatasetPair(previous: Pick<AppSettings, 'dataset' | 'eventDataset'>, next: DatasetPair) {
-  const current = await loadAppSettings().catch(() => { throw Error('Could not read settings/app. Check app permissions and reload.'); });
+  if (activeId && (next.dataset !== previous.dataset || next.eventDataset !== scope.events)) {
+    throw Error('The destination is outside this application.');
+  }
+  const current = await loadAppSettings().catch(() => { throw Error('Could not read ' + SETTINGS_KEY + '. Check app permissions and reload.'); });
   if ((current.dataset ?? 'otel') !== previous.dataset || current.eventDataset !== previous.eventDataset) {
     throw Error('Dataset settings changed. Reload Configuration before saving.');
   }
@@ -113,7 +118,7 @@ export async function saveDatasetPair(previous: Pick<AppSettings, 'dataset' | 'e
       return;
     }
   } catch { /* A lost response can follow a successful write. */ }
-  throw Error('Could not confirm the update to settings/app. Reload Configuration and check both datasets before trying again.');
+  throw Error('Could not confirm the update to ' + SETTINGS_KEY + '. Reload Configuration and check both datasets before trying again.');
 }
 
 /**
@@ -161,6 +166,13 @@ export function applyAppSettings(settings: AppSettings | null): void {
  * the flags would race two loads of the same object.
  */
 export async function loadDatasetAndApplySettings(context?: { signal: AbortSignal }): Promise<string | undefined> {
+  if (activeId) {
+    const signal = context?.signal ?? AbortSignal.timeout(15_000);
+    const row = await monitoringSource(signal);
+    await verifySource(row, signal);
+    signal.throwIfAborted();
+    bindRegisteredSource(row.dataset, monitoringSource);
+  }
   const settings = await loadAppSettings({ signal: context?.signal });
   context?.signal.throwIfAborted();
   applyAppSettings(settings);

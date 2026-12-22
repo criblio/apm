@@ -1,3 +1,4 @@
+import { activeId, scheduledId } from './applicationScope.js';
 import { derivedName } from './eventDataset.js';
 import { getMetricsRead } from './metricsRead';
 import { serviceMetricPlan } from './serviceMetricPlan';
@@ -334,14 +335,14 @@ ${buildTelemetryPreamble(datasetId)}
 
 ### Metric field mappings
 
-Use \`run_metrics_query\` to discover native metrics. Names and labels
+${activeId ? 'Use only the service metric plan calls and their exact suffixes. Shared native metrics are unavailable for this application. Use bounded telemetry KQL when a service plan is unavailable.' : `Use \`run_metrics_query\` to discover native metrics. Names and labels
 often use underscores, such as \`service_name\`. For a broad latency
 increase, check runtime pressure. For example, run \`.catalog cpu\`,
 check \`.metadata cpu\` for units and type, then use \`.labels <metric>\`
 to find the service dimension. Scope the discovered metric to the affected
 service. Compare the fault window with an equal earlier window, using
 \`avg_over_time\` for utilization gauges. Check whether the increase began
-with the slowdown. A slow request alone cannot identify the cause.
+with the slowdown. A slow request alone cannot identify the cause.`}
 
 Older deployments can also expose \`generic_metrics\` records to KQL. Those
 records may be normalized (\`_metric\` + \`_value\`) or wide-column (the
@@ -445,7 +446,7 @@ the user wants:
 **RED, dependency, and per-operation numbers now live in the metrics
 store — get them with \`run_metrics_query\`, not \`$vt_results\`** (see the
 "Fast RED numbers" section above). The old \`$vt_results\` caches
-(\`criblapm__home_service_summary\`, \`__sysarch_dependencies\`,
+(\`${scheduledId('home_service_summary')}\`, \`__sysarch_dependencies\`,
 \`__sysarch_messaging_deps\`, \`__svc_operations\`) can provide a slower fallback
 when a metrics read returns nothing. The messaging schedule and derived
 messaging metrics are optional. Missing data alone does not rule out a

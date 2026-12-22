@@ -1,3 +1,4 @@
+import { SETTINGS_KEY } from '../api/storedSettings';
 import { useEffect, useState } from 'react';
 import { Button } from '@capra/core';
 import { createBrowserHttpClient, planOnly } from '../api/provisioner';
@@ -78,7 +79,7 @@ export default function EventStorage({ hidden, telemetry, current, configured, f
         {!confirm ? <p>APM will {plan.action === 'create' ? 'create' : 'reuse'} <code>{plan.id}</code> and verify it before provisioning searches.</p>
           : <p role="status">
           {plan.action === 'create' ? 'Create' : 'Reuse'} <code>{plan.id}</code> for events and save <code>{telemetry}</code> as the
-          telemetry source in <code>settings/app</code> for everyone?
+          telemetry source in <code>{SETTINGS_KEY}</code> for everyone?
           Retention is {plan.retentionDays} days. Existing data stays in place. Storage charges may apply.
         </p>}
         <div className={s.actions}>

@@ -1,3 +1,4 @@
+import { activeId, scheduledId } from './applicationScope.js';
 import { latestRunRows, runStartedMs } from '@criblio/app-utils/vt-results';
 import { publicationQuery } from './alertAuthority';
 import { EARLY_MEASURE_SECONDS, evaluationBucket } from './decisionPolicy';
@@ -15,11 +16,11 @@ export function alertReadPlan(now: number, cadence: number, events?: string, ser
   const age = now / 1000 - bucket;
   const scoped = !events && service !== undefined;
   const where = !scoped ? '' : ' and svc == ' + kqlStringLiteral(service);
-  const cache = 'dataset="$vt_results" | where jobName == "criblapm__home_alerts"' + where +
+  const cache = `dataset="$vt_results" | where jobName == "${scheduledId('home_alerts')}"` + where +
     (scoped ? ' | project alert_status, jobId' : '');
   // Allow the scheduled read its regular 20% jitter plus one refresh.
   const cutoff = 120 + 0.2 * cadence * 60 + 30;
-  if (!events || ![5, 10].includes(cadence) || bucket % (60 * cadence) || age < (cadence === 5 ? EARLY_MEASURE_SECONDS : 60) || age >= cutoff) {
+  if (activeId || !events || ![5, 10].includes(cadence) || bucket % (60 * cadence) || age < (cadence === 5 ? EARLY_MEASURE_SECONDS : 60) || age >= cutoff) {
     return { query: cache, cache };
   }
   // Keep the entire candidate batch even for a single badge. Filtering by

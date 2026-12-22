@@ -1,3 +1,5 @@
+import { activeId } from './applicationScope';
+import { metricInScope } from './eventDataset';
 import {
   promEdgeLatencyGauge, promEdgeReqErr, promOpLatencyGauge, promOpReqErr, promServiceLatencyGauge, promServiceReqErr,
 } from './metricNames';
@@ -35,6 +37,22 @@ export function serviceMetricPlan(service: string, earliest: string, latest: str
       promServiceReqErr(span + 's', service), promServiceLatencyGauge(95, span + 's', service),
     ] : totals },
   };
+}
+
+// Additional applications use only selectors we can reconstruct byte for
+// byte from the same builders as Services. Never accept a bare selector,
+// a joined expression or a series from another registration.
+export function scopedMetricQuery(query: unknown) {
+  if (typeof query !== 'string') return false;
+  if (!activeId) return (query.match(/\bcriblapm_\w+_a[a-f0-9]{32}\b/g) ?? []).every(metricInScope);
+  const label = /\{(?:svc|parent)=("(?:[^"\\]|\\.)*")/.exec(query)?.[1];
+  const bucket = /\[(\d{1,7}s)\]/.exec(query)?.[1];
+  if (!label || !bucket) return false;
+  let service: string;
+  try { service = JSON.parse(label); } catch { return false; }
+  return [promOpReqErr(bucket, service), promOpLatencyGauge(95, bucket, service),
+    promEdgeReqErr(bucket, service), promEdgeLatencyGauge(95, bucket, service),
+    promServiceReqErr(bucket, service), promServiceLatencyGauge(95, bucket, service)].includes(query);
 }
 
 export function metricReads(plan: NonNullable<ReturnType<typeof serviceMetricPlan>>) {

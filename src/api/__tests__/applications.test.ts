@@ -39,7 +39,7 @@ it('preserves a view ID across renames and never substitutes a different source'
 });
 
 it('rejects corrupt, ambiguous or newer registry data', () => {
-  for (const raw of [null, [], {}, { version: 2, applications: [] }, { ...empty, active: row.id }]) {
+  for (const raw of [null, [], {}, { version: 3, applications: [] }, { ...empty, active: row.id }]) {
     expect(() => parseRegistry(raw)).toThrow(/registry/);
   }
   for (const malformed of [

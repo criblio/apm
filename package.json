@@ -1,11 +1,11 @@
 {
   "name": "apm",
   "private": true,
-  "version": "0.23.1",
+  "version": "0.23.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && apps build && node scripts/check-backend.mjs",
+    "build": "tsc -b && vite build && apps build && node --import tsx scripts/check-backend.mjs",
     "lint": "eslint . --max-warnings=0",
     "preview": "vite preview",
     "package": "apps package --version $npm_package_version",

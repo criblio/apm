@@ -1,3 +1,5 @@
+import { scope } from '../api/applicationScope';
+import { apiUrl } from '../api/cribl';
 /**
  * Canonical in-app route paths that are referenced from more than one
  * place, so a rename can't leave a dangling link behind.
@@ -31,6 +33,10 @@ export function investigationLink(sessionId: string, base: string, origin: strin
 }
 
 export function appLink(path: string, base: string, origin: string) {
+  return installationLink(scope.path + path, base, origin);
+}
+
+export function installationLink(path: string, base = window.CRIBL_BASE_PATH ?? '/', origin = new URL(apiUrl(), location.origin).origin) {
   const install = /^\/app-ui\/([a-zA-Z0-9_-]+)\/?$/.exec(base);
   const prefix = install ? '/apps/a/' + install[1] : base.replace(/\/$/, '');
   return new URL(prefix + path, origin).href;

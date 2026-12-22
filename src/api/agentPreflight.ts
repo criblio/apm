@@ -1,3 +1,4 @@
+import { scheduledId } from './applicationScope.js';
 /**
  * Client-side anomaly preflight for the Copilot Investigator.
  *
@@ -258,7 +259,7 @@ export function formatPreflightSignals(p: PreflightResult): string[] {
 
   if (p.recentDeploys.length > 0) {
     lines.push(
-      `**Recent deploys** (last ${DEPLOY_LOOKBACK_MIN} minutes): \`service.version\` transitions detected by the criblapm__deploy_events search. "What changed?" is the first RCA question — strongly consider whether any of these correlate with the symptoms you're investigating:`,
+      `**Recent deploys** (last ${DEPLOY_LOOKBACK_MIN} minutes): \`service.version\` transitions detected by the ${scheduledId('deploy_events')} search. "What changed?" is the first RCA question — strongly consider whether any of these correlate with the symptoms you're investigating:`,
     );
     for (const d of p.recentDeploys.slice(0, 8)) {
       // Round to nearest minute; deploys older than the lookback
