@@ -7,8 +7,11 @@ Proposed December 21, 2026 for phases 3–5. No new agent or grant in phase 1.
 A shared dataset such as `main` may contain multiple applications. The
 service names, units and correlation fields in logs and metrics vary.
 [Dataset Views](https://docs.cribl.io/search/dataset-views/) evaluate a
-saved query at read time. They can read supported federated v2 and
-engine-hosted Search datasets. They cannot read native Metrics Datasets or
+saved query at read time. Cribl documents supported federated v2 and
+engine-hosted Search datasets as potential inputs. The staging Leader
+rejected the engine-backed OTel source on December 22. See the
+[compatibility record](../sessions/2026-12-22-dataset-views.md#leader-validation).
+Views cannot read native Metrics Datasets or
 other views. View definitions exclude joins, unions, macros and indirect
 references. Results omit `_raw`. Retain `_time` and test effective ranges.
 
@@ -22,6 +25,12 @@ read paths on the [same interval](../sessions/2026-12-22-dataset-views.md).
 Never use the underlying dataset as a fallback for a failed view read.
 A read-only member may receive a hidden query. Keep testing data access
 independent of permission to edit the view.
+
+Treat creation support as deployment-specific. Check the selected source,
+then let the Leader validate the proposed view on an explicit creation
+request. A successful view listing does not establish source eligibility.
+Preserve the proposed mapping and surface a rejected source. Never switch
+the source's Search version, move data or broaden access as a fallback.
 
 ## Proposed decision
 

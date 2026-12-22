@@ -61,6 +61,35 @@ lacked dataset metric records. Seven metric field queries exercised syntax
 with a placeholder. A returned aggregate on empty data cannot establish
 metric coverage. Native Metrics Datasets remain outside view support.
 
+## Leader validation
+
+On December 22, staging build `27.1.1-nightly.20261221T0130` exposed the
+Dataset View collection and item routes. The installed app could list views.
+The approved test ID was unused in both the view and dataset namespaces.
+The configured source was a `cribl_search` dataset on a Lakehouse Engine.
+Its item metadata reported `searchVersion: v1`.
+
+The first `POST /m/default_search/search/dataset/views` supplied the quoted
+dataset selector. After confirming that no view existed, a second attempt
+added `| where isnotnull(_time)`. Both returned HTTP 400. The Leader said
+that a Lakehouse Dataset could not back a view. An item read confirmed the
+ID remained absent. There was nothing to delete. No source, schedule,
+sharing setting or application binding changed.
+
+The [public view guide](https://docs.cribl.io/search/dataset-views/) lists
+engine-hosted inputs and separately excludes v1 datasets. These results
+do not distinguish a build limitation from a source-specific restriction.
+Ask the platform team whether this build supports engine-hosted
+`cribl_search` inputs and how the Leader interprets their version metadata.
+Reproduce with the two selectors above before changing the eligibility rule.
+
+All eight visible Lake sources reported v1. The one explicitly v2 source
+was federated S3. A private two-minute count there found 7,362 timestamped
+events and zero records with the tested OTel span timestamps and IDs.
+The default Lake spans source returned no records during the same interval.
+Neither sample establishes telemetry parity. Do not switch a shared Lake
+dataset to v2 to run a compatibility check.
+
 ## Open gates
 
 No accessible Dataset View was present at staging preflight. Keep views
