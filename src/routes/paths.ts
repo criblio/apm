@@ -13,6 +13,12 @@
  */
 export const CONFIGURATION_PATH = '/configuration';
 export const SETUP_PATH = '/setup';
+export const APPLICATIONS_PATH = '/applications';
+export const APPLICATION_PATH = APPLICATIONS_PATH + '/:applicationId/*';
+
+export function applicationPath(id: string) {
+  return APPLICATIONS_PATH + '/' + encodeURIComponent(id);
+}
 
 export function investigationPath(sessionId?: string) {
   return sessionId ? '/investigate/' + encodeURIComponent(sessionId) : '/investigate';

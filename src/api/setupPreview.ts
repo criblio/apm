@@ -12,7 +12,11 @@ export function validSource(id: string) {
 }
 
 type Row = Record<string, unknown>;
-type Sample = { service: string; trace: string; span: string; time: number; inbound: boolean; probe: boolean };
+type Sample = { service: string; namespace: string; trace: string; span: string; time: number; inbound: boolean; probe: boolean };
+const namespaceOf = (row: Row) => typeof row.scope_ns === 'string' ? row.scope_ns.trim() : '';
+export const sampleLabel = ({ namespace, service }: Pick<Sample, 'namespace' | 'service'>) =>
+  namespace ? namespace + ' / ' + service : service;
+export const sampleKey = (sample: Sample) => JSON.stringify([sample.namespace, sample.service]);
 const numeric = (v: unknown) => typeof v === 'number' || (typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v))
   ? Number(v) : NaN;
 
@@ -36,7 +40,8 @@ function usable(row: Row, problems: Set<string>, window?: { start: number; end: 
     invalid.forEach(issue => problems.add(issue));
     return;
   }
-  return { service, trace: String(trace), span: String(span), time, probe: isProbeOperation(String(row.name)), inbound: kind === 'server' || kind === 'consumer' };
+  return { service, namespace: namespaceOf(row), trace: String(trace), span: String(span), time,
+    probe: isProbeOperation(String(row.name)), inbound: kind === 'server' || kind === 'consumer' };
 }
 
 export async function previewSource(dataset: string, minutes: 15 | 60, signal: AbortSignal) {
@@ -53,9 +58,14 @@ export async function previewSource(dataset: string, minutes: 15 | 60, signal: A
     .sort((a, b) => b.time - a.time);
   const requests = samples.filter(s => s.inbound);
   const focus = requests.find(s => !s.probe) ?? requests[0] ?? samples[0];
+  const examples = new Map<string, Sample>();
+  for (const candidate of [...requests.filter(s => !s.probe), ...requests, ...samples]) {
+    const key = sampleKey(candidate);
+    if (!examples.has(key)) examples.set(key, candidate);
+  }
   return {
     focus, minutes, end, total: rows.length, valid: samples.length, issues: [...problems],
-    services: new Set(samples.map(s => s.service)).size, requests: requests.length,
+    services: examples.size, examples: [...examples.values()], requests: requests.length,
     newest: samples[0]?.time,
   };
 }
@@ -64,14 +74,16 @@ export async function previewTrace(dataset: string, focus: Sample, signal: Abort
   if (focus.trace !== focus.trace.trim() || focus.span !== focus.span.trim()) throw Error('Unexpected sample ID');
   kqlTraceId(focus.trace);
   kqlSpanId(focus.span);
-  const query = reviewTraceTemplate(dataset).replace('{trace_id}', focus.trace).replace('{span_id}', focus.span);
+  const query = reviewTraceTemplate(dataset, true).replace('{trace_id}', focus.trace).replace('{span_id}', focus.span);
   const window = traceWindow(String(Math.floor(focus.time)));
   if (!window) throw Error('Invalid sample time');
   const rows = await runQuery(query, window.earliest, window.latest, reviewTraceLimit, signal);
   const issues = new Set<string>();
   const usableRows = rows.filter(r => r.trace_id === focus.trace && usable(r, issues));
-  if (!usableRows.some(r => r.span_id === focus.span && r.service_name === focus.service)) return;
-  const [trace] = toJaegerTraces(usableRows);
+  if (!usableRows.some(r => r.span_id === focus.span && r.service_name === focus.service && namespaceOf(r) === focus.namespace)) return;
+  const [trace] = toJaegerTraces(usableRows.map(r => ({
+    ...r, service_name: sampleLabel({ namespace: namespaceOf(r), service: String(r.service_name) }),
+  })));
   return { trace, incomplete: rows.length === reviewTraceLimit || usableRows.length !== rows.length };
 }
 

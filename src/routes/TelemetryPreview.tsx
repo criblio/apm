@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Button, TextArea } from '@capra/core';
-import { apiUrl } from '../api/cribl';
-import { appLink } from './paths';
+import { Button, SelectField } from '@capra/core';
+import CopyAppLink from '../components/CopyAppLink';
 import { toJaegerTraces } from '../api/transform';
-import { previewError, previewSource, previewTrace } from '../api/setupPreview';
+import { previewError, previewSource, previewTrace, sampleKey, sampleLabel } from '../api/setupPreview';
 import SpanTree from '../components/SpanTree';
 import { formatDurationUs } from '../utils/spans';
 import s from './SetupGuide.module.css';
@@ -29,26 +28,11 @@ function ExampleTrace() {
   </details>;
 }
 
-function TraceActions({ path }: { path: string }) {
-  const [message, setMessage] = useState('');
-  async function copy() {
-    const url = appLink(path, window.CRIBL_BASE_PATH ?? '/', new URL(apiUrl(), location.origin).origin);
-    try {
-      await navigator.clipboard.writeText(url);
-      setMessage('Copied');
-    } catch { setMessage(url); }
-  }
-  return <>
-    <Link to={path}>Open trace</Link>
-    <Button size="sm" variant="secondary" onClick={copy}>Copy trace link</Button>
-    {message === 'Copied' ? <span role="status">Copied · Requires access to this app and dataset</span>
-      : message && <TextArea label="Trace link to copy" readOnly value={message} rows={2} />}
-  </>;
-}
-
 // Remount on a source change. A previous sample must never become the
 // evidence for another dataset or link into the wrong active workspace.
-export default function TelemetryPreview({ dataset, active }: { dataset: string; active: boolean }) {
+export default function TelemetryPreview({ dataset, active, registered = false }: {
+  dataset: string; active: boolean; registered?: boolean;
+}) {
   const [started] = useState(() => Date.now());
   const [elapsed, setElapsed] = useState(0);
   const current = useRef<AbortController | null>(null);
@@ -91,13 +75,14 @@ export default function TelemetryPreview({ dataset, active }: { dataset: string;
     }
   }
   const focus = sample?.focus;
+  const tracePath = focus && '/trace/' + focus.trace + '?at=' + Math.floor(focus.time);
   const span = path?.trace.spans.find(row => row.spanID === selected);
   return <div className={s.preview}>
     <div className={s.actions}>
       <Button variant="secondary" size="sm" disabled={!dataset || !!pending} onClick={() => void check(15)}>Check last 15 minutes</Button>
       <Button variant="secondary" size="sm" disabled={!dataset || !!pending} onClick={() => void check(60)}>Check last hour</Button>
     </div>
-    <p>Check up to 100 spans before saving. Look for your service and preview a trace. These checks use Search capacity.</p>
+    <p>Check up to 100 spans{!registered && ' before saving'}. Look for your service and preview a trace. These checks use Search capacity.</p>
     {pending && <p role="status">{pending}</p>}
     {error && <p role="alert" className={s.problem}>{error} {sample && 'Previous results may be stale.'}</p>}
     {sample && <div role="status" className={s.result}>
@@ -113,12 +98,22 @@ export default function TelemetryPreview({ dataset, active }: { dataset: string;
           <div><dt>Newest at check</dt><dd>{Math.max(0, Math.round(sample.end - sample.newest))}s ago</dd></div>
         </dl>
         {!sample.requests && <p>No server or consumer spans in this sample. Request charts may stay empty. Check span kind and inbound traffic.</p>}
-        <p>Sample from <strong>{focus.service}</strong> · <code>{focus.trace}</code></p>
+        {registered && sample.examples.length > 1 && <SelectField label="Sampled service"
+          items={sample.examples.map(row => ({ id: sampleKey(row), label: sampleLabel(row) }))}
+          value={sampleKey(focus)} disabled={!!pending} onChange={key => {
+            const example = sample.examples.find(row => sampleKey(row) === key);
+            if (!example) return;
+            setError('');
+            setPath(undefined);
+            setSample({ ...sample, focus: example });
+          }} />}
+        <p>Sample from <strong>{sampleLabel(focus)}</strong> · <code>{focus.trace}</code></p>
         <div className={s.actions}>
           {!path && <Button size="sm" variant="secondary" disabled={!!pending} onClick={() => void check('trace')}>Preview trace</Button>}
-          {active && <>
+          {active && tracePath && <>
             <Link to={'/service/' + encodeURIComponent(focus.service)}>Open service</Link>
-            <TraceActions key={focus.trace} path={'/trace/' + focus.trace + '?at=' + Math.floor(focus.time)} />
+            <Link to={tracePath}>Open trace</Link>
+            <CopyAppLink key={tracePath} path={tracePath} subject="trace" />
           </>}
         </div>
       </>}
@@ -131,7 +126,7 @@ export default function TelemetryPreview({ dataset, active }: { dataset: string;
       </div>
       {span && <p>{path.trace.processes[span.processID]?.serviceName} · {span.operationName} · {formatDurationUs(span.duration)}</p>}
     </>}
-    <ExampleTrace />
+    {!registered && <ExampleTrace />}
     <details><summary>Which fields matter?</summary>
       <p>APM needs a service name, span kind, operation, trace and span IDs, and start and end times in nanoseconds.
       Child spans need a parent ID. Logs, session IDs and infrastructure labels add context when available.</p>

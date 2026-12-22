@@ -406,10 +406,11 @@ const waterfallFields = (opts?: QueryOpts) => `trace_id, span_id, parent_span_id
 // Setup can inspect an unsaved source. Never change the active dataset
 // or project arbitrary resource attributes into the preview.
 export const previewLimit = 100;
+const previewFields = () => waterfallFields() + ", scope_ns=tostring(resource.attributes['service.namespace'])";
 export function previewSpans(dataset: string) {
   return `dataset="${kqlDatasetId(dataset)}"
     | where isnotnull(start_time_unix_nano) or isnotnull(end_time_unix_nano)
-    | project _time, ${waterfallFields()}
+    | project _time, ${previewFields()}
     | sort by _time desc | limit ${previewLimit}`;
 }
 
@@ -419,9 +420,9 @@ export function previewActivity(dataset: string) {
 
 /** This one fixed template is the only larger job the service review can
  * request. The reviewer binds both placeholders from completed Search rows. */
-export function reviewTraceTemplate(dataset: string) {
+export function reviewTraceTemplate(dataset: string, includeNamespace = false) {
   return `dataset="${kqlDatasetId(dataset)}" | where trace_id == "{trace_id}" and isnotnull(start_time_unix_nano) and isnotnull(end_time_unix_nano)
-    | project ${waterfallFields()}
+    | project ${includeNamespace ? previewFields() : waterfallFields()}
     | extend priority=case(span_id == "{span_id}", 0, status_code == "2", 1, 2)
     | sort by priority asc, start_time_unix_nano asc | limit ${reviewTraceLimit}`.replace(/\s+/g, ' ');
 }

@@ -1,0 +1,214 @@
+import { test, expect, type Page } from '@playwright/test';
+
+const shop = { id: 'app-' + '1'.repeat(32), name: 'Storefront', kind: 'dataset', dataset: 'shop' };
+const orders = { id: 'app-' + '2'.repeat(32), name: 'Fulfillment', kind: 'view', dataset: 'orders_view' };
+const existing = () => ({ version: 1, applications: [shop, orders] });
+const link = (id: string) => '/applications/' + id;
+
+async function setup(page: Page, registry?: ReturnType<typeof existing>) {
+  const flags = { deny: false, lost: false, registry, settings: { dataset: 'warehouse', eventDataset: 'apm_events' } };
+  const jobs: string[] = [];
+  const writes: string[] = [];
+  const unexpected: string[] = [];
+  await page.clock.setFixedTime(new Date(1790000012000));
+  await page.addInitScript(() => {
+    Object.assign(window, { CRIBL_BASE_PATH: '/', CRIBL_API_URL: location.origin + '/api/v1' });
+  });
+  // The Cribl shell supplies the installation base. Vite preview serves
+  // relative assets directly and needs the equivalent on nested routes.
+  await page.route('**/applications/**', async route => {
+    if (!route.request().isNavigationRequest()) return route.fallback();
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace('<head>', '<head><base href="/">') });
+  });
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const list = (items: unknown[]) => route.fulfill({ json: { items, count: items.length, totalCount: items.length, offset: 0 } });
+    if (path.endsWith('/search/jobs') && request.method() === 'POST') {
+      jobs.push(request.postDataJSON().query);
+      return list([{ id: String(jobs.length), status: 'completed' }]);
+    }
+    if (request.method() !== 'GET') writes.push(request.method() + ' ' + path);
+    if (request.method() === 'DELETE' && path.endsWith('/search/jobs/1')) return route.fulfill({ status: 204 });
+    if (path.endsWith('/kvstore/settings/app')) return route.fulfill({ json: flags.settings });
+    if (path.endsWith('/kvstore/applications/registry')) {
+      if (request.method() === 'PUT') {
+        flags.registry = request.postDataJSON();
+        if (flags.lost) return route.fulfill({ status: 504 });
+      }
+      return flags.registry ? route.fulfill({ json: flags.registry })
+        : route.fulfill({ status: 404, json: { message: 'Key not found' } });
+    }
+    if (path.endsWith('/datasets/shop') || path.endsWith('/dataset/views/orders_view')) {
+      return flags.deny ? route.fulfill({ status: 403 }) : list([{ id: path.split('/').at(-1) }]);
+    }
+    if (path.includes('/jobs/') && path.endsWith('/results')) {
+      const query = jobs[Number(path.split('/').at(-2)) - 1];
+      const trace = query.includes('dataset="shop"') ? 'a' : 'b';
+      const span = { _time: 1790000000, name: 'POST /orders', service_name: 'checkout',
+        trace_id: trace.repeat(32), span_id: '1'.repeat(16), kind: 2,
+        start_time_unix_nano: '1790000000000000000', end_time_unix_nano: '1790000000016000000' };
+      const rows = [span, { ...span, service_name: 'payments', span_id: '2'.repeat(16), parent_span_id: span.span_id }];
+      return route.fulfill({ body: [JSON.stringify({ isFinished: true }), ...rows.map(row => JSON.stringify(row))].join('\n') + '\n' });
+    }
+    unexpected.push(path);
+    return list([]);
+  });
+  return { flags, jobs, writes, unexpected };
+}
+
+async function draft(page: Page, view = false) {
+  await page.getByRole('button', { name: 'Add application' }).click();
+  await page.getByLabel('Application name').fill(view ? orders.name : shop.name);
+  if (view) {
+    await page.getByText('Dataset View', { exact: true }).click();
+    await page.getByLabel('Dataset View ID').fill(orders.dataset);
+  } else await page.locator('#dataset-input').fill(shop.dataset);
+  await page.getByRole('button', { name: 'Review application' }).click();
+}
+
+test('adopt without writing, register and rename with confirmation, recover a lost PUT response', async ({ page }) => {
+  const { flags, jobs, writes, unexpected } = await setup(page);
+  await page.goto('/applications');
+  await expect(page.getByRole('link', { name: 'warehouse' })).toHaveAttribute('href', '/applications/primary');
+  await draft(page);
+  await expect(page.getByRole('status').filter({ hasText: 'applications/registry' })).toContainText('Storefront');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await draft(page);
+  expect(writes).toEqual([]);
+  flags.lost = true;
+  await page.getByRole('button', { name: 'Confirm addition' }).click();
+  await expect(page.getByRole('link', { name: shop.name })).toBeVisible();
+  flags.lost = false;
+  const id = flags.registry!.applications[0].id;
+  await page.getByRole('button', { name: 'Rename Storefront' }).click();
+  await page.getByLabel('Application name').fill('Online store');
+  await page.getByRole('button', { name: 'Review rename' }).click();
+  await page.getByRole('button', { name: 'Confirm rename' }).click();
+  await expect(page.getByRole('link', { name: 'Online store' })).toHaveAttribute('href', link(id));
+  await draft(page, true);
+  await page.getByRole('button', { name: 'Confirm addition' }).click();
+  await expect(page.getByRole('link', { name: orders.name })).toBeVisible();
+  if (process.env.APM_GUIDE_SHOTS) await page.screenshot({ path: process.env.APM_GUIDE_SHOTS + '/applications.png' });
+  await page.goto(link(id));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Online store' })).toBeVisible();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: 'Copy application link' }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(page.url());
+  expect(writes).toEqual(Array(3).fill('PUT /api/v1/kvstore/applications/registry'));
+  expect(jobs).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('switch between same-named services in two tabs, including a view and browser history', async ({ page, context }) => {
+  const other = await context.newPage();
+  const a = await setup(page, existing());
+  const b = await setup(other, existing());
+  await page.goto(link(shop.id));
+  await other.goto(link(orders.id));
+  await page.evaluate(() => document.body.classList.add('dark'));
+  for (const tab of [page, other]) {
+    await tab.getByRole('button', { name: 'Check last 15 minutes' }).click();
+    await expect(tab.getByText('Sample from checkout', { exact: false })).toBeVisible();
+    await tab.getByRole('button', { name: 'Preview trace' }).click();
+    await expect(tab.getByRole('region', { name: 'Sample trace' })).toContainText('POST /orders');
+    await expect(tab.getByText('Open service')).toHaveCount(0);
+    await expect(tab.getByRole('navigation').getByText('Service Map')).toHaveCount(0);
+  }
+  await expect(page.getByText('a'.repeat(32))).toBeVisible();
+  await expect(other.getByText('b'.repeat(32))).toBeVisible();
+  await other.getByRole('button', { name: /Sampled service/ }).click();
+  await other.getByRole('option', { name: 'payments' }).click();
+  await expect(other.getByText('Sample from payments', { exact: false })).toBeVisible();
+  await expect(other.getByRole('region', { name: 'Sample trace' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Applications' }).press('Enter');
+  const target = page.getByRole('menuitem', { name: /Fulfillment/ });
+  await expect(target).toBeVisible();
+  if (process.env.APM_GUIDE_SHOTS) await page.screenshot({ path: process.env.APM_GUIDE_SHOTS + '/switch.png' });
+  await target.click();
+  await expect(page).toHaveURL(link(orders.id));
+  await expect(page.getByText('a'.repeat(32))).toHaveCount(0);
+  await page.getByRole('button', { name: 'Check last hour' }).click();
+  await expect(page.getByText('b'.repeat(32))).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: shop.name })).toBeVisible();
+  await expect(page.getByText('b'.repeat(32))).toHaveCount(0);
+  await expect(other.getByText('b'.repeat(32))).toBeVisible();
+  expect(a.jobs.map(q => q.split('"')[1])).toEqual(['shop', 'shop', 'orders_view']);
+  expect(b.jobs.map(q => q.split('"')[1])).toEqual(['orders_view', 'orders_view']);
+  expect([...a.writes, ...b.writes, ...a.unexpected, ...b.unexpected]).toEqual([]);
+});
+
+test('do not replace another editor’s changes or recover a broken registry by writing defaults', async ({ page }) => {
+  const { flags, writes } = await setup(page);
+  await page.goto('/applications');
+  await draft(page);
+  flags.registry = existing();
+  await page.getByRole('button', { name: 'Confirm addition' }).click();
+  await expect(page.getByRole('alert')).toContainText('changed');
+  flags.registry.version = 2;
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('Could not read');
+  await expect(page.getByRole('button', { name: 'Add application' })).toHaveCount(0);
+  flags.registry = existing();
+  await page.getByRole('button', { name: 'Retry registry' }).click();
+  await expect(page.getByRole('link', { name: shop.name })).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test('switch while results are still in flight on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 560, height: 820 });
+  const { jobs, writes, unexpected } = await setup(page, existing());
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/jobs/1/results*', async route => {
+    pending.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  await page.goto(link(shop.id));
+  await page.getByRole('button', { name: 'Check last 15 minutes' }).click();
+  try {
+    await pending.promise;
+    await page.getByRole('button', { name: 'Applications' }).click();
+    await page.getByRole('menuitem', { name: /Fulfillment/ }).click();
+    await expect(page.getByRole('heading', { name: orders.name })).toBeVisible();
+  } finally { release.resolve(); }
+  await page.getByRole('button', { name: 'Check last 15 minutes' }).click();
+  await expect(page.getByText('b'.repeat(32))).toBeVisible();
+  await expect(page.getByText('a'.repeat(32))).toHaveCount(0);
+  expect(jobs.map(q => q.split('"')[1])).toEqual(['shop', 'orders_view']);
+  // The framework cancels the abandoned preview job on navigation.
+  expect(writes).toEqual(['DELETE /api/v1/m/default_search/search/jobs/1']);
+  expect(unexpected).toEqual([]);
+});
+
+test('reject inaccessible registrations and a changed installation between review and confirmation', async ({ page }) => {
+  const { flags, writes, jobs } = await setup(page);
+  await page.goto('/applications');
+  flags.deny = true;
+  await draft(page, true);
+  await page.getByRole('button', { name: 'Confirm addition' }).click();
+  await expect(page.getByRole('alert')).toContainText('Access denied');
+  flags.deny = false;
+  await page.getByRole('button', { name: 'Review application' }).click();
+  flags.settings.dataset = 'switched';
+  await page.getByRole('button', { name: 'Confirm addition' }).click();
+  await expect(page.getByRole('alert')).toContainText('changed');
+  expect([...writes, ...jobs]).toEqual([]);
+});
+
+test('unknown links, unsupported subpages and denied sources never fall back to installed data', async ({ page }) => {
+  const { flags, jobs, writes, unexpected } = await setup(page, existing());
+  await page.goto(link('shop'));
+  await expect(page.getByRole('alert')).toContainText('unavailable');
+  await page.goto(link(shop.id) + '/services');
+  await expect(page.getByRole('alert')).toContainText('unavailable');
+  flags.deny = true;
+  await page.goto(link(orders.id));
+  await expect(page.getByRole('alert')).toContainText('Access denied');
+  await expect(page.getByRole('button', { name: 'Check last hour' })).toHaveCount(0);
+  expect([...jobs, ...writes, ...unexpected]).toEqual([]);
+});

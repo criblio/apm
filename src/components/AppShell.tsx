@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
-import { CONFIGURATION_PATH, SETUP_PATH } from '../routes/paths';
+import { Link, Navigate, Outlet, useLocation, useMatch } from 'react-router-dom';
+import { APPLICATIONS_PATH, CONFIGURATION_PATH, SETUP_PATH } from '../routes/paths';
 import { useSetupInventory } from '../routes/useSetupInventory';
 import Sidebar from './Sidebar';
 import ProvisioningBanners from './ProvisioningBanners';
@@ -17,6 +17,7 @@ export default function AppShell() {
   const ready = useStore(settingsReady);
   const error = useDatasetLoadError();
   const location = useLocation();
+  const applications = useMatch(APPLICATIONS_PATH + '/*');
   const [entry] = useState(location.key);
   const saved = useStore(hasSavedSource);
   // A CLI installation can have searches but no KV settings. Check before
@@ -34,7 +35,7 @@ export default function AppShell() {
         {checking || (firstVisit && problem) ? <StatusBanner kind="info">
           {problem || 'Checking for an existing APM installation…'}{' '}
           <Link to={CONFIGURATION_PATH}>Open settings</Link>
-        </StatusBanner> : <ProvisioningBanners />}
+        </StatusBanner> : !applications && <ProvisioningBanners />}
         {error && <StatusBanner kind="error">Could not load storage settings. Showing defaults.
           Reload before recording incident updates.</StatusBanner>}
         {!checking && (ready || error ? <Outlet key={dataset} /> : <p role="status">Loading APM settings…</p>)}

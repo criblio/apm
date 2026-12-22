@@ -23,7 +23,8 @@ import AlertsPage from './routes/AlertsPage';
 import IncidentPage from './routes/IncidentPage';
 import ErrorsPage from './routes/ErrorsPage';
 import NotFoundPage from './routes/NotFoundPage';
-import { CONFIGURATION_PATH, SETUP_PATH } from './routes/paths';
+import { APPLICATION_PATH, APPLICATIONS_PATH, CONFIGURATION_PATH, SETUP_PATH } from './routes/paths';
+import ApplicationsPage from './routes/ApplicationsPage';
 import ResilienceBoundary from './components/ResilienceBoundary';
 
 function contained(name: string, page: ReactNode): ReactNode {
@@ -63,6 +64,8 @@ export default function App() {
         <Routes>
           <Route element={<AppShell />}>
             <Route index element={contained('Overview', <OverviewPage />)} />
+            <Route path={APPLICATIONS_PATH} element={contained('Applications', <ApplicationsPage />)} />
+            <Route path={APPLICATION_PATH} element={contained('Application', <ApplicationsPage />)} />
             <Route path="/services" element={contained('Services', <ServicesListPage />)} />
             <Route path="/map" element={contained('Service Map', <SystemArchPage />)} />
             <Route path="/traces" element={contained('Trace Search', <SearchPage />)} />

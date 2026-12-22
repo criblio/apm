@@ -12,9 +12,10 @@
  * from a fixed catalog — not 1:1 with our current set).
  */
 import { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { VerticalNavigation } from '@capra/core';
-import { CONFIGURATION_PATH } from '../routes/paths';
+import ApplicationSwitcher from './ApplicationSwitcher';
+import { APPLICATION_PATH, CONFIGURATION_PATH } from '../routes/paths';
 
 interface NavItem {
   label: string;
@@ -188,10 +189,14 @@ export default function Sidebar() {
   // produced ~40px gaps between groups (visually broken). The
   // section grouping was purely cosmetic and is dropped here in
   // favor of Capra's uniform spacing.
-  const allItems = sections.flat();
+  // Preview applications have no installed monitors or diagnostic sessions.
+  // Do not offer links that implicitly return to the installed application's data.
+  const scoped = useMatch(APPLICATION_PATH);
+  const allItems = scoped ? [] : sections.flat();
   return (
     <VerticalNavigation collapsed={collapsed} onCollapseChange={setCollapsed}>
       <VerticalNavigation.ItemList>
+        <ApplicationSwitcher selected={scoped?.params.applicationId} />
         {allItems.map((item) => (
           <VerticalNavigation.Item
             key={item.to}
@@ -202,14 +207,14 @@ export default function Sidebar() {
           />
         ))}
       </VerticalNavigation.ItemList>
-      <VerticalNavigation.Footer>
+      {!scoped && <VerticalNavigation.Footer>
         <VerticalNavigation.Item
           label={settingsItem.label}
           icon={settingsItem.icon}
           isActive={pathMatches(location.pathname, settingsItem)}
           onClick={() => navigate(settingsItem.to)}
         />
-      </VerticalNavigation.Footer>
+      </VerticalNavigation.Footer>}
     </VerticalNavigation>
   );
 }
