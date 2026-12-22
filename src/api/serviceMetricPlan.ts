@@ -44,7 +44,13 @@ export function serviceMetricPlan(service: string, earliest: string, latest: str
 // a joined expression or a series from another registration.
 export function scopedMetricQuery(query: unknown) {
   if (typeof query !== 'string') return false;
-  if (!activeId) return (query.match(/\bcriblapm_\w+_a[a-f0-9]{32}\b/g) ?? []).every(metricInScope);
+  if (!activeId) {
+    // A bare label selector could include every registration. Require an
+    // explicit series and check each operand, including a previous primary.
+    const selectors = query.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+    if (/\b__name__\b|(?:^|[^\w])\{/.test(selectors)) return false;
+    return (selectors.match(/\bcriblapm_\w+/g) ?? []).every(metricInScope);
+  }
   const label = /\{(?:svc|parent)=("(?:[^"\\]|\\.)*")/.exec(query)?.[1];
   const bucket = /\[(\d{1,7}s)\]/.exec(query)?.[1];
   if (!label || !bucket) return false;

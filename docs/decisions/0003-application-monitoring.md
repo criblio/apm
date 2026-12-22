@@ -56,6 +56,20 @@ provisional product limit pending measurements, not a capacity guarantee.
 Keep optional broker schedules off by default for additional applications.
 Only the primary needs the backend comparison projection.
 
+## Investigation history after a reset
+
+As of 0.23.5, use the registration ID for an additional application and
+the registry's `primary-r<hex>` identity after an installed source reset.
+Require the same dataset and identity on every question in a session.
+Only the original primary accepts messages without an application ID.
+This also excludes unmarked sessions started after an earlier reset.
+Reusing a dataset name cannot establish continuity.
+
+Reject model-selected `$vt_results` reads, lookups outside the approved
+scope and metric selectors for other generations. Dashboard code can
+still read scheduled results by exact job name. The installed agent's
+permissions remain broader than the evidence APM accepts.
+
 ## Operational consequences
 
 Review workload before enabling monitoring. Regenerate a source under a

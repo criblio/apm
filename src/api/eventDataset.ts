@@ -11,9 +11,14 @@ export function newEventDataset() {
   return DEFAULT_EVENT_DATASET + '_r' + crypto.randomUUID().replaceAll('-', '').slice(0, 16);
 }
 
+export function primaryGeneration(eventDataset: string | undefined) {
+  return /^apm_events_(r[a-f0-9]{16})$/.exec(eventDataset ?? '')?.[1];
+}
+
 export function derivedSuffix() {
   if (scope.suffix) return scope.suffix;
-  return /^apm_events(_r[a-f0-9]{16})$/.exec(eventDatasetStore.get() ?? '')?.[1] ?? '';
+  const generation = primaryGeneration(eventDatasetStore.get());
+  return generation ? '_' + generation : '';
 }
 
 export function derivedName(name: string) {

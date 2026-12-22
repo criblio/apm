@@ -16,8 +16,12 @@ UI responsiveness as a regression check.
 Develop on **0.23.x**, incrementing the untagged patch for each staging
 upgrade. Reserve **v0.30.0** for the complete, tested feature.
 The [session plan](docs/sessions/2026-12-21-application-foundation.md) links
-the decisions and test cases. **Next, validate two monitored applications
-on direct OTel datasets.** Keep the existing phase numbers for traceability.
+the decisions and test cases. [Direct source checks and same-name
+replay](docs/sessions/2026-12-22-direct-application-validation.md) passed
+separately. **Next, validate a live fault on two isolated monitors with the
+same service name.** Measure scheduling delays before increasing the pilot.
+Two fresh applications can schedule 34 starts in the same minute.
+Keep the existing phase numbers for traceability.
 
 | Order | Work | Exit test |
 |---|---|---|

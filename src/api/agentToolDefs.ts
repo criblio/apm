@@ -1,3 +1,4 @@
+import { activeId } from './applicationScope.js';
 import { derivedName, derivedSuffix } from './eventDataset.js';
 /**
  * Tool definitions sent to the agent endpoint in the `tools` field
@@ -115,6 +116,8 @@ export const APM_TOOL_DEFINITIONS: AgentToolDefinition[] = [
 export function investigationTools() {
   if (!derivedSuffix()) return APM_TOOL_DEFINITIONS;
   return APM_TOOL_DEFINITIONS.map(tool => tool.id === 'run_metrics_query'
-    ? { ...tool, description: tool.description.replace(/\bcriblapm_[a-z][a-z_]+\b/g, derivedName) }
+    ? { ...tool, description: activeId
+      ? 'Run a PromQL call from the supplied service metric plan exactly as given. If the plan is missing, use run_search on the selected telemetry dataset. Native metric discovery is unavailable.'
+      : tool.description.replace(/\bcriblapm_[a-z][a-z_]+\b/g, derivedName) }
     : tool);
 }

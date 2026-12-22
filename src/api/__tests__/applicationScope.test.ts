@@ -152,12 +152,52 @@ it('keeps checkout badges and incident history independent through one simulated
   expect(members.size).toBe(1);
 });
 
+it('rejects foreign saved results and retired lookups before sending a Copilot query', async () => {
+  await installation(0);
+  const { eventDatasetStore } = await import('../eventDataset');
+  const { investigationKql } = await import('../investigationKql');
+  const source = 'dataset="source_0"';
+  const lookup = source + ' | lookup criblapm_trace_originators';
+  const run = (q: string) => investigationKql(q, ['source_0']);
+  expect(run(lookup + ' on root_svc')).toContain('lookup');
+  eventDatasetStore.set('apm_events_r0123456789abcdef');
+  expect(run(lookup + '_r0123456789abcdef on root_svc')).toContain('lookup');
+  for (const query of ['dataset="$vt_results" | limit 1', source + ' | union (dataset="$vt_results")',
+    lookup + ' on root_svc', lookup + resources(id(1)).suffix + ' on root_svc',
+    source + ' | lookup arbitrary on svc', source + ' | lookup "unknown" on svc']) {
+    expect(() => run(query)).toThrow(/current/);
+  }
+});
+
+it('checks every derived selector against the current primary generation in both investigators', async () => {
+  const { queries, scopedMetricQuery } = await installation(0);
+  const { eventDatasetStore } = await import('../eventDataset');
+  const { metricReads, serviceMetricPlan } = await import('../serviceMetricPlan');
+  eventDatasetStore.set('apm_events_r0123456789abcdef');
+  const current = metricReads(serviceMetricPlan('checkout', '-1h', 'now')!);
+  expect(current.every(({ query }) => query.includes('_r0123456789abcdef') && scopedMetricQuery(query))).toBe(true);
+  expect(scopedMetricQuery('.catalog cpu')).toBe(true);
+  expect(scopedMetricQuery('http_requests{svc="criblapm_example"}')).toBe(true);
+  for (const query of [queries[0], current[0].query + ' or ' + queries[0],
+    '{svc="checkout"}', 'sum(http_requests) or {svc="checkout"}', '{__name__=~"criblapm_.*"}', current[0].query.replace('0123456789abcdef', 'fedcba9876543210')]) {
+    expect(scopedMetricQuery(query), query).toBe(false);
+  }
+  eventDatasetStore.set(undefined);
+  expect(scopedMetricQuery(current[0].query)).toBe(false);
+});
+
 it('keeps native metrics and investigator reads bound to the registration', async () => {
   const primary = await installation(0);
   const { metricInScope: original } = await import('../eventDataset');
   const second = await installation(1);
   const { metricInScope: secondary } = await import('../eventDataset');
   const { createApmToolExecutors } = await import('../agentTools');
+  const { investigationTools } = await import('../agentToolDefs');
+  const { buildSeedPrompt } = await import('../agentContext');
+  const prompt = buildSeedPrompt({ question: 'Review', service: 'checkout' });
+  expect(prompt).toContain(second.scope.suffix);
+  expect(prompt).not.toMatch(/\$vt_results|\.catalog cpu|\| lookup criblapm/);
+  expect(JSON.stringify(investigationTools())).not.toContain('.catalog');
   const metric = 'criblapm_requests_total';
   expect(original('shared_cpu')).toBe(true);
   expect(original(metric + second.scope.suffix)).toBe(false);

@@ -64,7 +64,7 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
   const calls: string[] = [];
   const messages: string[] = [];
   const classifications: string[] = [];
-  const state = { listStatus: 200, readStatus: 200, drop: false, running: false, enabled, denySave: false, approval,
+  const state = { eventDataset: 'apm_events', listStatus: 200, readStatus: 200, drop: false, running: false, enabled, denySave: false, approval,
     intent: { mode: 'continue', service: '' },
     stopped: false, loseStop: false, awaitingTurn: false, sample: false, lostMessage: false, hideMessages: false, evidence: false, incomplete: false, unsafe: false, lostDecision: false, decisions: [] as string[], writes: 0 };
   await page.addInitScript(() => {
@@ -94,7 +94,7 @@ async function setup(page: Page, enabled = true, approval = false, listSize = 0)
         state.enabled = settings.areInvestigations;
         return route.fulfill({ status: 200, body: '' });
       }
-      return route.fulfill({ json: { dataset: 'my_spans', searchCadence: '5m', serverInvestigations: true, areInvestigations: state.enabled } });
+      return route.fulfill({ json: { dataset: 'my_spans', eventDataset: state.eventDataset, searchCadence: '5m', serverInvestigations: true, areInvestigations: state.enabled } });
     }
     if (!path.startsWith(list)) return route.fulfill({ status: 403, json: {} });
     calls.push(req.method() + ' ' + path);
@@ -690,6 +690,18 @@ for (const lost of [false, true]) {
     expect(state.decisions).toHaveLength(0);
   });
 }
+
+test('a start-over blocks the prior session link before exposing a question or deciding its Search', async ({ page }) => {
+  const { posts, state, calls } = await setup(page, true, true);
+  state.eventDataset = 'apm_events_r1234567890abcdef';
+  posts.push(JSON.stringify({ datasetId: 'my_spans', question }));
+  await page.goto('/investigate/one');
+  await expect(page.getByText(/another application or an earlier setup/)).toBeVisible();
+  await expect(page.getByText(question, { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Follow up in this investigation')).toHaveCount(0);
+  expect(calls.some(call => call.startsWith('POST'))).toBe(false);
+  expect(state.decisions).toEqual([]);
+});
 
 for (const theme of ['light', 'dark'] as const) {
   test('a direct link opens history with a usable composer and redacted copy actions in ' + theme, async ({ page }) => {

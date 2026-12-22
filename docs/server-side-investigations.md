@@ -5,11 +5,22 @@ APM 0.20.9 packages the **APM Investigator** as agent `apm` inside app
 to `default/agents/apm/`. No separate app, credentials, schedules, external
 proxy, web search or MCP integration is required.
 
+## Application history
+
+On 0.23.5, open a session in the application where it began. The list
+shows timestamps for your sessions across applications. APM checks the
+dataset and application before displaying the conversation. A start-over
+retires the old links, even if you later return to the same dataset.
+Older sessions with no recorded application ID work only on the original
+primary dataset before its first reset. Start a new investigation if
+APM cannot identify the earlier setup. No old transcript is deleted.
+
 ## Run a server investigation
 
 1. Open **Configuration → Workspace → Server-side investigations**. Use the
    switch and confirm **Enable server investigations**. This saves the
-   installation-wide `areInvestigations` flag in `settings/app`. No
+   `areInvestigations` flag in `settings/app` for the primary or in
+   `applications/<id>/settings` for an additional monitored application. No
    re-provisioning is needed. The retired provider's setting is ignored.
 2. Click **Investigate** on a service, dependency, operation, trace,
    incident or alert to start one retained server session immediately.

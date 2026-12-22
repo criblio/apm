@@ -16,7 +16,7 @@ async function setup(page: Page, registry?: { version: number; applications: (ty
   });
   // The Cribl shell supplies the installation base. Vite preview serves
   // relative assets directly and needs the equivalent on nested routes.
-  await page.route('**/applications/**', async route => {
+  await page.route('**/{applications,service}/**', async route => {
     if (!route.request().isNavigationRequest()) return route.fallback();
     const response = await route.fetch();
     await route.fulfill({ response, body: (await response.text()).replace('<head>', '<head><base href="/">') });
@@ -323,6 +323,72 @@ test('activate monitoring separately, browse the registered source and fail clos
   await expect(page.locator('#dataset-input')).toHaveCount(0);
   expect(jobs).toEqual([]);
   expect(writes).toEqual(['PUT /api/v1/kvstore/applications/registry']);
+});
+
+test('two monitored applications keep checkout counts and firing badges separate across reloads', async ({ page, context }) => {
+  const other = await context.newPage();
+  const suffix = '_a' + shop.id.slice(4);
+  const prefix = 'apm_' + shop.id.slice(4) + '__';
+  const path = link(shop.id) + '/monitor';
+  const registry = { version: 2, applications: [{ ...shop, monitoring: true }] };
+  const now = 1790000012;
+  let outage = true;
+
+  async function monitor(tab: Page) {
+    const { jobs, writes } = await setup(tab, registry);
+    const metrics: string[] = [];
+    const result = (rows: object[]) => ({
+      contentType: 'application/x-ndjson',
+      body: [{ isFinished: true, totalEventCount: rows.length }, ...rows].map(r => JSON.stringify(r)).join('\n') + '\n',
+    });
+    await tab.route('**/kvstore/applications/' + shop.id + '/settings', route =>
+      route.fulfill({ json: { dataset: 'shop', eventDataset: 'apm_events' + suffix } }));
+    // Responses depend solely on the requested resources. Both tabs can
+    // see both mock datasets, just like a member with access to both.
+    await tab.route('**/search/query?**', route => {
+      const query = new URL(route.request().url()).searchParams.get('query') ?? '';
+      metrics.push(query);
+      const series = /\bcriblapm_requests_total\w*/.exec(query)?.[0];
+      const requests = series === 'criblapm_requests_total' ? 111 : series === 'criblapm_requests_total' + suffix ? 222 : 0;
+      return route.fulfill(result(requests ? [{
+        _kind: 'sample', _value: requests, _time: now, svc: 'checkout', outcome: 'ok', operation: 'POST /orders',
+      }] : []));
+    });
+    await tab.route('**/search/jobs/*/results?**', route => {
+      const id = new URL(route.request().url()).pathname.split('/').at(-2);
+      const query = jobs[Number(id) - 1];
+      const secondary = query.includes('"' + prefix + 'home_alerts"');
+      return route.fulfill(result(secondary || query.includes('"criblapm__home_alerts"') ? [{
+        jobId: (now * 1000) + '.now', svc: 'checkout', alert_status: secondary && outage ? 'firing' : 'ok',
+      }] : []));
+    });
+    return { metrics, jobs, writes };
+  }
+
+  const primary = await monitor(page);
+  const second = await monitor(other);
+  const detail = '/service/checkout?range=-15m';
+  await Promise.all([page.goto(detail), other.goto(path + detail)]);
+  for (const recovering of [false, true]) {
+    if (recovering) {
+      outage = false;
+      await Promise.all([page.reload(), other.reload()]);
+    }
+    await expect(page.getByText(/^111 requests/)).toBeVisible();
+    await expect(other.getByText(/^222 requests/)).toBeVisible();
+    await expect(page.getByTestId('alert-badge')).toHaveCount(0);
+    if (!recovering) await expect(other.getByTestId('alert-badge')).toHaveText('firing');
+    else await expect(other.getByTestId('alert-badge')).toHaveCount(0);
+    for (const [state, name] of [[primary, 'criblapm__'], [second, prefix]] as const) {
+      await expect.poll(() => state.jobs.filter(q => q.includes('"' + name + 'home_alerts"')).length)
+        .toBeGreaterThanOrEqual(recovering ? 2 : 1);
+      expect(state.writes).toEqual([]);
+      expect(state.metrics.flatMap(q => q.match(/\bcriblapm_\w+/g) ?? [])
+        .every(metric => metric.endsWith(suffix) === (state === second))).toBe(true);
+    }
+    expect(second.jobs.join('\n')).not.toMatch(/criblapm__|dataset="(?:warehouse|apm_events|otel)"/);
+    expect(primary.jobs.join('\n')).not.toContain(shop.id.slice(4));
+  }
 });
 
 test('Cribl delivers the monitoring bookmark after iframe load with an implicit primary dataset', async ({ page }) => {
