@@ -29,7 +29,7 @@ jobs:
           fi
       # Framework packages are public on npmjs; no registry token or
       # framework checkout is required.
-      - uses: criblio/cribl-search-app-framework/.github/actions/release-build@3b41eed6442ea3a9abe6094b2acb6b9ec49831fd
+      - uses: criblio/cribl-search-app-framework/.github/actions/release-build@24faed6bcf2699d8993ca09f89ce1e313c448717
       - name: Upgrade the shared validation workspace with the exact candidate
         env:
           CRIBL_BASE_URL: ${{ secrets.CRIBL_RELEASE_VALIDATION_BASE_URL }}
