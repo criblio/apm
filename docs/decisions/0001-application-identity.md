@@ -34,6 +34,29 @@ support explicit, bounded telemetry previews only. Never fall back to another
 application's scheduled data. Leave the installed writer running. Switching
 must neither provision nor enable a second writer.
 
+## Implementation on 0.23.0
+
+`applications/registry` in app KV holds version 1 and an array of records
+with `id`, `name`, `kind` and `dataset`. A preview has an opaque
+`app-<uuid without hyphens>` ID. The installed application is derived on
+read as `primary`. A confirmed start-over issues an event storage suffix.
+Include that suffix in the new installed ID so old application links expire.
+Honor an installed display name only when both ID and dataset match the
+live binding. Legacy unscoped routes always use the installed application.
+
+Use one registry snapshot per edit. Recheck the installed binding and
+registry immediately before PUT, then verify the result with a single GET
+even if the write response was lost. The KV interface has no atomic
+compare-and-swap. Serialize edits operationally during the pilot. A
+simultaneous write between the check and save can still replace an edit.
+Resolve concurrent editing before broader rollout.
+
+Read dataset or view metadata on registration and when opening a preview.
+Accept the view ID even when Search withholds the underlying query. Use
+only the selected source for bounded previews and group service samples by
+namespace and name inside that selection. No new access grants are needed
+for this pilot. A user without permission to read a view receives an error.
+
 ## Consequences
 
 This is a trusted-workspace pilot. App-wide grants and shared KV prevent

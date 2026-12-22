@@ -44,3 +44,43 @@ Check concurrent tabs, stale edits, unreadable KV, denied Search, invalid
 IDs, delayed responses and back navigation. Confirm no scheduled data,
 metrics, alert writes or agent sessions bleed into preview. Exercise both
 themes, compact navigation and keyboard input.
+
+## Phase 1 implementation · December 22 UTC
+
+The 0.23.0 candidate exposes **Applications → Manage applications**.
+The first row reflects the existing installation. The shared registry is
+created only when an operator confirms a registration or rename. Selecting
+an application changes the route in the current tab. A copied application
+link contains its stable ID. It carries no query, trace or telemetry.
+
+![The installed application and two synthetic previews](screenshots/2026-12-21-application-foundation/applications.png)
+
+The preview checks access to a single dataset or view. The operator can
+sample up to 100 spans from the last 15 or 60 minutes, choose a service
+by namespace and name, then request up to 100 spans in a three-minute
+trace window. No service catalog, metric, incident or Investigator panel
+from the installed application appears in a preview. Existing links retain
+their original meaning.
+
+![Application menu and trace from a simulated source](screenshots/2026-12-21-application-foundation/switch.png)
+
+### Evidence and limits
+
+- Local verification passed 932 unit tests and 134 Chromium tests. Lint,
+  type checking, static security checks and inspection of the 49-file
+  `apm-0.23.0.tgz` package passed.
+- The new [browser tests](../../tests/local/applications.spec.ts) use simulated
+  Search and KV responses. They exercise two tabs with the same service
+  name, distinct trace IDs, copied links, rename, a lost write response,
+  stale edits, corrupt storage, denied access and browser history. A
+  narrow-screen switch cancels only the abandoned preview job.
+- The namespace test checks a matching span ID under a different service
+  namespace. The wrong match is rejected. The Investigator's fixed trace
+  template stays unchanged.
+- The staging dry run reported all 35 searches unchanged and acceleration
+  current. App and agent policies are unchanged. APM has no new schedules.
+- Simulated previews do not establish production support for Dataset Views.
+  Phase 2 must isolate the scheduled paths. Phase 3 must exercise real views
+  before a mapper can create one. Keep the pilot in a trusted workspace with
+  one registry editor at a time. Do not tag 0.23.0 or promote this preview as
+  a complete multi-application release.

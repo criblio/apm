@@ -50,6 +50,21 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   Keep the agent definition in `config/agents/apm/` so the SDK packages
   it with the existing installation.
 
+## Application isolation
+
+Follow [ADR 0001](decisions/0001-application-identity.md). Resolve registered
+IDs through `src/api/applications.ts` and pass the selected source explicitly
+to preview queries. Keep the framework dataset, event binding, policies,
+provisioner and legacy routes pointed at the installed application.
+Application switching must never call the start-over flow.
+
+Build the app, then run `npx playwright test --config playwright.local.config.ts tests/local/applications.spec.ts`.
+The fixtures supply the shell base for nested links, record all writes and
+reject unexpected traffic. For host verification, use a trusted workspace.
+Review and cancel a registration to test the editor without changing KV.
+Use synthetic data for screenshots. View-backed monitoring and the
+[ARE mapper](decisions/0002-telemetry-mapping.md) require separate validation.
+
 ## Updating the scaffold
 
 Dependabot proposes weekly CLI updates. Vite loads the CLI's shipped

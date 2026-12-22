@@ -15,11 +15,11 @@ UI responsiveness as a regression check.
 
 Develop on **0.23.0**. Reserve **v0.30.0** for the complete, tested feature.
 The [session plan](docs/sessions/2026-12-21-application-foundation.md) links
-the decisions and test cases. These are implementation phases, not release tags.
+the decisions and test cases. Each phase contributes to the same release.
 
 | Order | Work | Exit test |
 |---|---|---|
-| 1 · In progress | [Application registry, upgrade, switcher and routing](docs/decisions/0001-application-identity.md). One primary dataset or view per application. | Existing installation opens without rewriting any resource. Add a second source, switch in independent tabs, follow a bookmark and recover from an unknown ID or denied read. Preview cannot use the installed application's monitors. |
+| 1 · Implemented for review | [Application registry, upgrade, switcher and routing](docs/decisions/0001-application-identity.md). One primary dataset or view per application. | Existing installation opens without rewriting any resource. Add a second source, switch in independent tabs, follow a bookmark and recover from an unknown ID or denied read. Preview cannot use the installed application's monitors. |
 | 2 | Isolate monitoring and bound backend workload. Scope searches, caches, derived metrics, event history, incident actions, policies, notifications and both Investigators. | Two applications share a service name. Only the injected one fires, groups and recovers. No leakage across refresh, restart or simultaneous evaluations. Compare 1, 2 and 10 applications against the single-app cost and latency baseline. |
 | 3 | Prove [Dataset View compatibility](docs/decisions/0002-telemetry-mapping.md) on supported Lake and engine inputs. | Verify time ranges, field access, permissions and the full scheduled and interactive query set on equivalent direct and view fixtures. Measure scan and latency cost. |
 | 4 | Add the embedded ARE Telemetry Mapper. Profile approved sources, propose mappings, validate and preview before creation. | An operator can review, reject or create a named view from a bounded sample of a mixed dataset. Verify the saved definition and coverage before binding. Edits and denied access fail safely. |

@@ -170,6 +170,29 @@ incidents. The scheduled backend writer requires an explicit ownership and
 authority transfer. An upgrade keeps the existing writer. Verify the first
 completed evaluation before relying on alert coverage.
 
+## Preview a second application on the 0.23.0 development line
+
+Open **Applications → Manage applications**. Your existing source appears
+as **Installed**. The name initially matches its dataset. Renaming it leaves
+its searches, history, alerts and bookmarks intact.
+
+1. Choose **Add application**, enter a shared display name and select a
+   different span dataset or enter an existing Dataset View ID. View support
+   is experimental and requires permission to read that view.
+2. Review the name and source before confirming. Everyone using this APM
+   installation can see the registration. Keep secrets out of both fields.
+3. Choose the application, select **Check last 15 minutes**, then pick a
+   sampled service and **Preview trace**. **Copy application link** shares
+   the selected application. Recipients run their own checks.
+
+Each tab has its own selection. Only the installed application runs
+continuous monitoring. Additional applications run bounded searches on
+demand. **Configuration → Setup** changes the monitored installation.
+Starting over there retires existing searches and starts fresh history.
+Use **Applications** to switch safely. See the
+[application decision](docs/decisions/0001-application-identity.md) for
+the trusted-workspace boundary.
+
 ## What you get
 
 - **Overview** — system health at a glance: detected issues, golden
