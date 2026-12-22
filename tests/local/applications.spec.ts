@@ -82,7 +82,9 @@ test('adopt without writing, register and rename with confirmation, recover a lo
   await expect(page.getByRole('link', { name: shop.name })).toBeVisible();
   flags.lost = false;
   const id = flags.registry!.applications[0].id;
-  await page.getByRole('button', { name: 'Rename Storefront' }).click();
+  await page.getByRole('button', { name: 'Storefront' }).click();
+  await expect(page.getByRole('heading', { name: 'Storefront settings' })).toBeVisible();
+  await expect(page).toHaveURL('/applications');
   await page.getByLabel('Application name').fill('Online store');
   await page.getByRole('button', { name: 'Review rename' }).click();
   await page.getByRole('button', { name: 'Confirm rename' }).click();
@@ -100,6 +102,49 @@ test('adopt without writing, register and rename with confirmation, recover a lo
   expect(writes).toEqual(Array(3).fill('PUT /api/v1/kvstore/applications/registry'));
   expect(jobs).toEqual([]);
   expect(unexpected).toEqual([]);
+});
+
+test('browse view IDs across pages without exposing queries, review and cancel, then replace only this preview', async ({ page }) => {
+  const { flags, jobs, writes } = await setup(page, { version: 1, applications: [shop] });
+  let denied = true;
+  await page.route('**/search/dataset/views?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('limit')).toBe('100');
+    if (denied) return route.fulfill({ status: 403 });
+    const offset = Number(params.get('offset'));
+    return route.fulfill({ json: { items: [{ id: offset ? orders.dataset : 'first', query: 'secret definition' }], offset, totalCount: 2, count: 1 } });
+  });
+  await page.goto('/applications');
+  await page.getByRole('button', { name: 'Storefront' }).click();
+  await page.getByText('Dataset View', { exact: true }).click();
+  const browse = page.getByRole('button', { name: 'Browse Dataset Views' });
+  await browse.click();
+  await expect(page.getByText(/Access denied listing Dataset Views/)).toBeVisible();
+  await expect(page.getByLabel('Dataset View ID')).toBeEditable();
+  denied = false;
+  await browse.press('Enter');
+  await page.getByRole('button', { name: 'More Dataset Views' }).click();
+  await expect(page.getByText('secret definition')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'first' })).toBeVisible();
+  const choice = page.getByRole('button', { name: orders.dataset });
+  await expect(choice).toBeVisible();
+  if (process.env.APM_GUIDE_SHOTS) await page.screenshot({ path: process.env.APM_GUIDE_SHOTS + '/view-browser.png' });
+  await choice.click();
+  await page.getByRole('button', { name: 'Review source change' }).click();
+  await expect(page.getByText(/permanently retires/)).toContainText('cannot be undone');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  expect(writes).toEqual([]);
+  await page.getByRole('button', { name: 'Storefront' }).click();
+  await page.getByText('Dataset View', { exact: true }).click();
+  await page.getByLabel('Dataset View ID').fill(orders.dataset);
+  await page.getByRole('button', { name: 'Review source change' }).click();
+  await page.getByRole('button', { name: 'Replace preview' }).click();
+  await expect(page.getByText('Saved settings for Storefront.')).toBeVisible();
+  expect(flags.registry?.applications).toEqual([{ ...orders, name: 'Storefront', id: expect.stringMatching(/^app-/) }]);
+  await page.goto(link(shop.id));
+  await expect(page.getByRole('alert')).toContainText('unavailable');
+  expect(writes).toEqual(['PUT /api/v1/kvstore/applications/registry']);
+  expect(jobs).toEqual([]);
 });
 
 test('switch between same-named services in two tabs, including a view and browser history', async ({ page, context }) => {

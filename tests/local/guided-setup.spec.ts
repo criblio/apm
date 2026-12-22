@@ -66,6 +66,7 @@ async function setup(page: Page, installed = false, storageReady = installed) {
       return route.fulfill({ body: [JSON.stringify({ isFinished: true }), ...rows.map(r => JSON.stringify(r))].join('\n') + '\n' });
     }
     if (request.method() !== 'GET') writes.push(request.method() + ' ' + path);
+    if (path.endsWith('/kvstore/applications/registry')) return route.fulfill({ status: 404, json: { message: 'Key not found' } });
     if (path.endsWith('/kvstore/settings/app')) {
       if (request.method() === 'PUT') Object.assign(settings, request.postDataJSON());
       return route.fulfill({ json: settings });
@@ -678,6 +679,27 @@ for (const mode of ['existing', 'reinstall', 'already saved', 'settings only', '
     expect(await page.pageErrors()).toEqual([]);
   });
 }
+
+test('Manage applications opens settings and uses the same irreversible installed reset', async ({ page }) => {
+  const { plan, settings, writes } = await existingWorkspace(page);
+  await page.goto('/applications');
+  await page.getByRole('button', { name: 'warehouse' }).press('Enter');
+  await expect(page.getByRole('link', { name: 'Monitoring settings' })).toHaveAttribute('href', '/configuration');
+  await page.locator('#dataset-input').fill('new_lake');
+  await page.getByRole('button', { name: 'Review changes' }).click();
+  await expect(page.getByText('This change cannot be undone.')).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Searches to delete' }).getByRole('listitem')).toHaveCount(plan.length);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('#dataset-input')).toHaveValue('warehouse');
+  expect(writes).toEqual([]);
+  await page.locator('#dataset-input').fill('new_lake');
+  await page.getByRole('button', { name: 'Review changes' }).click();
+  await page.getByRole('button', { name: 'Start over with new_lake' }).click();
+  await expect(page.locator('#workload-heading')).toBeFocused();
+  expect(settings.dataset).toBe('new_lake');
+  expect(plan).toHaveLength(0);
+  expect(settings.eventDataset).toMatch(/^apm_events_r/);
+});
 
 test('start over refuses notification bindings, allows cancellation and detects changes at confirmation', async ({ page }) => {
   const { plan, settings, writes, state } = await existingWorkspace(page);

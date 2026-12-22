@@ -53,10 +53,12 @@ export default function StartOver({ previous, installed, selected, saving, onSav
   return <div className={s.checkNotice}>
     <strong>Start over with {selected}</strong>
     <p>Changing the telemetry dataset starts a new APM setup for everyone.
-      {installed !== selected && <> The previous source was <code>{installed}</code>.</>} New alerts, baselines and derived metrics start fresh.</p>
+      {installed !== selected && <> The previous source was <code>{installed}</code>.</>} This removes the previous
+      alert, incident and deployment history from APM and resets baselines and derived metrics. The new application
+      starts with the dataset name. Old application links expire. Returning to the old source starts over again.</p>
     {plan && <>
       <p>Create <code>{plan.storage.id}</code> for new events and update <code>settings/app</code> to use <strong>{selected}</strong>.
-        Storage charges may apply. Existing datasets stay intact.</p>
+        Storage charges may apply. Existing source and event datasets stay in Search under their retention policies.</p>
       {plan.rows.length > 0 && <>
         <p>This permanently deletes the following {plan.rows.length} saved searches. Cached results, schedules and
           ownership and custom edits will be lost. Alerting pauses until you finish setup and create new searches.

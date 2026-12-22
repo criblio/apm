@@ -6,10 +6,16 @@ import { CRIBLAPM_PREFIX, getProvisioningPlan, splitLatencySchedules } from './p
 import { notificationCounts } from './searchHandoff';
 import { loadAppSettings, saveDatasetPair } from './appSettings';
 import type { SearchRow } from './handoffPlan';
+import { readRegistry, validDataset } from './applications';
 
 export type PreviousSource = { dataset: string; eventDataset?: string };
 
-async function verifySettings(previous: PreviousSource) {
+async function verifySettings(previous: PreviousSource, dataset: string) {
+  if (!validDataset(dataset, 'dataset') || previous.eventDataset === dataset) throw Error('Choose a valid telemetry dataset.');
+  const registry = await readRegistry().catch(() => { throw Error('Could not verify the application registry. Check KV access.'); });
+  if (registry.applications.some(row => row.id.startsWith('app-') && row.dataset === dataset)) {
+    throw Error('This source already belongs to another application. Review Manage applications.');
+  }
   const latest = await loadAppSettings().catch(() => { throw Error('Could not read settings/app. Check permissions before starting over.'); });
   if ((latest.dataset ?? 'otel') !== previous.dataset || latest.eventDataset !== previous.eventDataset) {
     throw Error('Dataset settings changed. Reload Configuration before starting over.');
@@ -44,7 +50,7 @@ async function inventory(http: HttpClient) {
 }
 
 export async function previewStartOver(http: HttpClient, previous: PreviousSource, dataset: string) {
-  await verifySettings(previous);
+  await verifySettings(previous, dataset);
   const rows = await inventory(http);
   const storage = await inspectEventStorage(http, dataset, undefined, newEventDataset());
   if (storage.action !== 'create') throw Error('The proposed event dataset already exists. Review again.');
@@ -56,7 +62,7 @@ export type StartOverPlan = Awaited<ReturnType<typeof previewStartOver>>;
 export async function startOver(http: HttpClient, plan: StartOverPlan, progress: (message: string) => void) {
   const { previous, rows, dataset, storage } = plan;
   const check = async () => {
-    await verifySettings(previous);
+    await verifySettings(previous, dataset);
     const current = await inventory(http);
     if (current.length !== rows.length || current.some((row, i) => fingerprint(row) !== fingerprint(rows[i]))) {
       throw Error('The saved searches changed. Reload and review the new list.');

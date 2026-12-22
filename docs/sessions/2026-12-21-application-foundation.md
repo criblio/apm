@@ -84,3 +84,14 @@ their original meaning.
   before a mapper can create one. Keep the pilot in a trusted workspace with
   one registry editor at a time. Do not tag 0.23.0 or promote this preview as
   a complete multi-application release.
+
+## Management follow-up · 0.23.1
+
+Use untagged 0.23.x patches for staging. The deployer skips equal versions.
+Clicking a name now edits that application. The separate Open action and
+switcher navigate. Browse both source collections with offset and limit,
+keeping only IDs in the UI. A source replacement retires the old identity.
+The installed application uses the reviewed start-over flow. A preview has
+no scheduled history and needs only a reviewed registry replacement.
+
+![Browsing synthetic Dataset Views](screenshots/2026-12-21-application-foundation/view-browser.png)

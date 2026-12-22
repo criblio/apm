@@ -33,7 +33,7 @@ function validName(name: string) {
   return !!name && name === name.trim() && name.length <= 80 && !/[\p{Cc}\p{Cf}]/u.test(name);
 }
 
-function validDataset(id: string, kind: Application['kind']) {
+export function validDataset(id: string, kind: Application['kind']) {
   return validSource(id) && id !== DEFAULT_EVENT_DATASET && !history.test(id) &&
     (kind === 'dataset' || /^[a-zA-Z0-9_]+$/.test(id));
 }
@@ -91,16 +91,32 @@ export function registration(registry: Registry, binding: Binding, draft: Omit<A
   return { row, next: parseRegistry({ version: 1, applications: [...keep, row] }) };
 }
 
+// Replacing a preview retires its old ID. Never let a previously shared
+// link start reading another source or treat a monitored app as a preview.
+export function replacePreview(registry: Registry, binding: Binding, current: Application, draft: Omit<Application, 'id'>) {
+  if (!generated.test(current.id) || current.dataset === draft.dataset.trim() ||
+      !registry.applications.some(row => row.id === current.id && row.kind === current.kind &&
+        row.dataset === current.dataset && row.name === current.name)) {
+    throw Error('Check the application and select a different source before starting over.');
+  }
+  const other = registry.applications.filter(row => row.id !== current.id);
+  return registration({ ...registry, applications: other }, binding, draft);
+}
+
 export async function readRegistry(signal?: AbortSignal): Promise<Registry> {
   const result = await kvGetJson<unknown>(REGISTRY_KEY, signal);
   return result.found ? parseRegistry(result.value) : { version: 1, applications: [] };
+}
+
+export function sourceCollection(kind: Application['kind']) {
+  return '/m/default_search/search/' + (kind === 'view' ? 'dataset/views' : 'datasets');
 }
 
 // An item lookup needs only the selected resource. Never request the
 // definition of a view as a prerequisite for using it with read-only access.
 export async function verifySource(row: Application, signal: AbortSignal) {
   if (!validDataset(row.dataset, row.kind)) throw Error('Invalid telemetry source ID.');
-  const path = row.kind === 'view' ? '/m/default_search/search/dataset/views/' + encodeURIComponent(row.dataset)
+  const path = row.kind === 'view' ? sourceCollection(row.kind) + '/' + encodeURIComponent(row.dataset)
     : datasetPath(row.dataset);
   const response = await fetch(apiUrl().replace(/\/$/, '') + path, { signal });
   if (response.status === 403) throw Error('Access denied. Check read access to this source in Search and App Settings → Permissions.');

@@ -31,7 +31,7 @@ Two principles govern every requirement below:
   pack (`apm-X.Y.Z.tgz`), running in a sandboxed iframe inside a Cribl
   Cloud workspace.
 - Monitor one installed application (default source `otel`). Each application
-  has one primary dataset or Dataset View. On the 0.23.0 development line,
+  has one primary dataset or Dataset View. On the 0.23.x development line,
   additional applications support interactive span and trace previews.
   Keep their data separate from the installed monitors, metrics, history
   and Investigator. See [ADR 0001](docs/decisions/0001-application-identity.md).
@@ -52,7 +52,7 @@ All routes wrap in a resilience boundary. Route table:
 |---|---|
 | `/` | Overview: detected issues, KPI tiles, services-needing-attention table, recent alert events, quick links. |
 | `/setup` | First-run guide and optional backfill. |
-| `/applications` | Shared registry with reviewed additions and renames. |
+| `/applications` | Browse datasets and views, choose a name to edit settings, review any irreversible source change and use Open to navigate. |
 | `/applications/:applicationId` | Resolve a stable ID to the installed Overview or an isolated, on-demand preview. Unavailable IDs show recovery without running a fallback query. |
 | `/services` | Service catalog: sortable table with rate/error/percentiles, sparklines, delta chips vs prior window, health tint; slowest trace classes; error classes; operation anomalies; auto-refresh selector. |
 | `/map` | Service map: force-directed dependency graph with per-node health halo, log-scaled node size, edge health, messaging (Kafka) edges, ghost nodes for silent services, pan/zoom, pinnable tooltips, isometric variant. |

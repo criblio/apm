@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, TextField } from '@capra/core';
-import { validSource } from '../api/setupPreview';
+import { sourceCollection, validDataset, type Application } from '../api/applications';
 import { apiUrl } from '../api/cribl';
-import { DEFAULT_EVENT_DATASET } from '../api/eventDataset';
 import collector from '../../docs/otel-collector.yaml?raw';
 import s from './SettingsPage.module.css';
 
@@ -32,49 +31,58 @@ export function ConnectTelemetry() {
 }
 
 type Props = {
+  kind?: Application['kind'];
   draft: string;
   saving: boolean;
   eventDataset?: string;
   onChange: (value: string) => void;
 };
 
-export function TelemetrySource({ draft, saving, eventDataset, onChange }: Props) {
+export function TelemetrySource({ kind = 'dataset', draft, saving, eventDataset, onChange }: Props) {
+  const view = kind === 'view';
+  const noun = view ? 'Dataset Views' : 'datasets';
+  const singular = view ? 'Dataset View' : 'dataset';
   const [sources, setSources] = useState<string[]>();
+  const [next, setNext] = useState<number>();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
-  const valid = validSource(draft.trim());
+  const valid = validDataset(draft.trim(), kind);
 
   // Listing depends on the member's own access. A known ID still works
   // with only the app's individual dataset GET grant.
-  async function browse() {
-    if (sources) { setOpen(!open); return; }
+  async function browse(offset = 0) {
+    if (sources && !offset) { setOpen(!open); return; }
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setPending(true);
     setMessage('');
     try {
-      const response = await fetch(apiUrl().replace(/\/$/, '') + '/m/default_search/search/datasets?offset=0&limit=100',
+      const response = await fetch(apiUrl().replace(/\/$/, '') + sourceCollection(kind) + '?offset=' + offset + '&limit=100',
         { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]) });
+      if (response.status === 403) {
+        if (!controller.signal.aborted) setMessage('Access denied listing ' + noun + '. Enter a ' + singular + ' ID or ask an administrator for list access.');
+        return;
+      }
       if (!response.ok) throw Error();
-      const { items, totalCount } = await response.json();
-      if (!Array.isArray(items)) throw Error();
-      const ids = items.filter(row => typeof row?.id === 'string' && validSource(row.id) &&
-        row.id !== eventDataset && row.id !== DEFAULT_EVENT_DATASET && !/^apm_events_r[a-f0-9]{16}$/.test(row.id) &&
+      const { items, totalCount, offset: actual } = await response.json();
+      if (!Array.isArray(items) || (actual !== undefined && actual !== offset)) throw Error();
+      const ids = items.filter(row => typeof row?.id === 'string' && validDataset(row.id, kind) && row.id !== eventDataset &&
         !row.engineDeleted && row.managedBy !== 'lhe_metrics')
         .map(row => row.id as string).sort();
       if (controller.signal.aborted) return;
-      if (!ids.length) setMessage('No source suggestions on this page. Enter a dataset ID from Search.');
-      else {
-        setSources([...new Set(ids)]);
+      const more = items.length && (typeof totalCount === 'number' ? totalCount > offset + items.length : items.length === 100);
+      setNext(more ? offset + items.length : undefined);
+      if (!ids.length) setMessage('No eligible ' + noun + ' on this page. Enter a ' + singular + ' ID from Search.');
+      if (ids.length || more) {
+        setSources(previous => [...new Set([...(previous ?? []), ...ids])]);
         setOpen(true);
-        if (totalCount > items.length || items.length === 100) setMessage('Showing the first page. Enter another dataset ID directly.');
       }
     } catch {
-      if (!controller.signal.aborted) setMessage('Could not list datasets. Enter a dataset ID or ask a Search administrator for list access.');
+      if (!controller.signal.aborted) setMessage('Could not list ' + noun + '. Enter a ' + singular + ' ID or retry.');
     } finally {
       request.current = null;
       if (!controller.signal.aborted) setPending(false);
@@ -83,25 +91,28 @@ export function TelemetrySource({ draft, saving, eventDataset, onChange }: Props
 
   return <div className={s.field}>
     <div className={s.sourceRow}>
-      <TextField label="Dataset name" id="dataset-input" disabled={saving} maxLength={128}
+      <TextField label={view ? 'Dataset View ID' : 'Dataset name'} id="dataset-input" disabled={saving} maxLength={128}
         aria-invalid={!valid} type="text" value={draft} onChange={onChange}
-        placeholder="Dataset ID" spellCheck={false} autoCapitalize="none" autoComplete="off" />
-      <Button variant="secondary" disabled={saving || pending} aria-expanded={open} onClick={browse}>
-        {pending ? 'Loading…' : open ? 'Hide datasets' : 'Browse datasets'}
+        placeholder={view ? 'Dataset View ID' : 'Dataset ID'} spellCheck={false} autoCapitalize="none" autoComplete="off" />
+      <Button variant="secondary" disabled={saving || pending} aria-expanded={open} onClick={() => void browse()}>
+        {pending ? 'Loading…' : (open ? 'Hide ' : 'Browse ') + noun}
       </Button>
     </div>
     {!valid && draft.trim() && <div className={s.fieldHelp} role="alert">
       {/^metrics(?:_|$)/i.test(draft.trim()) ? 'Choose the span dataset. Metrics use a separate dataset.'
-        : 'Use letters, numbers, underscores and hyphens.'}
+        : view ? 'Use letters, numbers and underscores. Choose a telemetry view.'
+        : 'Use letters, numbers, underscores and hyphens. Choose a telemetry dataset.'}
     </div>}
     {message && <p role="status" className={s.fieldHelp}>{message}</p>}
-    {open && <div className={s.suggestions} role="group" aria-label="Available datasets">
+    {open && <div className={s.suggestions} role="group" aria-label={'Available ' + noun}>
       {sources?.map(id => <button key={id} type="button" aria-pressed={id === draft}
-        className={s.suggestion} disabled={saving} onClick={() => {
+        className={s.suggestion} disabled={saving || pending} onClick={() => {
           onChange(id);
           setOpen(false);
           document.getElementById('dataset-input')?.focus();
         }}>{id}</button>)}
+      {next !== undefined && <Button size="sm" variant="secondary" disabled={saving || pending}
+        onClick={() => void browse(next)}>{'More ' + noun}</Button>}
     </div>}
   </div>;
 }

@@ -57,6 +57,17 @@ only the selected source for bounded previews and group service samples by
 namespace and name inside that selection. No new access grants are needed
 for this pilot. A user without permission to read a view receives an error.
 
+## Application changes on 0.23.1
+
+Choose an application name to edit settings. A separate Open action or
+the switcher changes the selected application. Both source types support
+paginated browsing and manual ID entry. A rename preserves identity.
+Replacing a preview requires explicit confirmation, retires its ID and
+issues a new one. Replacing a monitored source uses the existing
+start-over review, including named deletions and notification checks.
+Keep old event datasets subject to their retention policies. Never reuse
+old history on a later setup, even if the operator returns to that source.
+
 ## Consequences
 
 This is a trusted-workspace pilot. App-wide grants and shared KV prevent

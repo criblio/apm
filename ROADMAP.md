@@ -13,7 +13,8 @@ UI responsiveness as a regression check.
 
 ## 0.30.0 — Application-aware APM
 
-Develop on **0.23.0**. Reserve **v0.30.0** for the complete, tested feature.
+Develop on **0.23.x**, incrementing the untagged patch for each staging
+upgrade. Reserve **v0.30.0** for the complete, tested feature.
 The [session plan](docs/sessions/2026-12-21-application-foundation.md) links
 the decisions and test cases. Each phase contributes to the same release.
 

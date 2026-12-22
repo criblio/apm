@@ -170,20 +170,27 @@ incidents. The scheduled backend writer requires an explicit ownership and
 authority transfer. An upgrade keeps the existing writer. Verify the first
 completed evaluation before relying on alert coverage.
 
-## Preview a second application on the 0.23.0 development line
+## Manage applications on the 0.23.x development line
 
 Open **Applications → Manage applications**. Your existing source appears
 as **Installed**. The name initially matches its dataset. Renaming it leaves
 its searches, history, alerts and bookmarks intact.
 
-1. Choose **Add application**, enter a shared display name and select a
-   different span dataset or enter an existing Dataset View ID. View support
+1. Choose **Add application**, enter a shared display name and use
+   **Browse datasets** or **Dataset View → Browse Dataset Views**.
+   You can also enter a known ID when listing is unavailable. View support
    is experimental and requires permission to read that view.
 2. Review the name and source before confirming. Everyone using this APM
    installation can see the registration. Keep secrets out of both fields.
-3. Choose the application, select **Check last 15 minutes**, then pick a
+3. Choose **Open preview**, select **Check last 15 minutes**, then pick a
    sampled service and **Preview trace**. **Copy application link** shares
    the selected application. Recipients run their own checks.
+
+Click an application name to edit its settings. Changing a preview source
+permanently retires its old link. Changing the installed dataset requires
+the same review as starting over from Configuration. APM deletes the
+listed searches, starts new history and returns to setup to rebuild.
+Existing source and event datasets remain in Search.
 
 Each tab has its own selection. Only the installed application runs
 continuous monitoring. Additional applications run bounded searches on
