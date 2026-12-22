@@ -12,6 +12,17 @@ engine-hosted Search datasets. They cannot read native Metrics Datasets or
 other views. View definitions exclude joins, unions, macros and indirect
 references. Results omit `_raw`. Retain `_time` and test effective ranges.
 
+## Phase 3 compatibility decision
+
+Use the view ID in the same quoted dataset selector as a direct source.
+Evaluate operators in the consuming query separately from the restrictions
+on the view definition. A successful metadata request or a sample span
+alone cannot establish compatibility with alerting. Compare the generated
+read paths on the [same interval](../sessions/2026-12-22-dataset-views.md).
+Never use the underlying dataset as a fallback for a failed view read.
+A read-only member may receive a hidden query. Keep testing data access
+independent of permission to edit the view.
+
 ## Proposed decision
 
 Keep one primary source per application and allow additional signal mappings.
