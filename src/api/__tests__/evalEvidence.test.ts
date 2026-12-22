@@ -66,13 +66,19 @@ it('requires fresh, signal-specific evidence for each injection', () => {
   expect('pending').toMatch(new RegExp(checks[0].pattern!));
   expect(checks[1].query).toContain('event_type == "firing"');
   for (const { query } of checks) expect(query).toContain('>= 1234.567');
-  for (const { query } of checks.slice(0, 2)) {
+  for (const { query } of checks) {
     expect(query).toContain('signal_type in ("silent", "traffic_drop")');
   }
   expect(checks[1].query).toContain('dataset="other_data"');
   expect(checks[0].query).toContain('jobId=max');
   expect(checks[1].query).toContain('event_type == "firing"');
+  for (const { query } of checks.slice(2)) {
+    expect(query).toContain('event_type == "attached"');
+    expect(query).toContain('on alert_event_id, fired_at');
+    expect(query).not.toContain('"opened"');
+  }
   expect(checks[3].query).toContain('last_fire_at');
+  expect(checks[3].query).toContain('on incident_id, fired_at');
   expect(() => incidentKqlChecks('payment', payment.expectsIncident!, 0)).toThrow();
 });
 
