@@ -137,7 +137,12 @@ describe('server evidence replay', () => {
       metricCount: 8, missingMetrics: [4],
     });
     const legacy = JSON.stringify({ ...JSON.parse(message), metricPlan: { current: plan.current } });
-    expect(reviewGaps(legacy, at, cards)).toMatchObject({ metricCount: 6, missingMetrics: [4, 5] });
+    const oldCards = JSON.parse(JSON.stringify(cards).replaceAll(' offset 1m', ''));
+    const previous = JSON.stringify({ ...JSON.parse(message), metricPlan: { current: {}, totals: {} } });
+    expect(reviewGaps(previous, at, oldCards)).toBeUndefined();
+    expect(reviewGaps(previous, at, oldCards.slice(1))).toMatchObject({ metricVersion: 'eightReads', missingMetrics: [0] });
+    expect(reviewGaps(message, at, oldCards)?.missingMetrics).toHaveLength(8);
+    expect(reviewGaps(legacy, at, oldCards)).toMatchObject({ metricVersion: 'sixReads', metricCount: 6, missingMetrics: [4, 5] });
     expect(reviewGaps(message, at, cards.slice(1))).toMatchObject({
       missingMetrics: [0], missingTrace: false, start: 1700000000 - 21600, end: 1700000000,
     });

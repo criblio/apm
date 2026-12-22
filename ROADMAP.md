@@ -20,16 +20,23 @@ the decisions and test cases. [Direct source checks and same-name
 replay](docs/sessions/2026-12-22-direct-application-validation.md) passed
 separately. The [episode replay](docs/sessions/2026-12-22-application-alert-replay.md)
 matched 187 historical decisions and rejected a misplaced attachment in
-simulation. **Next, validate a live fault on two isolated monitors with the
-same service name.** Verify delivery at the destination and measure
-scheduling delays before increasing the pilot.
-Two fresh applications can schedule 34 starts in the same minute.
+simulation. The [live pair](docs/sessions/2026-12-22-live-application-isolation.md)
+isolated a payment fault and verified delivery to System Messages. The
+control used synthetic traffic, eight schedules and a browser-only
+registration. A concurrent lookup export failed and the next run recovered.
+The replay flagged a missing post-resolution primary cycle. Exercise the
+timer correction across repeated early slots and rerun the full fault
+before claiming uninterrupted coverage.
+**Next, verify two complete operator-installed monitors**, including
+independent metric exports, cold restart, source access changes and lookup
+reliability under load. Check ten-monitor capacity before expanding the
+pilot. At default cadence the two-plan peak is now 32 starts in one minute.
 Keep the existing phase numbers for traceability.
 
 | Order | Work | Exit test |
 |---|---|---|
 | 1 · Implemented for review | [Application registry, upgrade, switcher and routing](docs/decisions/0001-application-identity.md). Each monitored application uses one direct OTel dataset. Existing Dataset Views support preview only. | Existing installation opens without rewriting any resource. Add a second source, switch in independent tabs, follow a bookmark and recover from an unknown ID or denied read. Preview cannot use the installed application's monitors. |
-| 2 · Direct dataset pilot | [Opt-in monitoring and workload review](docs/sessions/2026-12-22-application-monitoring.md). Validate the [isolation decision](docs/decisions/0003-application-monitoring.md) on a live pair. Scope searches, caches, derived metrics, event history, incident actions, policies, notifications and both Investigators. | Two applications share a service name. Only the injected one fires, groups and recovers. No leakage across refresh, restart or simultaneous evaluations. Compare 1, 2 and 10 applications against the single-app cost and latency baseline. |
+| 2 · Direct dataset pilot | [Opt-in monitoring and workload review](docs/sessions/2026-12-22-application-monitoring.md). Extend the [isolation pilot](docs/decisions/0003-application-monitoring.md) to two fully monitored applications in one installation. Scope searches, caches, derived metrics, event history, incident actions, policies, notifications and both Investigators. | Two applications share a service name. Only the injected one fires, groups and recovers. No leakage across refresh, restart or simultaneous evaluations. Compare 1, 2 and 10 applications against the single-app cost and latency baseline. |
 | 5 · Direct signals | Support partial instrumentation where existing OTel fields or native metric labels identify the application and service. | Show measured coverage and gaps for logs, native metrics and spans. Exclude ambiguous series. Avoid fabricated spans, topology and false zeroes. Validate the agreed portfolio experience. |
 | 6 · Release validation | Validate source drift, access boundaries, scale and operations for direct datasets. | Pass the complete gate below and document measured limits, rollback and recovery. |
 
@@ -77,9 +84,10 @@ can check these without creating a failure or demo events.
 1. **Observe an unfamiliar operator** on a third independent application.
    Measure time to first trace and where they get stuck. Test handoff to
    a second responder and recovery from a partial install and access denial.
-2. **Verify delivery at a real destination.** The documented notification
-   API exposes configuration. An actual receipt still requires independent
-   evidence. Avoid sending synthetic notifications during setup.
+2. **Verify a team destination.** The [staging exercise](docs/sessions/2026-12-22-live-application-isolation.md)
+   confirmed one internal System Messages receipt. Check an operator-approved
+   external destination for one receipt per fire, correct routing and no
+   duplicates on retry. Keep setup free of test sends.
 3. **Exercise real restricted roles.** Repeat the installer and responder
    fixtures in a separate pilot with private searches and revoked grants.
 
@@ -104,7 +112,7 @@ as regression fixtures alongside the new application.
 - **Verify Lake compatibility.** Recheck the integrated [Lake v2 peer fix](https://github.com/criblio/apm/pull/259)
   on an upgraded Lake installation. Verify database edges, messaging
   metrics and all affected scheduled queries on both storage paths. Use
-  this evidence for phases 3 and 5 above.
+  this evidence for the direct-signal checks in phase 5.
   Reuse OTel semantic roles in provisioning, panels and Investigator.
 - **Separate application health from pipeline health.** A missing or stale
   measurement is unknown. Preserve the last trustworthy state and show
@@ -130,7 +138,10 @@ an explicitly configured SLO.
 
 - Reconcile raw inbound RED metrics, filtered alert observations and
   propagated errors for the same operation and absolute window. Show the
-  denominator and entry point. Preserve the baseline during long faults.
+  denominator and entry point. The [paired outage](docs/sessions/2026-12-22-live-application-isolation.md)
+  caught 15 failures in the wrong Investigator window. Keep the minute
+  boundary test and quantify late ingestion before changing emitters.
+  Preserve the baseline during long faults.
   Validate operation-level alerts, abrupt version changes, regional
   failures, a new error class hidden by stable totals, latency tails and
   low-volume services. A p95 policy missed a known p99-only slowdown.

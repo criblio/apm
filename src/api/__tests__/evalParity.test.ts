@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { historyCoverage, previewQuery, replayHistory } from '../../../eval/alertReplay';
-import { assessService, benchmarkTarget, isTargetOperation, mentionsP95Pair, metricAudit } from '../../../eval/investigatorParity';
+import { assessService, benchmarkTarget, isTargetOperation, mentionsP95Pair, metricAudit, preparedReview } from '../../../eval/investigatorParity';
 import { setCurrentDataset } from '@criblio/app-utils/backend-state';
 import { INCIDENT_GROUPER_PRODUCER } from '../generatedEventContract';
 import { alertEvaluator } from '../queries';
+
+it('requires a complete prompt with the expected question and plan before a paid Copilot review', () => {
+  const plan = { version: 'completeMinutes', queries: ['example[900s] offset 1m'] };
+  const question = 'Review orders';
+  const text = JSON.stringify(plan);
+  const body = JSON.stringify({ messages: [{ content: question + '\n' + text }] });
+  expect(preparedReview(body, question, plan)).toBe(true);
+  for (const invalid of [null, body.slice(0, -1), body.replace('offset 1m', 'offset 2m'),
+    JSON.stringify({ context: text, question }), JSON.stringify({ content: question })]) {
+    expect(preparedReview(invalid, question, plan)).toBe(false);
+  }
+});
 
 const t = 1_800_000_000;
 function observation(step: number) {

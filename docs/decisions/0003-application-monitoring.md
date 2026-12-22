@@ -56,6 +56,33 @@ provisional product limit pending measurements, not a capacity guarantee.
 Keep optional broker schedules off by default for additional applications.
 Only the primary needs the backend comparison projection.
 
+Search also requires distinct **display names** across the workspace.
+The [live pilot](../sessions/2026-12-22-live-application-isolation.md)
+rejected a new ID with an existing name. Starting with 0.23.6, append
+` - <hex>` from the registration to each secondary search title, including
+the older split latency schedules. Keep the descriptive part first. A rename
+of the application leaves these titles stable. On an earlier partial setup,
+review the scoped name updates before applying. A display name never
+authorizes APM to adopt a search from another registration.
+
+### Lookup timing
+
+During the two-monitor trial, one primary incident export failed while
+Search was refreshing the other lookup file. Keep primary timing intact.
+For a secondary with five- or ten-minute schedules, publish the incident
+lookup one minute after the panel tick. That is two minutes before the
+grouper. Run the secondary reference lookup one minute before the panel
+tick, changing both offsets from `-75m … -1h` to `-74m … -59m` to keep
+the same nominal 15-minute sample. Evaluator, grouper, fold and metric
+schedules retain their times. A cron change can trigger an immediate
+catch-up run. Both affected searches replace their own derived lookup.
+
+This reduces contention on the default pair. Scheduling jitter can still
+cause overlap. Several secondary applications share a phase, as do the
+infrequent catalog writers. One- and two-minute schedules lack space for
+this separation. Treat successful lookup publication under load as a
+release gate and inspect Search History for failures during a pilot.
+
 ## Investigation history after a reset
 
 As of 0.23.5, use the registration ID for an additional application and

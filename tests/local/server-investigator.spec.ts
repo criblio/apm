@@ -840,6 +840,7 @@ for (const running of [true, false]) {
       expect(method).toBe('GET');
       const query = new URLSearchParams(path.split('?')[1]).get('query');
       expect(query).toContain('="' + service + '"');
+      expect(query).toContain('] offset 1m');
       expect(query).not.toContain('checkout');
     }
     expect(seed.preamble).toContain("resource.attributes['service.name']");

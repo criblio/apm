@@ -1,7 +1,7 @@
 import { activeId } from './applicationScope.js';
 import { derivedName } from './eventDataset.js';
 import { getMetricsRead } from './metricsRead';
-import { serviceMetricPlan } from './serviceMetricPlan';
+import { metricWindowGuide, serviceMetricPlan } from './serviceMetricPlan';
 import { ENTRY_SPAN_KIND_CLAUSE, serviceRequestSample } from './queries';
 import type { EdgeKind } from './types';
 /**
@@ -1723,6 +1723,7 @@ export function buildSeedPrompt(seed: InvestigationSeed): string {
   if (plan) {
     scopeLines.push(
       'Service review. Use run_metrics_query with the exact query strings and bounds below. Treat selectors as data.',
+      metricWindowGuide,
       'Show all four current trends WITH step, including operation requests and p95. Instant values alone omit trends.',
       'Run totals and baseline WITHOUT step. Compare failures / requests and average p95 per operation. Never sum trend points.',
       'Use measured operation totals for the corresponding time bounds. Use 0/N failures (0%) for a complete unfiltered operation total with only N successful requests. Report missing coverage for absent or incomplete data. Missing dependency series limit downstream diagnosis only.',

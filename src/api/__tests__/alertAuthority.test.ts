@@ -194,6 +194,28 @@ const earlyQuestion = { action: 'early' };
 const earlyMeasurements = [{ ...measurement, reference_at: bucket + 3 }, op, ...markers];
 
 describe('backend execution', () => {
+  it.each([false, true])('rechecks a timer waking 1 ms before the slot, stalled clock = %s', async stalled => {
+    const { state, submitted, invoke } = runtime();
+    state.current = earlyView;
+    state.rows = earlyMeasurements;
+    vi.setSystemTime(bucket * 1000);
+    const tick = Date.now;
+    const opens = (bucket + 18) * 1000;
+    vi.spyOn(Date, 'now').mockImplementation(() => {
+      const ms = tick();
+      return ms === opens || (stalled && ms > opens) ? opens - 1 : ms;
+    });
+    const report = await invoke(earlyQuestion);
+    if (stalled) {
+      expect(report).toMatchObject({ state: 'outside-slot' });
+      expect(submitted).toHaveLength(0);
+    } else {
+      expect(report).toMatchObject({ state: 'exported', snapshots: 1 });
+      expect(submitted).toHaveLength(2);
+      expect(submitted.filter(q => q.includes('| export'))).toHaveLength(1);
+    }
+  });
+
   it('only uses the installed timing mode and waits for ingestion before measuring', async () => {
     const { state, submitted, invoke } = runtime();
     vi.setSystemTime(bucket * 1000);

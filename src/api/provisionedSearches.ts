@@ -1,4 +1,4 @@
-import { scheduledId, scope } from './applicationScope.js';
+import { activeId, scheduledId, scheduledName, scope } from './applicationScope.js';
 import { derivedName } from './eventDataset.js';
 /**
  * Declarative inventory of every scheduled Cribl Saved Search that
@@ -344,6 +344,13 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
   // reads its producer's previous run, which is already committed.
   const incidentGrouperCron = offsetCron(cronSchedule, 3);
   const incidentFoldCron = offsetCron(cronSchedule, 4);
+  // Simultaneous lookup exports can fail in Search even for different
+  // filenames. Leave primary and fast schedules alone. Move the secondary
+  // reference one minute earlier, compensating both bounds, and export
+  // membership one minute later, still two minutes before grouping.
+  const cadence = getSearchCadence();
+  const stagger = activeId && (cadence === '5m' || cadence === '10m');
+  const referenceCron = stagger ? offsetCron(cronSchedule, parseInt(cadence, 10) - 1) : cronSchedule;
   const hourly = {
     enabled: true,
     cronSchedule: '0 * * * *',
@@ -431,10 +438,10 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       query: Q.prevWindowSummary(),
       // Equal duration matters. On staging the hour-long classification
       // joins returned different filtered rates even at steady traffic.
-      earliest: '-75m',
-      latest: '-1h',
+      earliest: stagger ? '-74m' : '-75m',
+      latest: stagger ? '-59m' : '-1h',
       sampleRate: 1,
-      schedule: { ...panelCadence },
+      schedule: { ...panelCadence, cronSchedule: referenceCron },
     },
     {
       id: scheduledId('home_alerts'),
@@ -510,7 +517,7 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
       earliest: '-1h',
       latest: 'now',
       sampleRate: 1,
-      schedule: { ...panelCadence },
+      schedule: { ...panelCadence, cronSchedule: stagger ? evalCronSchedule : cronSchedule },
     },
     // ── System Architecture panel caches ────────────────────
     {
@@ -763,7 +770,6 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     // Let the final minute finish ingesting. Move BOTH the cron and the
     // two bounds so the emitted timestamps stay identical and disjoint.
     // Keep legacy fast schedules on their original phase.
-    const cadence = getSearchCadence();
     const settle = cadence === '5m' || cadence === '10m';
     for (const byOperation of [false, true]) {
       const family = byOperation ? 'operation' : 'request';
@@ -779,7 +785,11 @@ export function getProvisioningPlan(metricsEmit = getMetricsEmit()): Provisioned
     }
   }
 
-  return plan;
+  return withApplicationNames(plan);
+}
+
+function withApplicationNames(plan: ProvisionedSearch[]) {
+  return plan.map(row => ({ ...row, name: scheduledName(row.name) }));
 }
 
 // Preserve the exact old definitions until the operator migrates. Keep
@@ -813,7 +823,7 @@ export function splitLatencySchedules(metricsEmit = getMetricsEmit()): Provision
       schedule: { ...panelCadence },
     });
   }
-  return plan;
+  return withApplicationNames(plan);
 }
 
 /** Selective backfills must only repair missing labels. A healthy p50

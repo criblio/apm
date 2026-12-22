@@ -87,7 +87,9 @@ from ingestion to notification before deciding how many monitors to run.
 
 ## Next validation
 
-Use an isolated pair with overlapping service names and independent
+The [live pair](2026-12-22-live-application-isolation.md) records the first
+exercise and revised estimates after separating two lookup schedules.
+For the full operator walkthrough, use an isolated pair with overlapping service names and independent
 monitoring. Time a real fault through fire, incident attachment,
 notification and recovery. Verify both investigation modes against the
 same incident. Measure peak queue delay at each size. Evaluate spreading
