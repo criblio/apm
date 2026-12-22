@@ -129,7 +129,7 @@ export async function readRegistry(signal?: AbortSignal): Promise<Registry> {
 export async function monitoringSource(signal: AbortSignal) {
   const [registry, primary] = await Promise.all([readRegistry(signal), loadInstallationSettings({ signal })]);
   const row = registry.applications.find(item => item.id === activeId && item.monitoring);
-  if (!row || !primary.dataset || row.dataset === primary.dataset || row.dataset === primary.eventDataset) {
+  if (!row || row.dataset === (primary.dataset ?? DEFAULT_DATASET) || row.dataset === primary.eventDataset) {
     throw Error('Monitoring is unavailable for this application.');
   }
   return row;
@@ -163,7 +163,6 @@ export async function confirmRegistration(previous: Registry, binding: Binding, 
     await verifySource(row, signal);
   }
   const settings = await loadInstallationSettings({ signal });
-  if (row.monitoring && !settings.dataset) throw Error('Confirm the installed dataset in Configuration before enabling monitoring.');
   if ((settings.dataset ?? DEFAULT_DATASET) !== binding.dataset || settings.eventDataset !== binding.eventDataset ||
       JSON.stringify(await readRegistry(signal)) !== JSON.stringify(previous)) {
     throw Error('Applications or the installed source changed. Reload Applications and review again.');

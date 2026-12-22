@@ -76,3 +76,27 @@ show simulated resources using both Cribl layout theme messages.
 
 ![Review a second dataset](screenshots/2026-12-22-application-monitoring/monitor-light.png)
 ![Dark setup](screenshots/2026-12-22-application-monitoring/monitor-dark.png)
+
+## Host navigation · 0.23.3
+
+The 0.23.2 CI smoke passed, but a separate check with a synthetic
+registration in the installed shell reproduced a broken link. The iframe
+started at the installation root. Cribl delivered the actual route in a
+`popstate` after load. The original planner had already selected the primary.
+The existing staging installation also omits the default source from KV.
+
+On embedded root visits, allow the host to deliver its initial route before
+mounting Overview. Allow 500 ms after load for a visit with no navigation.
+A route that changes the application reloads the frame at the new path,
+including when the host sends a later history navigation. This keeps the
+document's settings and search IDs immutable. Honor the primary's original
+default only after a successful settings read. The regression test sends
+both directions of navigation after initial load and checks for zero jobs
+and writes. Recheck the installed package using the same scenario.
+
+The separate read-only staging baseline contained 62 completed runs of
+31 out of 35 matching definitions, no failed or canceled runs, and a plan
+of 6,774 scheduled starts per day. Median start delays from two samples
+each were 2.0 seconds for alert publication, 47.6 seconds for grouping
+and 50.3 seconds for the incident state fold. These include scheduler
+jitter. This snapshot cannot establish end-to-end detection latency.

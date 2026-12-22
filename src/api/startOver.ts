@@ -1,3 +1,4 @@
+import { DEFAULT_DATASET } from '../datasetDefault';
 import { listProvisioned, savedSearchesPath, type HttpClient } from '@criblio/app-utils/provisioner';
 import { sources } from './decisionInputs';
 import { newEventDataset } from './eventDataset';
@@ -19,17 +20,18 @@ async function verifySettings(previous: PreviousSource, dataset: string) {
     throw Error('This source already belongs to another application. Review Manage applications.');
   }
   const latest = await loadAppSettings().catch(() => { throw Error('Could not read ' + scope.settings + '. Check permissions before starting over.'); });
-  if ((latest.dataset ?? 'otel') !== previous.dataset || latest.eventDataset !== previous.eventDataset) {
+  if ((latest.dataset ?? DEFAULT_DATASET) !== previous.dataset || latest.eventDataset !== previous.eventDataset) {
     throw Error('Dataset settings changed. Reload Configuration before starting over.');
   }
   if (!activeId) return;
   const current = registry.applications.find(row => row.id === activeId && row.monitoring);
-  const primary = await loadInstallationSettings();
-  if (!current || current.dataset !== previous.dataset || !primary.dataset ||
+  const installed = await loadInstallationSettings();
+  const primary = { dataset: installed.dataset ?? DEFAULT_DATASET, eventDataset: installed.eventDataset };
+  if (!current || current.dataset !== previous.dataset ||
       [primary.dataset, primary.eventDataset].includes(dataset) || current.dataset === primary.dataset) {
     throw Error('Check the current registration and choose a separate dataset.');
   }
-  return { registry, primary: { dataset: primary.dataset, eventDataset: primary.eventDataset }, current };
+  return { registry, primary, current };
 }
 
 function fingerprint(row: SearchRow) {
