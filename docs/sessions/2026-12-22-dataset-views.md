@@ -76,6 +76,12 @@ that a Lakehouse Dataset could not back a view. An item read confirmed the
 ID remained absent. There was nothing to delete. No source, schedule,
 sharing setting or application binding changed.
 
+Staging upgraded to `27.1.1-nightly.20261222T0130` during the CI rerun.
+After the Leader and Search recovered, the same unused ID and source
+passed preflight. The plain dataset selector again received HTTP 400
+with the same Lakehouse rejection. The view was still absent on readback.
+The provisioning dry run showed all 35 searches and acceleration current.
+
 The [public view guide](https://docs.cribl.io/search/dataset-views/) lists
 engine-hosted inputs and separately excludes v1 datasets. These results
 do not distinguish a build limitation from a source-specific restriction.
