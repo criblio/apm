@@ -30,17 +30,19 @@ Two principles govern every requirement below:
 - A Vite + React + TypeScript SPA, packaged as a versioned Cribl App
   pack (`apm-X.Y.Z.tgz`), running in a sandboxed iframe inside a Cribl
   Cloud workspace.
-- Analyze existing telemetry in a Cribl Search dataset (default `otel`).
-  Provisioned searches write derived metrics, alerts and incident history.
+- Monitor one installed application (default source `otel`). Each application
+  has one primary dataset or Dataset View. On the 0.23.x development line,
+  additional applications support interactive span and trace previews.
+  Keep their data separate from the installed monitors, metrics, history
+  and Investigator. See [ADR 0001](docs/decisions/0001-application-identity.md).
 - Data contract: OTel spans with `end_time_unix_nano` populated; logs
   with a `body` field; metrics rows with `datatype == "generic_metrics"`.
 - Target: customer-installable on arbitrary Cribl Cloud workspaces. The
   OTel demo is the test fixture, not the product boundary. No service,
   operation, or flag names in `src/` or provisioned queries.
-- Onboarding: land OTel data → install pack → set dataset → run
-  Configuration → Setup (provision scheduled searches, apply dataset
-  acceleration) → wait one cadence → open Overview. A Setup status card
-  must show green when both provisioning steps complete.
+- On first run, guide the operator through choosing telemetry, checking a
+  trace, binding event storage and provisioning scheduled searches. Offer
+  acceleration only for eligible datasets. Metrics backfill is optional.
 
 ### 1.2 Pages
 
@@ -49,6 +51,9 @@ All routes wrap in a resilience boundary. Route table:
 | Route | Function |
 |---|---|
 | `/` | Overview: detected issues, KPI tiles, services-needing-attention table, recent alert events, quick links. |
+| `/setup` | First-run guide and optional backfill. |
+| `/applications` | Browse datasets and views, choose a name to edit settings, review any irreversible source change and use Open to navigate. |
+| `/applications/:applicationId` | Resolve a stable ID to the installed Overview or an isolated, on-demand preview. Unavailable IDs show recovery without running a fallback query. |
 | `/services` | Service catalog: sortable table with rate/error/percentiles, sparklines, delta chips vs prior window, health tint; slowest trace classes; error classes; operation anomalies; auto-refresh selector. |
 | `/map` | Service map: force-directed dependency graph with per-node health halo, log-scaled node size, edge health, messaging (Kafka) edges, ghost nodes for silent services, pan/zoom, pinnable tooltips, isometric variant. |
 | `/traces` | Trace search: typed filter builder, raw KQL predicate escape hatch, faceted rail, Spotlight rail (default tab); full state round-trips through the URL. |
@@ -59,7 +64,7 @@ All routes wrap in a resilience boundary. Route table:
 | `/alerts` | Incidents section (drill-in layer), brush-selectable alert timeline, alert episodes (firing→resolved paired on `alert_id`; legacy rows without one fall back to svc + signal_type), currently-active table; 30 s silent refresh. |
 | `/incident/:id` | Warroom: deterministic summary narrative, investigation findings, member services with per-signal detail, interleaved timeline, note composer, status/severity/close/reopen controls. |
 | `/errors` | Grouped error classes (service/operation/message) with inline Spotlight expansion scoped to the failing operation; click-through to pre-filtered trace search. |
-| `/investigate` | Investigator. In-browser agent chat. Server investigations are disabled pending ARE review. |
+| `/investigate` | Copilot and optional server investigations for the installed application. |
 | `/configuration` | Settings (must NOT be at `/settings` — host intercepts it). |
 | `*` | Not-found page with recovery link; legacy-route redirects. |
 
@@ -323,10 +328,10 @@ the rows the panel displays."
 
 ### 1.10 Settings and provisioning
 
-- Settings sections in order: Setup (provisioning panel, dataset
-  acceleration, metrics backfill) at the top; Workspace (dataset,
-  cadence, low-volume mode); Filtering & heuristics; Diagnostics
-  (originator classification audit, collapsed).
+- Keep switching separate from starting over. Setup manages the installed
+  dataset, event history and schedules. Workspace controls server
+  investigations, cadence and low-volume mode. Filtering & heuristics
+  and Diagnostics follow. Diagnostics includes optional metrics backfill.
 - Settings persist to pack-scoped KV (PUT as `text/plain`). Flags are
   module stores exposed via `useSyncExternalStore`. Two flag classes:
   provision-time (baked into search KQL — dataset, cadence, low-volume,

@@ -1,3 +1,4 @@
+import { DEFAULT_DATASET } from '../datasetDefault';
 import { listProvisioned, savedSearchesPath, type HttpClient } from '@criblio/app-utils/provisioner';
 import { sources } from './decisionInputs';
 import { newEventDataset } from './eventDataset';
@@ -6,14 +7,31 @@ import { CRIBLAPM_PREFIX, getProvisioningPlan, splitLatencySchedules } from './p
 import { notificationCounts } from './searchHandoff';
 import { loadAppSettings, saveDatasetPair } from './appSettings';
 import type { SearchRow } from './handoffPlan';
+import { activeId, resources, scope } from './applicationScope';
+import { loadInstallationSettings } from './storedSettings';
+import { readRegistry, validDataset, registration, reserveMonitoring, writeRegistry } from './applications';
 
 export type PreviousSource = { dataset: string; eventDataset?: string };
 
-async function verifySettings(previous: PreviousSource) {
-  const latest = await loadAppSettings().catch(() => { throw Error('Could not read settings/app. Check permissions before starting over.'); });
-  if ((latest.dataset ?? 'otel') !== previous.dataset || latest.eventDataset !== previous.eventDataset) {
+async function verifySettings(previous: PreviousSource, dataset: string) {
+  if (!validDataset(dataset, 'dataset') || previous.eventDataset === dataset) throw Error('Choose a valid telemetry dataset.');
+  const registry = await readRegistry().catch(() => { throw Error('Could not verify the application registry. Check KV access.'); });
+  if (registry.applications.some(row => row.id.startsWith('app-') && row.dataset === dataset)) {
+    throw Error('This source already belongs to another application. Review Manage applications.');
+  }
+  const latest = await loadAppSettings().catch(() => { throw Error('Could not read ' + scope.settings + '. Check permissions before starting over.'); });
+  if ((latest.dataset ?? DEFAULT_DATASET) !== previous.dataset || latest.eventDataset !== previous.eventDataset) {
     throw Error('Dataset settings changed. Reload Configuration before starting over.');
   }
+  if (!activeId) return;
+  const current = registry.applications.find(row => row.id === activeId && row.monitoring);
+  const installed = await loadInstallationSettings();
+  const primary = { dataset: installed.dataset ?? DEFAULT_DATASET, eventDataset: installed.eventDataset };
+  if (!current || current.dataset !== previous.dataset ||
+      [primary.dataset, primary.eventDataset].includes(dataset) || current.dataset === primary.dataset) {
+    throw Error('Check the current registration and choose a separate dataset.');
+  }
+  return { registry, primary, current };
 }
 
 function fingerprint(row: SearchRow) {
@@ -44,19 +62,30 @@ async function inventory(http: HttpClient) {
 }
 
 export async function previewStartOver(http: HttpClient, previous: PreviousSource, dataset: string) {
-  await verifySettings(previous);
+  const before = await verifySettings(previous, dataset);
+  const replacement = before && (() => {
+    const { registry, primary, current } = before;
+    const change = registration({ ...registry, applications: registry.applications.filter(app => app.id !== current.id) },
+      primary, { name: current.name, kind: 'dataset', dataset });
+    return reserveMonitoring(change.next, change.row);
+  })();
   const rows = await inventory(http);
-  const storage = await inspectEventStorage(http, dataset, undefined, newEventDataset());
+  const storage = await inspectEventStorage(http, dataset, undefined, replacement ? resources(replacement.row.id).events : newEventDataset());
   if (storage.action !== 'create') throw Error('The proposed event dataset already exists. Review again.');
-  return { previous, dataset, storage, rows };
+  return { previous, dataset, storage, rows, before, replacement };
 }
 
 export type StartOverPlan = Awaited<ReturnType<typeof previewStartOver>>;
 
 export async function startOver(http: HttpClient, plan: StartOverPlan, progress: (message: string) => void) {
   const { previous, rows, dataset, storage } = plan;
+  const checkSettings = async () => {
+    if (JSON.stringify(await verifySettings(previous, dataset)) !== JSON.stringify(plan.before)) {
+      throw Error('Applications changed. Reload Configuration and review again.');
+    }
+  };
   const check = async () => {
-    await verifySettings(previous);
+    await checkSettings();
     const current = await inventory(http);
     if (current.length !== rows.length || current.some((row, i) => fingerprint(row) !== fingerprint(rows[i]))) {
       throw Error('The saved searches changed. Reload and review the new list.');
@@ -83,5 +112,7 @@ export async function startOver(http: HttpClient, plan: StartOverPlan, progress:
   if ((await inventory(http)).length) {
     throw Error('Saved searches remain. Check Search before continuing.');
   }
-  await saveDatasetPair(previous, { dataset, eventDataset: storage.id });
+  await checkSettings();
+  if (plan.replacement) await writeRegistry(plan.replacement.next);
+  else await saveDatasetPair(previous, { dataset, eventDataset: storage.id });
 }

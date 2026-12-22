@@ -1,3 +1,5 @@
+import { METRIC_EXCLUDE_KEYS, discoverMetricNames } from './metricDiscovery';
+import { metricInScope } from './eventDataset';
 import { PROM_METRIC_RE, parseMetricType, promAggQuery, promSelector } from './metricExplorer';
 import { sessionGroups } from './telemetry';
 /**
@@ -1087,64 +1089,6 @@ export async function getTraceLogs(
 // Metrics verbs
 // ─────────────────────────────────────────────────────────────────
 
-/**
- * Keys on metric records that are never metric values — metadata,
- * infrastructure, or deprecated columns from the old schema.
- */
-const METRIC_EXCLUDE_KEYS = new Set([
-  '_time', 'source', 'datatype', '_raw', 'dataset',
-  '_metric_type', '_datatype_detection', '_metric', '_value',
-  // Numeric OTel attributes that are NOT metrics — status codes,
-  // port numbers, PIDs, etc. Aggregating these produces nonsense.
-  'http.status_code', 'http.flavor',
-  'net.host.port', 'net.peer.port', 'net.sock.peer.port', 'net.sock.host.port',
-  'process.pid',
-  'rpc.grpc.status_code',
-  'http.response.status_code',
-  'cpu', 'partition',
-]);
-
-/**
- * Client-side metric-name discovery from a set of raw wide-column
- * sample records. Each numeric key that isn't in METRIC_EXCLUDE_KEYS
- * is treated as a metric name. Returns MetricSummary[] sorted by
- * sample count descending.
- */
-function discoverMetricNames(rows: Record<string, unknown>[]): MetricSummary[] {
-  const metrics = new Map<string, { count: number; services: Set<string> }>();
-  for (const row of rows) {
-    const svc = String(row['service.name'] ?? '');
-    const normalizedName = typeof row._metric === 'string' ? row._metric : '';
-    if (normalizedName && Number.isFinite(Number(row._value))) {
-      let entry = metrics.get(normalizedName);
-      if (!entry) {
-        entry = { count: 0, services: new Set() };
-        metrics.set(normalizedName, entry);
-      }
-      entry.count++;
-      if (svc) entry.services.add(svc);
-    }
-    for (const [key, val] of Object.entries(row)) {
-      if (METRIC_EXCLUDE_KEYS.has(key)) continue;
-      if (typeof val !== 'number') continue;
-      let entry = metrics.get(key);
-      if (!entry) {
-        entry = { count: 0, services: new Set() };
-        metrics.set(key, entry);
-      }
-      entry.count++;
-      if (svc) entry.services.add(svc);
-    }
-  }
-  return Array.from(metrics.entries())
-    .map(([name, { count, services }]) => ({
-      name,
-      samples: count,
-      services: services.size,
-    }))
-    .sort((a, b) => b.samples - a.samples);
-}
-
 /** The Search dataset is independently selectable. A native series with
  * the same name must never silently substitute for the selected source. */
 export async function listDatasetMetrics(earliest: string, latest: string, signal?: AbortSignal): Promise<MetricSummary[]> {
@@ -1174,7 +1118,7 @@ export async function listMetrics(
   }
   if (native.status === 'fulfilled') {
     for (const { name, type } of native.value) {
-      if (name) metrics.set(name, { name, samples: 0, services: 0, type: parseMetricType(type) });
+      if (name && metricInScope(name)) metrics.set(name, { name, samples: 0, services: 0, type: parseMetricType(type) });
     }
   }
   if (metrics.size) return [...metrics.values()];
@@ -1201,7 +1145,7 @@ export async function getServiceMetricLatest(
   latest = 'now',
 ): Promise<number | undefined> {
   if (!service || !metric) return undefined;
-  if (PROM_METRIC_RE.test(metric)) {
+  if (metricInScope(metric) && PROM_METRIC_RE.test(metric)) {
     try {
       const metadata = await listCriblMetricMetadata(metric);
       const type = parseMetricType(metadata.find((item) => item.name === metric)?.type ?? '');
@@ -1244,7 +1188,7 @@ export async function getServiceMetricDelta(
   latest = 'now',
 ): Promise<number> {
   if (!service || !metric) return 0;
-  if (PROM_METRIC_RE.test(metric)) {
+  if (metricInScope(metric) && PROM_METRIC_RE.test(metric)) {
     try {
       const samples = await queryCriblMetricsInstant(
         `sum(increase(${promSelector(metric, service)}[${promWindow(earliest, latest)}]))`,
@@ -1282,7 +1226,7 @@ export async function getServiceMetricsBatch(
   if (!service || metrics.length === 0) return out;
   const metadata = await listCriblMetricMetadata().catch(() => []);
   const types = new Map(metadata.map(item => [item.name, parseMetricType(item.type)]));
-  const native = metrics.filter(name => PROM_METRIC_RE.test(name) && types.has(name));
+  const native = metrics.filter(name => metricInScope(name) && PROM_METRIC_RE.test(name) && types.has(name));
   const legacy = metrics.filter(name => !native.includes(name));
   const [prom, lake] = await Promise.allSettled([
     runWithLimit(native, SEARCH_FANOUT_LIMIT, async metric => {
@@ -1336,7 +1280,7 @@ export async function getServiceMetricSeries(
   latest = 'now',
 ): Promise<Array<{ t: number; v: number }>> {
   if (!service || !metric) return [];
-  if (PROM_METRIC_RE.test(metric)) {
+  if (metricInScope(metric) && PROM_METRIC_RE.test(metric)) {
     try {
       const metadata = await listCriblMetricMetadata(metric);
       const type = parseMetricType(metadata.find((item) => item.name === metric)?.type ?? '');
@@ -1376,6 +1320,7 @@ export async function getMetricSeries(
 ): Promise<MetricSeries> {
   const { nativeType, serviceLabel, signal } = options;
   if (nativeType) {
+    if (!metricInScope(params.metric)) throw Error('Choose a metric from this application.');
     const query = promAggQuery(params, nativeType, serviceLabel);
     if (!query) throw new Error('Invalid Cribl Metrics query. Check the metric and label names.');
     const series = await queryCriblMetricsRange(query, { earliest, latest, step: params.binSeconds, signal });

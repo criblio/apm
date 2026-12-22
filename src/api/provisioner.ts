@@ -1,3 +1,4 @@
+import { activeId, scheduledId } from './applicationScope.js';
 /**
  * APM-specific binding for the framework provisioner.
  *
@@ -56,7 +57,7 @@ export const APM_PROVISIONER_CONFIG: ProvisionerConfig = {
 // Services reads its chart from Metrics or directly from telemetry. Keep
 // managing an installed cache for external readers, never create a new one.
 // Use inventory on every preview so a reload needs no extra KV flag.
-export const legacySeries = 'criblapm__home_service_time_series';
+export const legacySeries = scheduledId('home_service_time_series');
 export function planForInventory(definitions: ReturnType<typeof getProvisioningPlan>, keepSeries: boolean,
   policy?: ReturnType<typeof desiredPolicy>, installed = installedGroups([]), split = splitLatencySchedules()) {
   return selectLatencySchedules(definitions, split, installed.latency).filter(row => (keepSeries || row.id !== legacySeries) && includeSchedule(row.id, installed))
@@ -74,6 +75,12 @@ export async function readInstalledBindings(http: HttpClient, destination: strin
   const telemetry = getCurrentDataset();
   const current = await listProvisioned(http, CRIBLAPM_PREFIX, { requireComplete: true });
   const policy = backendAlertPolicy(current);
+  if (activeId) {
+    const known = new Set([...getProvisioningPlan(true), ...splitLatencySchedules(true)].map(row => row.id));
+    if (policy || current.some(row => !known.has(row.id) || !row.name?.startsWith('Cribl APM - '))) {
+      throw Error('Review the saved search inventory for this application before provisioning.');
+    }
+  }
   return { current, backend: !!policy, conflict: inspectEventBindings(current, policy, destination, telemetry) };
 }
 
@@ -137,12 +144,12 @@ export function pendingMetrics(actions: PlanAction[]): string[] {
   for (const action of actions) {
     if (action.kind !== 'create' && action.kind !== 'update') continue;
     const id = action.want.id;
-    if (id.startsWith('criblapm__metric_req_lat_')) panels.add('service latency');
-    else if (id.startsWith('criblapm__metric_op_lat_')) panels.add('operation latency');
-    else if (id === 'criblapm__metric_requests') panels.add('requests and errors');
-    else if (id === 'criblapm__metric_status_class') panels.add('status mix');
-    else if (id.startsWith('criblapm__metric_edge_')) panels.add('service dependencies');
-    else if (id === 'criblapm__metric_messaging' || id === 'criblapm__metric_msg_lat_p95') panels.add('messaging dependencies');
+    if (id.startsWith(scheduledId('metric_req_lat_'))) panels.add('service latency');
+    else if (id.startsWith(scheduledId('metric_op_lat_'))) panels.add('operation latency');
+    else if (id === scheduledId('metric_requests')) panels.add('requests and errors');
+    else if (id === scheduledId('metric_status_class')) panels.add('status mix');
+    else if (id.startsWith(scheduledId('metric_edge_'))) panels.add('service dependencies');
+    else if (id === scheduledId('metric_messaging') || id === scheduledId('metric_msg_lat_p95')) panels.add('messaging dependencies');
   }
   return [...panels];
 }

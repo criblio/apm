@@ -1,17 +1,18 @@
+import { scheduledId } from './applicationScope.js';
 import type { ProvisionedSearch } from '@criblio/app-utils/provisioner';
 import { vtResultsQuery } from '@criblio/app-utils/vt-results';
 
 export const sources = {
-  alerts: 'criblapm__home_alerts',
-  attachments: 'criblapm__incident_grouper',
-  members: 'criblapm__incidents_state',
-  edges: 'criblapm__sysarch_dependencies',
+  alerts: scheduledId('home_alerts'),
+  attachments: scheduledId('incident_grouper'),
+  members: scheduledId('incidents_state'),
+  edges: scheduledId('sysarch_dependencies'),
 } as const;
 
 // The virtual table can expose only the latest fold even with keepLastN=2.
 // Include one preceding membership from the last complete projection. Never
 // copy a previously carried row, or anything from a truncated projection.
-const inputId = 'criblapm__decision_inputs';
+const inputId = scheduledId('decision_inputs');
 // One extra row is a truncation sentinel. Only read cached results.
 // Rename the upstream job columns before Search attaches the reader's own metadata.
 export const maxRows = 1000;

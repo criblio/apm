@@ -1,6 +1,7 @@
 // Must stay the first import: sets the dataset default before any module
 // that builds KQL at import time is evaluated (see datasetDefault.ts).
 import { DEFAULT_DATASET } from './datasetDefault';
+import { scope } from './api/applicationScope';
 import { BrowserRouter, Routes, Route, Navigate, useHref, useNavigate } from 'react-router-dom';
 import { RouterProvider as AriaRouterProvider } from '@capra/core';
 import type { ReactNode } from 'react';
@@ -23,7 +24,8 @@ import AlertsPage from './routes/AlertsPage';
 import IncidentPage from './routes/IncidentPage';
 import ErrorsPage from './routes/ErrorsPage';
 import NotFoundPage from './routes/NotFoundPage';
-import { CONFIGURATION_PATH, SETUP_PATH } from './routes/paths';
+import { APPLICATION_PATH, APPLICATIONS_PATH, CONFIGURATION_PATH, SETUP_PATH } from './routes/paths';
+import ApplicationsPage from './routes/ApplicationsPage';
 import ResilienceBoundary from './components/ResilienceBoundary';
 
 function contained(name: string, page: ReactNode): ReactNode {
@@ -58,11 +60,13 @@ function CapraRouterBridge({ children }: { children: ReactNode }) {
 export default function App() {
   return (
     <DatasetProvider defaultDataset={DEFAULT_DATASET} loadDataset={loadDatasetAndApplySettings}>
-      <BrowserRouter basename={window.CRIBL_BASE_PATH ?? '/'}>
+      <BrowserRouter basename={(window.CRIBL_BASE_PATH ?? '/').replace(/\/$/, '') + scope.path || '/'}>
         <CapraRouterBridge>
         <Routes>
           <Route element={<AppShell />}>
             <Route index element={contained('Overview', <OverviewPage />)} />
+            <Route path={APPLICATIONS_PATH} element={contained('Applications', <ApplicationsPage />)} />
+            <Route path={APPLICATION_PATH} element={contained('Application', <ApplicationsPage />)} />
             <Route path="/services" element={contained('Services', <ServicesListPage />)} />
             <Route path="/map" element={contained('Service Map', <SystemArchPage />)} />
             <Route path="/traces" element={contained('Trace Search', <SearchPage />)} />

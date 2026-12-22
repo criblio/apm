@@ -1,3 +1,4 @@
+import { scheduledId } from './applicationScope.js';
 import { derivedName } from './eventDataset.js';
 import { publicationQuery, verifyPublication } from './alertAuthority';
 import { runQuery } from './cribl';
@@ -14,7 +15,7 @@ import { metricExport, scheduledResults } from './scheduledResults';
 import { notificationCounts } from './searchHandoff';
 import { runChecks } from './setupReadiness';
 
-const requestEmitter = 'criblapm__metric_requests';
+const requestEmitter = scheduledId('metric_requests');
 type Preview = Awaited<ReturnType<typeof planOnly>>;
 
 export async function reviewAccess(http: HttpClient) {

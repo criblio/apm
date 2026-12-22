@@ -1,3 +1,4 @@
+import { activeId } from '../api/applicationScope';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@capra/core';
 import { createBrowserHttpClient } from '../api/provisioner';
@@ -25,6 +26,7 @@ export function SetupPlan({ owners, volume }: Pick<Inventory, 'owners' | 'volume
       <div><dt>Metric exporters</dt><dd>{metrics}</dd></div>
     </dl>
     <p>Planned workload with the current cadence, even when APM is closed. Interactive queries and backfills are extra.
+      {activeId && <> These are additional starts for this application. Scheduled Search evaluates its alerts.</>}
       {backendStarts > 0 && <> Backend evaluation adds up to {backendStarts} routine jobs per day.</>}</p>
     {(owners.app + owners.member + owners.unknown > 0) && <p>Visible search owners · {owners.app} APM · {owners.member} member · {owners.unknown} other or unknown.
       Review private searches and bindings before applying changes.</p>}

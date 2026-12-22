@@ -1,6 +1,7 @@
+import { scheduledId, scheduledName } from './applicationScope.js';
 import type { ProvisionedSearch } from '@criblio/app-utils/provisioner';
 
-export const latencyFamilies = ['criblapm__metric_req_lat_', 'criblapm__metric_op_lat_'];
+export const latencyFamilies = [scheduledId('metric_req_lat_'), scheduledId('metric_op_lat_')];
 type InventoryRow = { id: string; name?: string; query?: string; schedule?: unknown };
 
 // Cribl can catch up an earlier slot immediately after changing cron.
@@ -27,7 +28,8 @@ export function latencyQuerySince(query: string, seconds?: number) {
 
 export function groupedLatency(row: InventoryRow) {
   return latencyFamilies.some(prefix => row.id === prefix + 'p95') &&
-    (row.name?.endsWith(' latency percentile gauges') || row.query?.includes('| mv-expand quantile'));
+    (row.name?.endsWith(' latency percentile gauges') || row.name?.endsWith(scheduledName(' latency percentile gauges')) ||
+      row.query?.includes('| mv-expand quantile'));
 }
 
 export function latencyInventory(rows: InventoryRow[]) {

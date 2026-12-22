@@ -1,8 +1,9 @@
+import { scopedMetricQuery } from './serviceMetricPlan';
 // Render only matched ARE REST responses. Never execute a stored call, render
 // model-supplied chart data, or expose the raw transcript to the component.
 import { createRunMetricsQueryTool, type ToolResultUi } from '@criblio/app-utils/agent-tools';
 import type { InvestigatorToolCallEntry } from '@criblio/app-utils/investigator';
-import { assertReadOnlyKql } from './kqlSafety';
+import { investigationKql } from './investigationKql';
 import type { RunSearchUi } from './agentTools';
 import { reviewTraceLimit, reviewTraceTemplate } from './queries';
 
@@ -84,7 +85,7 @@ async function metricCard(id: string, path: string, body: string, status: string
   const step = params.has('step') ? Number(params.get('step')) : undefined;
   if (params.has('jobId') || params.has('queryId') || params.has('force') ||
       params.get('searchJobSource') !== 'metrics' || !query || !earliest || !latest ||
-      query.length > 1500 || query.trimStart().startsWith('.') || !query.includes('criblapm_') ||
+      query.length > 1500 || !scopedMetricQuery(query) || query.trimStart().startsWith('.') || !query.includes('criblapm_') ||
       (step !== undefined && (!Number.isSafeInteger(step) || step < 1))) return;
   const description = query.includes('latency') ? 'Latency (ms)' : 'Requests by outcome';
   const title = query.includes('edge_') ? 'Dependency · ' + description : description;
@@ -218,7 +219,7 @@ function* evidence(entries: unknown[], dataset: string, created: Map<string, Job
     if (path === jobs && args.method === 'POST') {
       const request = object(args.body);
       if (!request || typeof request.query !== 'string' || !request.earliest || !request.latest) continue;
-      try { assertReadOnlyKql(request.query, [dataset]); } catch { continue; }
+      try { investigationKql(request.query, [dataset]); } catch { continue; }
       created.set(id, { query: request.query, earliest: String(request.earliest), latest: String(request.latest) });
     } else if (args.method !== 'GET' || path !== jobs + '/' + id) continue;
     const job = created.get(id);

@@ -50,6 +50,48 @@ Start with [AGENTS.md](../AGENTS.md) for platform rules and APM exceptions,
   Keep the agent definition in `config/agents/apm/` so the SDK packages
   it with the existing installation.
 
+## Application isolation
+
+Follow [ADR 0001](decisions/0001-application-identity.md). Resolve registered
+IDs through `src/api/applications.ts` and pass the selected source explicitly
+to preview queries. Keep the framework dataset, event binding, policies,
+provisioner and legacy routes pointed at the installed application.
+Application switching must never call the start-over flow.
+
+Build the app, then run `npx playwright test --config playwright.local.config.ts tests/local/applications.spec.ts`.
+The fixtures supply the shell base for nested links, record all writes and
+reject unexpected traffic. For host verification, use a trusted workspace.
+Review and cancel a registration to test the editor without changing KV.
+Use synthetic data for screenshots. View-backed monitoring and the
+[ARE mapper](decisions/0002-telemetry-mapping.md) require separate validation.
+
+### Benchmark a Dataset View
+
+Use a development workspace with the application's primary lookups, event
+dataset `apm_events` and a steady OTel fixture. Use an existing pass-through
+view over the same data. The CLI principal needs read access to both sources
+and permission to submit Search jobs. Verify member access separately in the
+installed preview. See the [test record](sessions/2026-12-22-dataset-views.md).
+
+```sh
+npm run search:views -- <direct-id> --baseline
+npm run search:views -- <direct-id> <view-id>
+```
+
+Each invocation picks two closed minutes ending ten minutes before the
+current minute. Allow for 72 private Search jobs for the baseline or 142
+for the pair. Jobs run sequentially. Search retains private job history and
+results, including the sampled telemetry. Console output contains only
+probe names, outcomes and aggregate statistics. The command never creates
+a view, changes subscriptions, exports data or provisions schedules.
+
+A nonzero exit signals incomplete checks, a failed or differing probe, or
+a paired run without a discoverable dataset metric. Check the last probe
+and Search history before rerunning. Review every `empty` and `sample` line.
+An equal count only establishes cardinality. Check `comparison` for which
+probes compare full rows. Missing cost counters are reported as `null`.
+New fixtures must also exercise nonempty error, dependency and metric paths.
+
 ## Updating the scaffold
 
 Dependabot proposes weekly CLI updates. Vite loads the CLI's shipped

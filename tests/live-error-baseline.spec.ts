@@ -42,20 +42,10 @@ for (const sensitive of [false, true]) {
   });
 }
 
-test('steady noise, spike, sustained change and recovery produce one episode', async () => {
+test('only one of ten checkout services fires and recovers despite a rising reference', async () => {
   test.setTimeout(180_000);
-  const { alertStateKql } = await import('@criblio/app-utils/alert-state');
-  const { ALERT_DEBOUNCE } = await import('../src/api/queries');
-  // Each pair supplies the rolling reference and current errors per
-  // thousand spans. The reference eventually absorbs the entire fault.
-  const cycles = [
-    [80, 80], [80, 150], [80, 80],
-    [80, 150], [80, 150], [150, 150],
-    [150, 80], [150, 80], [150, 80], [90, 90],
-  ];
-  let query = `print persisted_status="ok", persisted_ref_n=0.0, persisted_ref_errors=0.0,
-    prev_bad=0, prev_good=0, prev_fire_count=0, prev_requests=1000.0,
-    curr_requests=1000.0, transitions=""`;
+  const { applicationEpisodes, cycles } = await import('./helpers/applicationEpisodes');
+  const { query, affected, names } = applicationEpisodes(10);
   let counters: Observation['prior'] = { status: 'ok', bad: 0, good: 0, fires: 0 };
   let transitions = '';
   for (const [prior, current] of cycles) {
@@ -68,22 +58,19 @@ test('steady noise, spike, sustained change and recovery produce one episode', a
     counters = { status: decision.alert_status, bad: decision.consecutive_bad, good: decision.consecutive_good,
       fires: decision.fire_count, pinned: decision.error_ref_n
         ? { requests: decision.error_ref_n, errors: decision.error_ref_errors } : undefined };
-    query += `
-      | extend prev_errors=${prior}.0, curr_errors=${current}.0, curr_error_rate=${current / 1000}
-      ${errorBaselineKql(false)}
-      | extend prev_status=persisted_status, is_bad=error_bad
-      ${alertStateKql(ALERT_DEBOUNCE)}
-      | extend persisted_status=alert_status, prev_bad=consecutive_bad,
-               prev_good=consecutive_good, prev_fire_count=fire_count,
-               persisted_ref_n=error_ref_n, persisted_ref_errors=error_ref_errors,
-               transitions=strcat(transitions, transitioned_to, "/")`;
   }
-  const rows = await runQuery(query + ' | project transitions, fire_count, alert_status, error_ref_n', '-1m', 'now');
-  expect(rows).toEqual([expect.objectContaining({
-    transitions: '////firing////resolved//', fire_count: 1, alert_status: 'ok', error_ref_n: 0,
-  })]);
-  expect(rows[0]).toMatchObject({ transitions, fire_count: counters.fires,
-    alert_status: counters.status, error_ref_n: counters.pinned?.requests ?? 0 });
+  const rows = await runQuery(query, '-1m', 'now');
+  expect(rows.map(row => row.monitor).sort()).toEqual([...names].sort());
+  for (const row of rows) {
+    expect(row).toMatchObject({ svc: 'checkout', alert_status: 'ok', error_ref_n: 0 });
+    if (row.monitor === affected) {
+      expect(row).toMatchObject({ transitions: '////firing////resolved//', fire_count: 1 });
+      expect(row).toMatchObject({ transitions, fire_count: counters.fires,
+        alert_status: counters.status, error_ref_n: counters.pinned?.requests ?? 0 });
+    } else {
+      expect(row).toMatchObject({ transitions: '/'.repeat(cycles.length), fire_count: 0 });
+    }
+  }
 });
 
 test('latency episodes survive a brief improvement, resolve once, and stop emitting quiet operations', async () => {

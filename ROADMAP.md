@@ -1,20 +1,75 @@
 # Cribl APM roadmap
 
-Reviewed December 19, 2026 after v0.22.0. Our primary user is an on-call
+Reviewed December 22, 2026 for the v0.24.0 pilot. Our primary user is an on-call
 engineer trying to identify the affected service and explain a change.
 We have exercised two applications. The next test is whether an operator
 unfamiliar with this project can set up a third, trust the results and
 hand the evidence to a colleague.
 
-**Next product investment — field validation of guided onboarding.** Run a backend cost and
+**Next product investment — multiple applications in one APM installation.** Run a backend cost and
 release-confidence track alongside it. Treat false recoveries, missing
 alerts, unauthorized access and data loss as release blockers. Keep current
 UI responsiveness as a regression check.
+
+## 0.30.0 — Application-aware APM
+
+**v0.24.0 is a pilot for trusted workspaces.** It covers direct OTel datasets
+and leaves 0.23.x untagged. Use one operator for changes. Application
+selection does not restrict permissions. Reserve **v0.30.0** for the
+complete, tested feature.
+The [session plan](docs/sessions/2026-12-21-application-foundation.md) links
+the decisions and test cases. [Direct source checks and same-name
+replay](docs/sessions/2026-12-22-direct-application-validation.md) passed
+separately. The [episode replay](docs/sessions/2026-12-22-application-alert-replay.md)
+matched 187 historical decisions and rejected a misplaced attachment in
+simulation. The [live pair](docs/sessions/2026-12-22-live-application-isolation.md)
+isolated a payment fault and verified delivery to System Messages. The
+control used synthetic traffic, eight schedules and a browser-only
+registration. A concurrent lookup export failed and the next run recovered.
+The original replay flagged a missing post-resolution primary cycle.
+After the timer correction, [the full-hour rerun](docs/sessions/2026-12-22-live-application-isolation.md#repeat-on-installed-0236)
+matched all 12 payment cycles in each application and all 204 primary
+decisions. Only the affected application fired and linked a payment incident.
+All 192 comparable jobs completed. One lookup briefly reflected an older
+fire because its export finished before the current fold. Check lookup
+freshness as well as job completion.
+
+**Next, verify two complete operator-installed monitors**, including
+independent metric exports, cold restart, source access changes and lookup
+reliability under load. Check ten-monitor capacity before expanding the
+pilot. At default cadence the two-plan peak is now 32 starts in one minute.
+Keep the existing phase numbers for traceability.
+
+| Order | Work | Exit test |
+|---|---|---|
+| 1 · In the pilot | [Application registry, upgrade, switcher and routing](docs/decisions/0001-application-identity.md). Each monitored application uses one direct OTel dataset. Existing Dataset Views support preview only. | Existing installation opens without rewriting any resource. Add a second source, switch in independent tabs, follow a bookmark and recover from an unknown ID or denied read. Preview cannot use the installed application's monitors. |
+| 2 · Direct dataset pilot | [Opt-in monitoring and workload review](docs/sessions/2026-12-22-application-monitoring.md). Extend the [isolation pilot](docs/decisions/0003-application-monitoring.md) to two fully monitored applications in one installation. Scope searches, caches, derived metrics, event history, incident actions, policies, notifications and both Investigators. | Two applications share a service name. Only the injected one fires, groups and recovers. No leakage across refresh, restart or simultaneous evaluations. Compare 1, 2 and 10 applications against the single-app cost and latency baseline. |
+| 5 · Direct signals | Support partial instrumentation where existing OTel fields or native metric labels identify the application and service. | Show measured coverage and gaps for logs, native metrics and spans. Exclude ambiguous series. Avoid fabricated spans, topology and false zeroes. Validate the agreed portfolio experience. |
+| 6 · Release validation | Validate source drift, access boundaries, scale and operations for direct datasets. | Pass the complete gate below and document measured limits, rollback and recovery. |
+
+**0.30.0 release gate.** Complete the active work above. Test a clean install and an
+upgrade preserving IDs, ownership, notification bindings, history and active
+alerts. Run the isolation, permission, performance, failure and recovery
+matrix, the backend alert and client/server Investigator evaluations and
+the operator walkthrough below. Record results on both demo generations
+and an independent application with OTel data in a direct dataset. Resolve material regressions
+and outstanding access decisions before tagging. A simulated pass alone
+does not establish live compatibility.
+
+### Deferred · Read-time transformation
+
+Phases 3 and 4 and the mapping-dependent parts of phases 5 and 6 are outside
+the 0.30.0 release gate. Keep browsing and previewing existing views. Pause
+view-backed monitoring, the ARE Telemetry Mapper, custom log and metric
+transformations and mapping revision management. The [staging evidence](docs/sessions/2026-12-22-dataset-views.md#leader-validation)
+and [ADR 0002](docs/decisions/0002-telemetry-mapping.md) describe when to
+revisit this work and how to verify it.
 
 ## What has landed
 
 | Capability | Evidence and remaining boundary |
 |---|---|
+| Guided setup | [v0.22.13](docs/sessions/2026-12-20-guided-onboarding.md) separates first run from Configuration. Backfill is optional. [Changing the installed source](docs/sessions/2026-12-20-start-over.md) still requires an explicit, irreversible reset. Switching applications must never trigger it. |
 | Change-based alerting | [Matched windows and pinned error references](src/api/errorBaseline.ts) distinguish steady errors from deterioration. The [backend cutover](docs/sessions/2026-12-18-alert-authority.md) matched 187 service decisions and produced one fire, one incident attachment and one resolution. Existing installs keep their writer until an operator transfers authority. The comparison endpoint is diagnostic. |
 | Event storage and recovery | [First-run setup](docs/development.md#first-install) creates or verifies `apm_events` on the metrics engine. Spans and logs can remain in Lake. [Staging](docs/sessions/2026-12-18-event-migration.md) verified 153,392 historical rows and 21 rebuilt memberships. Existing installations require a reviewed migration. |
 | Investigator and service diagnosis | [Paired trials](docs/sessions/2026-12-18-overnight-parity.md) covered 13 cases in both Copilot and Server, including metric attempts, p95 values and traces. These checks do not establish equal causal accuracy. Server sessions remain manual. Services, Metrics and the 3D Service Map have [browser and fault coverage](FAILURE-SCENARIOS.md). |
@@ -36,9 +91,10 @@ can check these without creating a failure or demo events.
 1. **Observe an unfamiliar operator** on a third independent application.
    Measure time to first trace and where they get stuck. Test handoff to
    a second responder and recovery from a partial install and access denial.
-2. **Verify delivery at a real destination.** The documented notification
-   API exposes configuration. An actual receipt still requires independent
-   evidence. Avoid sending synthetic notifications during setup.
+2. **Verify a team destination.** The [staging exercise](docs/sessions/2026-12-22-live-application-isolation.md)
+   confirmed one internal System Messages receipt. Check an operator-approved
+   external destination for one receipt per fire, correct routing and no
+   duplicates on retry. Keep setup free of test sends.
 3. **Exercise real restricted roles.** Repeat the installer and responder
    fixtures in a separate pilot with private searches and revoked grants.
 
@@ -62,8 +118,8 @@ as regression fixtures alongside the new application.
   resolve it. Changing the dataset selector cannot restrict access.
 - **Verify Lake compatibility.** Recheck the integrated [Lake v2 peer fix](https://github.com/criblio/apm/pull/259)
   on an upgraded Lake installation. Verify database edges, messaging
-  metrics and all affected scheduled queries on both storage paths. Add split trace,
-  log and metric source mapping after the single-source walkthrough works.
+  metrics and all affected scheduled queries on both storage paths. Use
+  this evidence for the direct-signal checks in phase 5.
   Reuse OTel semantic roles in provisioning, panels and Investigator.
 - **Separate application health from pipeline health.** A missing or stale
   measurement is unknown. Preserve the last trustworthy state and show
@@ -89,7 +145,10 @@ an explicitly configured SLO.
 
 - Reconcile raw inbound RED metrics, filtered alert observations and
   propagated errors for the same operation and absolute window. Show the
-  denominator and entry point. Preserve the baseline during long faults.
+  denominator and entry point. The [paired outage](docs/sessions/2026-12-22-live-application-isolation.md)
+  caught 15 failures in the wrong Investigator window. Keep the minute
+  boundary test and quantify late ingestion before changing emitters.
+  Preserve the baseline during long faults.
   Validate operation-level alerts, abrupt version changes, regional
   failures, a new error class hidden by stable totals, latency tails and
   low-volume services. A p95 policy missed a known p99-only slowdown.

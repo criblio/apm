@@ -1,14 +1,18 @@
+import { activeId } from './applicationScope';
+import { eventDatasetStore, primaryGeneration } from './eventDataset';
+import { getCurrentDataset } from '@criblio/app-utils/dataset';
 import { traceEvidence, serverEvidence, matchesSampledTrace } from './serverEvidence';
 import { reviewTraceTemplate } from './queries';
 import { isProbeOperation } from './telemetry';
 import { apiUrl } from './cribl';
-import { assertReadOnlyKql, kqlDatasetId } from './kqlSafety';
+import { investigationKql } from './investigationKql';
+import { kqlDatasetId } from './kqlSafety';
 import { loadAppSettings } from './storedSettings';
 import { buildTelemetryPreamble, tightenEarliestFromPrompt, type InvestigationSeed } from './agentContext';
 import { DEFAULT_DATASET } from '../datasetDefault';
 import { getMetricsRead } from './metricsRead';
 import { investigationDiagnostics } from './investigationDiagnostics';
-import { metricReads, serviceMetricPlan, metricCalls, seconds } from './serviceMetricPlan';
+import { metricReads, serviceMetricPlan, metricCalls, metricWindowGuide, seconds, type MetricPlanVersion } from './serviceMetricPlan';
 
 // App-relative paths. The Cribl host adds the installation prefix.
 const sessions = '/agents/apm/sessions';
@@ -158,11 +162,19 @@ export async function listSessions(signal: AbortSignal): Promise<Session[]> {
   }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
 
+// The original primary predates application IDs. Only that generation can
+// accept those messages. A reset can eventually return to the same dataset.
+function sessionApplicationId() {
+  const generation = primaryGeneration(eventDatasetStore.get());
+  return activeId ?? (generation ? 'primary-' + generation : undefined);
+}
+
 export async function verifyScope(dataset: string, signal: AbortSignal) {
   const datasetId = kqlDatasetId(dataset);
   const current = await loadAppSettings({ signal }).catch(() => null);
   if (!current || (current.dataset !== undefined && !text(current.dataset)) ||
-      (current.dataset?.trim() ?? DEFAULT_DATASET) !== datasetId) {
+      (current.dataset?.trim() ?? DEFAULT_DATASET) !== datasetId || datasetId !== getCurrentDataset() ||
+      (!activeId && primaryGeneration(current.eventDataset) !== primaryGeneration(eventDatasetStore.get()))) {
     throw new Error('Could not confirm the selected dataset. Reload APM and check Configuration before sending.');
   }
   if (current.areInvestigations !== true) {
@@ -191,6 +203,7 @@ export async function startSession(dataset: string, input: string, signal: Abort
       'Investigate this service for the entire selected window compared with the prior equal window.',
       ...(metricPlan ? [
         'After validating the dataset, execute all eight PromQL reads in metricPlan via GET /m/default_search/search/query with searchJobSource=metrics BEFORE any KQL.',
+        metricWindowGuide,
         'Each calls entry is one complete cribl_api argument object. Copy it verbatim once. Check requiredRangeToken inside every sum_over_time and avg_over_time, including dependency latency. Reads 1-4 show operation and dependency trends. Reads 5-6 are totals, 7-8 baseline. Instant reads omit step but still require the range token. No retries. Use instant totals for counts and rates per business operation.',
       ] : []),
       'Use only two sequential KQL jobs for request verification. First sample up to five slow or failed inbound application requests in the final 15 minutes of the window or a shorter selected range.',
@@ -203,7 +216,7 @@ export async function startSession(dataset: string, input: string, signal: Abort
     requestedAt: Math.floor(Date.now() / 1000),
   } : undefined;
   const message = JSON.stringify({
-    datasetId, question, serviceReview,
+    datasetId, question, serviceReview, applicationId: sessionApplicationId(),
     earliest, latest, service: seed?.service, operation: seed?.operation,
     metricsRead, metricPlan: metricPlan && metricCalls(metricPlan),
     knownSignals: seed?.knownSignals?.slice(0, 10).map(line => line.slice(0, 240)),
@@ -227,7 +240,7 @@ export async function sendFollowUp(sessionId: string, dataset: string, input: st
   if (!question || question.length > questionLimit) throw new Error('Enter a question of up to 2,000 characters.');
   const datasetId = await verifyScope(dataset, signal);
   const messageKey = crypto.randomUUID();
-  const message = JSON.stringify({ datasetId, question, followUp: true, messageKey, metricsRead: getMetricsRead() });
+  const message = JSON.stringify({ datasetId, question, applicationId: sessionApplicationId(), followUp: true, messageKey, metricsRead: getMetricsRead() });
   const rows = await request('Sending your follow-up', sessions + '/' + sessionId + '/messages', signal, { message });
   if (rows.length !== 1 || !validId(rows[0].messageId)) {
     throw new Error('Cribl did not confirm your message. Check this session before resending.');
@@ -263,7 +276,7 @@ function reviewedSearch(a: Record<string, unknown>, dataset?: string, sample?: E
   const end = seconds(latest, now);
   const span = end - seconds(earliest, now);
   if (!(span > 0 && span <= 3600 && end <= now + 60)) return;
-  try { assertReadOnlyKql(query, [dataset]); } catch { return; }
+  try { investigationKql(query, [dataset]); } catch { return; }
   const [source, ...pipeline] = query.split('|');
   if (source.replace(/\s/g, '') !== 'dataset="' + dataset + '"' ||
       pipeline.some(part => !stages.has(part.trim().split(/\s+/)[0].toLowerCase())) ||
@@ -399,10 +412,15 @@ function conversation(snapshot: Record<string, unknown>, sent?: string): {
         if (!groups.length) {
           if (sent && message !== sent) throw new Error('Could not verify that this session matches the submitted question.');
           dataset = questionScope(message).dataset;
+          const original = parseJson(message);
+          if ((record(original) ? original.applicationId : undefined) !== sessionApplicationId() ||
+              dataset !== getCurrentDataset()) {
+            throw Error('This session belongs to another application or an earlier setup. Switch applications or start a new investigation.');
+          }
           groups.push({ message, entries: [], done: false });
         } else {
           if (!record(follow) || follow.followUp !== true || !validId(follow.messageKey) || keys.has(follow.messageKey) ||
-              !dataset || follow.datasetId !== dataset || !text(follow.question) || follow.question.length > questionLimit) {
+              !dataset || follow.datasetId !== dataset || follow.applicationId !== sessionApplicationId() || !text(follow.question) || follow.question.length > questionLimit) {
             throw new Error('Could not verify multiple questions against the original dataset.');
           }
           if (pendingId) historyOnly = 'A new question overlaps an unresolved tool decision.';
@@ -474,6 +492,7 @@ export interface ReviewGaps {
   start: number;
   end: number;
   metricCount: number;
+  metricVersion: MetricPlanVersion;
   missingMetrics: number[];
   missingTrace: boolean;
   preferredOperation?: string;
@@ -487,8 +506,11 @@ export function reviewGaps(message: string, createdAt: unknown, cards: ServerExc
   if (!record(seed) || !text(seed.service) || !validId(seed.datasetId) || !text(seed.earliest) || !text(seed.latest)) return;
   const review = record(seed.serviceReview) ? seed.serviceReview : undefined;
   if (!review && (!seed.metricPlan || seed.incidentId || seed.operation)) return;
-  const legacy = !record(seed.metricPlan) || !record(seed.metricPlan.totals);
-  const plan = serviceMetricPlan(seed.service, seed.earliest, seed.latest, legacy);
+  // Reports created before minute alignment have no version. Never mix
+  // their original evidence with shifted reads when filling a gap.
+  const metricVersion = !record(seed.metricPlan) || !record(seed.metricPlan.totals) ? 'sixReads'
+    : seed.metricPlan.version === 'completeMinutes' ? 'completeMinutes' : 'eightReads';
+  const plan = serviceMetricPlan(seed.service, seed.earliest, seed.latest, metricVersion);
   if (!plan) return;
   const at = text(createdAt) ? Math.floor(Date.parse(createdAt) / 1000) : Number(review?.requestedAt);
   const start = seconds(seed.earliest, at);
@@ -519,7 +541,7 @@ export function reviewGaps(message: string, createdAt: unknown, cards: ServerExc
     row.service_name === seed.service && !isProbeOperation(String(row.name)) &&
     (!samples.length || samples.some(r => r.trace_id === row.trace_id && r.span_id === row.span_id))));
   if (!missingMetrics.length && !missingTrace) return;
-  return { service: seed.service, dataset: seed.datasetId, start, end, metricCount: reads.length, missingMetrics, missingTrace,
+  return { service: seed.service, dataset: seed.datasetId, start, end, metricVersion, metricCount: reads.length, missingMetrics, missingTrace,
     preferredOperation: text(review?.preferredOperation) ? review.preferredOperation : undefined,
     canLoad: start >= 1e9 && end > start && end <= Date.now() / 1000 + 60 && end - start <= 30 * 86400 };
 }

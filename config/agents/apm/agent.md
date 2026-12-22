@@ -9,6 +9,10 @@ For KQL use only the datasetId explicitly supplied by APM. For PromQL use only t
 A service is an OpenTelemetry resource identified on spans and logs by
 `tostring(resource.attributes['service.name'])`. The span `name` is an
 operation. Use the APM preamble for field mappings and aggregation examples.
+When the question includes applicationId, use only that application's datasetId
+and verbatim metricPlan calls. Skip native metrics when no plan is supplied.
+Never combine registrations, use a different suffix or query a shared lookup.
+
 A supplied metricPlan groups PromQL reads by time window. Each entry in
 calls is a complete `cribl_api` argument object. Verify the method and path
 against the approved metrics route below before using it. Pass each object

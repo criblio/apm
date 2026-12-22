@@ -1,3 +1,4 @@
+import { investigationKql } from './investigationKql';
 /**
  * APM's tool implementations for the Copilot Investigator agent
  * loop. The generic plumbing (run_search execution, native-UI tool
@@ -25,12 +26,12 @@ import {
   type ToolExecutionResult,
 } from '@criblio/app-utils/agent-tools';
 import type { MetricsTransport } from '@criblio/app-utils/metrics';
-import { assertReadOnlyKql, kqlTime, kqlTraceId } from './kqlSafety';
+import { kqlTime, kqlTraceId } from './kqlSafety';
 import { getTrace } from './search';
 import { browserSearchClient, type SearchClient } from './searchClient';
 import type { JaegerTrace } from './types';
 import { summarizeTrace } from './transform';
-import { operationTotals } from './serviceMetricPlan';
+import { operationTotals, scopedMetricQuery } from './serviceMetricPlan';
 
 export {
   parseArgs,
@@ -118,7 +119,7 @@ export interface ApmToolExecutors {
 
 /**
  * The investigator runs queries without prompting. Both data tools
- * are read-only — run_search is guarded by assertReadOnlyKql and
+ * are read-only — run_search is guarded by investigationKql and
  * PromQL has no mutating forms — so there's nothing to gate, and
  * the mid-thought approval pause just slowed investigations down.
  * `confirmBeforeRunning` (a model-supplied hint) is likewise
@@ -239,7 +240,7 @@ export function createApmToolExecutors(deps: ApmToolExecutorDeps = {}): ApmToolE
 
   const runSearchTool = createRunSearchTool({
     runQuery: (...args) => client.runQuery(...args),
-    assertSafe: (query, allowedDatasets) => assertReadOnlyKql(query, allowedDatasets),
+    assertSafe: investigationKql,
     datasetId: dataset,
   });
 
@@ -275,6 +276,10 @@ export function createApmToolExecutors(deps: ApmToolExecutorDeps = {}): ApmToolE
       }
 
       case 'run_metrics_query': {
+        const { query } = parseArgs<{query?: string}>(call.arguments);
+        if (!scopedMetricQuery(query)) {
+          return { id: call.id, name: call.name, content: 'Use the current application’s service or dependency metrics plan.' };
+        }
         const result = await runMetricsQueryTool(call, signal);
         const totals = result.ui?.kind === 'metrics' && operationTotals(result.ui as MetricsQueryUi);
         if (!totals) return result;

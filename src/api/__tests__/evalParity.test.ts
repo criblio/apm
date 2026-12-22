@@ -1,8 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { historyCoverage, previewQuery, replayHistory } from '../../../eval/alertReplay';
-import { assessService, benchmarkTarget, isTargetOperation, mentionsP95Pair, metricAudit } from '../../../eval/investigatorParity';
+import { assessService, benchmarkTarget, isTargetOperation, mentionsP95Pair, metricAudit, preparedReview } from '../../../eval/investigatorParity';
 import { setCurrentDataset } from '@criblio/app-utils/backend-state';
+import { INCIDENT_GROUPER_PRODUCER } from '../generatedEventContract';
 import { alertEvaluator } from '../queries';
+
+it('requires a complete prompt with the expected question and plan before a paid Copilot review', () => {
+  const plan = { version: 'completeMinutes', queries: ['example[900s] offset 1m'] };
+  const question = 'Review orders';
+  const text = JSON.stringify(plan);
+  const body = JSON.stringify({ messages: [{ content: question + '\n' + text }] });
+  expect(preparedReview(body, question, plan)).toBe(true);
+  for (const invalid of [null, body.slice(0, -1), body.replace('offset 1m', 'offset 2m'),
+    JSON.stringify({ context: text, question }), JSON.stringify({ content: question })]) {
+    expect(preparedReview(invalid, question, plan)).toBe(false);
+  }
+});
 
 const t = 1_800_000_000;
 function observation(step: number) {
@@ -36,7 +49,9 @@ describe('historical alert replay', () => {
     const second = { ...first, _time: t + 660, evaluation_id: observation(2).evaluation_id,
       event_id: observation(2).event_id, prev_requests: '951', alert_status: 'firing',
       event_type: 'firing', fire_count: '1', consecutive_bad: '2' };
-    const attachment = { record_kind: 'incident', event_type: 'attached', incident_id: 'incident', alert_event_id: second.event_id };
+    const attachment = { record_kind: 'incident', event_type: 'attached', incident_id: 'incident', alert_event_id: second.event_id,
+      services: second.svc, event_id: 'incident:attach:' + second.event_id, producer: INCIDENT_GROUPER_PRODUCER,
+      author: 'system', _time: second._time };
     const history = [second, observation(0), first, attachment];
     expect(replayHistory(history, false, 'service')).toMatchObject({
       matched: 2, different: 0, fires: 1, singleLink: 1, focusSteps: 2, skipped: { seeds: 1 },

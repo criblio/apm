@@ -1,5 +1,6 @@
 import { ALERT_STATUSES, type AlertStatus } from '@criblio/app-utils/alert-state';
 import { assertReadOnlyKql } from '@criblio/app-utils/kql';
+import { INCIDENT_GROUPER_PRODUCER } from '../src/api/generatedEventContract.js';
 import { maxRows } from '../src/api/decisionInputs.js';
 import { evaluateAlert, type Observation } from '../backend/decisions.js';
 import { readObservation } from '../backend/compare.js';
@@ -71,11 +72,21 @@ export function historyCoverage(rows: Row[], start: number, end: number, focus: 
   return { expected, observed: observed.size, focused: focused.size };
 }
 
+// The grouper copies the fire time into the attachment. This is an identity
+// check only. That timestamp cannot measure time spent waiting for grouping.
+export function linksFire(link: Row, fire: Row) {
+  return fire.event_type === 'firing' && link.record_kind === 'incident' && link.event_type === 'attached' &&
+    link.producer === INCIDENT_GROUPER_PRODUCER && link.author === 'system' &&
+    typeof link.incident_id === 'string' && !!link.incident_id && link.services === fire.svc &&
+    link.alert_event_id === fire.event_id && number(link._time) === number(fire._time) &&
+    link.event_id === link.incident_id + ':attach:' + link.alert_event_id;
+}
+
 /** Replay five-minute events in order. Complete pre-commit inputs support
  * service and sparse operation latency. Older events only support counts. */
 export function replayHistory(rows: Row[], lowVolume: boolean, focus: string) {
   const state = new Map<string, { prior: Prior; bucket: number }>();
-  const attached = new Map<string, number>();
+  const attached = new Map<string, Row | null>();
   const skipped = { seeds: 0, gaps: 0, latency: 0, invalid: 0, insufficient: 0 };
   const fields: Record<string, number> = {};
   const signals: Record<string, number> = {};
@@ -85,9 +96,9 @@ export function replayHistory(rows: Row[], lowVolume: boolean, focus: string) {
   let lastBucket = 0;
   const history = rows.filter(r => r.record_kind === 'evaluation').sort((a, b) => number(a._time) - number(b._time));
   for (const r of rows) {
-    if (r.record_kind !== 'incident' || r.event_type !== 'attached' || !r.incident_id) continue;
+    if (r.record_kind !== 'incident' || r.event_type !== 'attached') continue;
     const id = String(r.alert_event_id);
-    attached.set(id, (attached.get(id) ?? 0) + 1);
+    attached.set(id, attached.has(id) ? null : r);
   }
   const seen = new Set<string>();
   for (const row of history) {
@@ -165,7 +176,8 @@ export function replayHistory(rows: Row[], lowVolume: boolean, focus: string) {
     signals[out.signal_type] = (signals[out.signal_type] ?? 0) + 1;
     if (out.event_type === 'firing') {
       fires++;
-      if (attached.get(String(row.event_id)) === 1) singleLink++;
+      const link = attached.get(String(row.event_id));
+      if (link && linksFire(link, row)) singleLink++;
     }
     if (out.event_type === 'resolved') resolved++;
     if (row.svc === focus) {

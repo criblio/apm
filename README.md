@@ -170,6 +170,53 @@ incidents. The scheduled backend writer requires an explicit ownership and
 authority transfer. An upgrade keeps the existing writer. Verify the first
 completed evaluation before relying on alert coverage.
 
+## Manage applications in the v0.24.0 pilot
+
+Use the pilot in a **trusted workspace**. All members can see the registry,
+and selecting an application does not restrict Cribl permissions. Have one
+operator edit registrations or monitoring settings at a time. Review the
+[validation results and limits](docs/sessions/2026-12-22-live-application-isolation.md#repeat-on-installed-0236)
+before enabling a second monitor.
+
+Open **Applications → Manage applications**. Your existing source appears
+as **Installed**. The name initially matches its dataset. Renaming it leaves
+its searches, history, alerts and bookmarks intact.
+
+1. Choose **Add application**, enter a shared display name and use
+   **Browse datasets** or **Dataset View → Browse Dataset Views**.
+   You can also enter a known ID when listing is unavailable. View support
+   is experimental and requires permission to read that view.
+2. Review the name and source before confirming. Everyone using this APM
+   installation can see the registration. Keep secrets out of both fields.
+3. Choose **Open preview**, select **Check last 15 minutes**, then pick a
+   sampled service and **Preview trace**. **Copy application link** shares
+   the selected application. Recipients run their own checks.
+
+Click an application name to edit its settings. Changing a preview source
+permanently retires its old link. Changing the installed dataset requires
+the same review as starting over from Configuration. APM deletes the
+listed searches, starts new history and returns to setup to rebuild.
+Existing source and event datasets remain in Search.
+
+Each tab has its own selection. For continuous monitoring of a second
+**dataset**, click its name, choose **Set up monitoring** and confirm the
+registration. Choose **Open** to check telemetry, prepare event storage
+and review the scheduled workload. The first confirmation reserves the
+application ID. You still need to approve storage and create the searches.
+Dataset Views support previews only. Read-time transformation is deferred.
+
+The [monitoring pilot](docs/decisions/0003-application-monitoring.md)
+keeps the installed writer and uses scheduled Search for other applications.
+Each has its own Configuration, derived metrics, searches and event history.
+Native engine metrics lack application identity and appear only in the
+original application. In an additional application choose **Monitoring
+settings and source change** to review a reset. Old links to the retired
+ID expire. A reset keeps the display name of an additional application.
+
+Review the [operational limits](docs/sessions/2026-12-22-application-monitoring.md)
+and [scheduled workload estimates](docs/sessions/2026-12-22-live-application-isolation.md)
+before adding monitors. The registration limit does not guarantee capacity.
+
 ## What you get
 
 - **Overview** — system health at a glance: detected issues, golden

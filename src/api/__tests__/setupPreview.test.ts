@@ -34,6 +34,19 @@ it('prefers an inbound application request across unknown services and enum repr
   expect(traceWindow('1790000000|')).toBeUndefined();
 });
 
+it('keeps identical service names in different OTel namespaces separate and verifies the trace scope', async () => {
+  const first = { ...row, scope_ns: 'retail' };
+  const second = { ...row, scope_ns: 'trade' };
+  run.mockResolvedValueOnce([first, second, first]).mockResolvedValueOnce([second]).mockResolvedValueOnce([first]);
+  const result = await previewSource('draft', 15, signal);
+  expect(result.examples.map(s => s.namespace)).toEqual(['retail', 'trade']);
+  expect(result.services).toBe(2);
+  expect(await previewTrace('draft', result.focus, signal)).toBeUndefined();
+  const path = await previewTrace('draft', result.focus, signal);
+  expect(Object.values(path!.trace.processes)[0].serviceName).toBe('retail / shop');
+  for (const [query] of run.mock.calls) expect(query).toContain("resource.attributes['service.namespace']");
+});
+
 it('distinguishes no activity from events without span fields', async () => {
   run.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ _time: row._time }]);
   expect(await previewSource('lake', 60, signal)).toMatchObject({ total: 0, issues: [] });

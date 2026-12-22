@@ -90,10 +90,22 @@ async function evaluate(installationId: string, action: 'preview' | 'evaluate' |
     if (policy.early) {
       const elapsed = start - bucket * 1000;
       if (elapsed >= 60_000) return { state: 'outside-slot' };
-      const wait = EARLY_MEASURE_SECONDS * 1000 - elapsed;
-      if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+      const opensAt = (bucket + EARLY_MEASURE_SECONDS) * 1000;
+      if (start < opensAt) {
+        await new Promise(resolve => setTimeout(resolve, opensAt - start));
+        // Timer and wall clock can differ slightly. Recheck once before
+        // starting any job. A stalled clock must still fail the slot guard.
+        const remaining = opensAt - Date.now();
+        if (!signal?.aborted && remaining > 0 && remaining <= 25) {
+          await new Promise(resolve => setTimeout(resolve, remaining + 1));
+        }
+      }
     }
-    if (signal?.aborted || !inSlot(Date.now(), bucket, policy)) return { state: 'outside-slot' };
+    const ready = Date.now();
+    if (signal?.aborted || !inSlot(ready, bucket, policy)) {
+      console.warn('APM alert slot missed', JSON.stringify({ elapsedMs: ready - bucket * 1000, aborted: !!signal?.aborted }));
+      return { state: 'outside-slot' };
+    }
   }
 
   // Snapshot all generated KQL synchronously. Another invocation can change

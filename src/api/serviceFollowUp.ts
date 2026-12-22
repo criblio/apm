@@ -16,7 +16,7 @@ export async function loadServiceFollowUp(gap: ReviewGaps, cancel: AbortSignal,
   const signal = AbortSignal.any([cancel, currentQuerySignal()]);
   const { service, dataset, start, end, missingMetrics, missingTrace } = gap;
   const legacy = gap.metricCount === 6;
-  const plan = serviceMetricPlan(service, String(start), String(end), legacy);
+  const plan = serviceMetricPlan(service, String(start), String(end), gap.metricVersion);
   if (!gap.canLoad || !plan) throw new Error('The original time range could not be verified.');
   await verifyScope(dataset, signal);
   let id = 0;

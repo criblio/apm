@@ -1,3 +1,4 @@
+import { activeId, scope } from '../api/applicationScope';
 import { useState } from 'react';
 import { Button, Switch } from '@capra/core';
 import { useStore } from '@criblio/app-utils/store';
@@ -48,7 +49,7 @@ export function OptionalSchedules({ installed, saving, onSaving, onSaved, onFail
   return <details className={s.plan}>
     <summary>Optional schedules</summary>
     <p>Choose before Apply. You can add skipped groups later. Installed groups stay enabled to protect existing readers.</p>
-    {choices.map(choice => {
+    {choices.filter(choice => !activeId || choice.group !== 'comparison').map(choice => {
       const { group, title, key, help } = choice;
       const rows = affected(group);
       const starts = rows.reduce((total, row) => total + scheduleStartsPerDay(row.schedule), 0);
@@ -62,7 +63,7 @@ export function OptionalSchedules({ installed, saving, onSaving, onSaved, onFail
         </div>
         <p>{help}</p>
         {pending === choice && <>
-          <p>Update shared settings/app to {options[key] ? 'include' : 'skip'} {rows.map(row => row.id).join(', ')}?
+          <p>Update shared {scope.settings} to {options[key] ? 'include' : 'skip'} {rows.map(row => row.id).join(', ')}?
             This saves the plan for all installers. Provisioning is a separate step.</p>
           <div className={s.actions}>
             <Button variant="primary" size="sm" disabled={saving} onClick={() => save(choice)}>Save schedule choice</Button>

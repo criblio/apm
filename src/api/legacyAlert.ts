@@ -1,7 +1,8 @@
+import { scheduledId } from './applicationScope.js';
 import { notificationsPath, savedSearchNotificationId } from '@criblio/app-utils/notifications';
 import type { HttpClient, PlanAction } from '@criblio/app-utils/provisioner';
 
-const searchId = 'criblapm__alert_notify';
+const searchId = scheduledId('alert_notify');
 const bindingId = savedSearchNotificationId(searchId);
 
 export function retiringAlert(actions: PlanAction[]) {

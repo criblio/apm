@@ -1,3 +1,5 @@
+import { activeId } from './applicationScope';
+import { metricInScope } from './eventDataset';
 import {
   promEdgeLatencyGauge, promEdgeReqErr, promOpLatencyGauge, promOpReqErr, promServiceLatencyGauge, promServiceReqErr,
 } from './metricNames';
@@ -11,9 +13,20 @@ export function seconds(time: string, now: number): number {
   return now - Number(match[1]) * (match[2] === 's' ? 1 : match[2] === 'm' ? 60 : match[2] === 'h' ? 3600 : 86400);
 }
 
+export type MetricPlanVersion = 'sixReads' | 'eightReads' | 'completeMinutes';
+export const metricWindowGuide = 'Keep offset 1m on all supplied selectors. Compare minute rollups by end time. Bounds between minutes round down, so report approximate counts and use spans for exact timing.';
+
+function selectors(bucket: string, service: string, completeMinutes: boolean) {
+  return [
+    promOpReqErr(bucket, service, completeMinutes), promOpLatencyGauge(95, bucket, service, completeMinutes),
+    promEdgeReqErr(bucket, service, completeMinutes), promEdgeLatencyGauge(95, bucket, service, completeMinutes),
+  ];
+}
+
 // Share the same selectors as the Services and Map panels. Keep enough
 // resolution for trends without overflowing the agent's inline tool results.
-export function serviceMetricPlan(service: string, earliest: string, latest: string, legacy = false) {
+export function serviceMetricPlan(service: string, earliest: string, latest: string,
+  version: MetricPlanVersion = 'completeMinutes') {
   if (!service || service.length > 200 || /[\r\n]/.test(service)) return;
   const now = Math.floor(Date.now() / 1000);
   const start = seconds(earliest, now);
@@ -24,17 +37,38 @@ export function serviceMetricPlan(service: string, earliest: string, latest: str
   const previous = /^\d+$/.test(earliest) ? String(start - span) : '-' + (now - start + span) + 's';
   // Grid-aligned trends can overlap a boundary or omit the last bucket.
   // Read both windows at their actual endpoints with identical dimensions.
-  const totals = [promOpReqErr(span + 's', service), promOpLatencyGauge(95, span + 's', service)];
+  const complete = version === 'completeMinutes';
+  const legacy = version === 'sixReads';
+  const totals = selectors(span + 's', service, complete).slice(0, 2);
   return {
-    current: { earliest, latest, step, range: bucket, queries: [
-      promOpReqErr(bucket, service), promOpLatencyGauge(95, bucket, service),
-      promEdgeReqErr(bucket, service), promEdgeLatencyGauge(95, bucket, service),
-    ] },
+    version,
+    current: { earliest, latest, step, range: bucket, queries: selectors(bucket, service, complete) },
     totals: { earliest, latest, range: span + 's', queries: legacy ? [] : totals },
     baseline: { earliest: previous, latest: earliest, range: span + 's', queries: legacy ? [
       promServiceReqErr(span + 's', service), promServiceLatencyGauge(95, span + 's', service),
     ] : totals },
   };
+}
+
+// Additional applications use only selectors we can reconstruct byte for
+// byte from the same builders as Services. Never accept a bare selector,
+// a joined expression or a series from another registration.
+export function scopedMetricQuery(query: unknown) {
+  if (typeof query !== 'string') return false;
+  if (!activeId) {
+    // A bare label selector could include every registration. Require an
+    // explicit series and check each operand, including a previous primary.
+    const selectors = query.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+    if (/\b__name__\b|(?:^|[^\w])\{/.test(selectors)) return false;
+    return (selectors.match(/\bcriblapm_\w+/g) ?? []).every(metricInScope);
+  }
+  const label = /\{(?:svc|parent)=("(?:[^"\\]|\\.)*")/.exec(query)?.[1];
+  const bucket = /\[(\d{1,7}s)\](?: offset 1m)?\)\) by \([^()]*\)$/.exec(query)?.[1];
+  if (!label || !bucket) return false;
+  let service: string;
+  try { service = JSON.parse(label); } catch { return false; }
+  return [...selectors(bucket, service, true), ...selectors(bucket, service, false),
+    promServiceReqErr(bucket, service), promServiceLatencyGauge(95, bucket, service)].includes(query);
 }
 
 export function metricReads(plan: NonNullable<ReturnType<typeof serviceMetricPlan>>) {
@@ -94,12 +128,12 @@ export function metricCalls(plan: NonNullable<ReturnType<typeof serviceMetricPla
       // led to copying avg_over_time without its required range vector.
       // Only unescape the generated range. Keep URL delimiters encoded.
       const selector = encodeURIComponent(query)
-        .replace(/%5B(\d+s)%5D(?=\)\)%20by%20\([^()]*\)$)/, '[$1]');
+        .replace(/%5B(\d+s)%5D(?=(?:%20offset%201m)?\)\)%20by%20\([^()]*\)$)/, '[$1]');
       return { method: 'GET' as const, path: '/m/default_search/search/query?' + params + '&query=' + selector };
     });
     // An instant PromQL evaluation still needs a range vector inside
     // *_over_time. Show the exact token next to each group for ARE.
     return { earliest, latest, step, requiredRangeToken, calls };
   }
-  return { current: group(plan.current), totals: group(plan.totals), baseline: group(plan.baseline) };
+  return { version: plan.version, current: group(plan.current), totals: group(plan.totals), baseline: group(plan.baseline) };
 }

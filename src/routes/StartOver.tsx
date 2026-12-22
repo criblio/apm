@@ -1,3 +1,5 @@
+import { activeId, monitoringPath } from '../api/applicationScope';
+import { installationLink, SETUP_PATH } from './paths';
 import { useState } from 'react';
 import { Button } from '@capra/core';
 import { createBrowserHttpClient } from '../api/provisioner';
@@ -16,6 +18,7 @@ type Props = {
 
 export default function StartOver({ previous, installed, selected, saving, onSaving, onCancel, onComplete }: Props) {
   const [plan, setPlan] = useState<StartOverPlan>();
+  const [next, setNext] = useState('');
   const [progress, setProgress] = useState('');
   const [failure, setFailure] = useState('');
 
@@ -40,7 +43,8 @@ export default function StartOver({ previous, installed, selected, saving, onSav
     setProgress('Checking the reviewed settings…');
     try {
       await startOver(createBrowserHttpClient(), plan, setProgress);
-      onComplete();
+      if (plan.replacement) setNext(installationLink(monitoringPath(plan.replacement.row.id) + SETUP_PATH));
+      else onComplete();
     } catch (e) {
       const reason = e instanceof Error && !e.message.startsWith('GET ') ? e.message : 'Check Search access.';
       setFailure(reason + ' Setup stopped. Some resources may already have changed. Reload Configuration before continuing.');
@@ -50,13 +54,15 @@ export default function StartOver({ previous, installed, selected, saving, onSav
     }
   }
 
+  if (next) return <p role="status">The previous registration has been retired. <a target="_top" href={next}>Continue setup</a></p>;
   return <div className={s.checkNotice}>
     <strong>Start over with {selected}</strong>
     <p>Changing the telemetry dataset starts a new APM setup for everyone.
-      {installed !== selected && <> The previous source was <code>{installed}</code>.</>} New alerts, baselines and derived metrics start fresh.</p>
+      {installed !== selected && <> The previous source was <code>{installed}</code>.</>} This removes the previous
+      alert, incident and deployment history from APM and resets baselines and derived metrics. {activeId ? 'The application keeps its display name.' : 'The new application starts with the dataset name.'} Old application links expire. Returning to the old source starts over again.</p>
     {plan && <>
-      <p>Create <code>{plan.storage.id}</code> for new events and update <code>settings/app</code> to use <strong>{selected}</strong>.
-        Storage charges may apply. Existing datasets stay intact.</p>
+      <p>Create <code>{plan.storage.id}</code> for new events and update <code>{plan.replacement ? 'applications/registry (' + activeId + ' → ' + plan.replacement.row.id + ')' : 'settings/app'}</code> to use <strong>{selected}</strong>.
+        Storage charges may apply. Existing source and event datasets stay in Search under their retention policies.</p>
       {plan.rows.length > 0 && <>
         <p>This permanently deletes the following {plan.rows.length} saved searches. Cached results, schedules and
           ownership and custom edits will be lost. Alerting pauses until you finish setup and create new searches.

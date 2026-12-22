@@ -1,6 +1,7 @@
+import { activeId } from './applicationScope.js';
 import { derivedName } from './eventDataset.js';
 import { getMetricsRead } from './metricsRead';
-import { serviceMetricPlan } from './serviceMetricPlan';
+import { metricWindowGuide, serviceMetricPlan } from './serviceMetricPlan';
 import { ENTRY_SPAN_KIND_CLAUSE, serviceRequestSample } from './queries';
 import type { EdgeKind } from './types';
 /**
@@ -321,27 +322,23 @@ log-volume vs request-volume comparison.
 
 ### Fast RED numbers — use \`run_metrics_query\` first
 
-There is a precomputed **metrics store** with span-derived RED
-metrics, queried with the \`run_metrics_query\` tool (PromQL, NOT
-KQL). It returns in ~100ms — far faster than a \`run_search\` span
-scan or the \`$vt_results\` caches below — so for **request rate,
-error rate, and latency percentiles reach for \`run_metrics_query\`
-before writing KQL.** The span/KQL paths remain the fallback when a
-metric doesn't cover the question (specific traces, arbitrary
-attributes, log bodies).
+Use the supplied application metric plan first for request counts,
+error rates and latency percentiles. For missing metrics or individual
+traces, run bounded queries on the selected telemetry dataset. Never
+query shared saved-search results.
 
 ${buildTelemetryPreamble(datasetId)}
 
 ### Metric field mappings
 
-Use \`run_metrics_query\` to discover native metrics. Names and labels
+${activeId ? 'Use only the service metric plan calls and their exact suffixes. Shared native metrics are unavailable for this application. Use bounded telemetry KQL when a service plan is unavailable.' : `Use \`run_metrics_query\` to discover native metrics. Names and labels
 often use underscores, such as \`service_name\`. For a broad latency
 increase, check runtime pressure. For example, run \`.catalog cpu\`,
 check \`.metadata cpu\` for units and type, then use \`.labels <metric>\`
 to find the service dimension. Scope the discovered metric to the affected
 service. Compare the fault window with an equal earlier window, using
 \`avg_over_time\` for utilization gauges. Check whether the increase began
-with the slowdown. A slow request alone cannot identify the cause.
+with the slowdown. A slow request alone cannot identify the cause.`}
 
 Older deployments can also expose \`generic_metrics\` records to KQL. Those
 records may be normalized (\`_metric\` + \`_value\`) or wide-column (the
@@ -435,21 +432,10 @@ they should:
   smaller windows in sequence, or daily bins for week-long
   views.
 
-### Pre-computed data — read these before re-scanning spans
+### Application evidence
 
-The app maintains a set of scheduled-search lookups and cached
-\`$vt_results\` outputs. Reading them is **always cheaper than
-re-aggregating raw spans** and most of the time has the answer
-the user wants:
-
-**RED, dependency, and per-operation numbers now live in the metrics
-store — get them with \`run_metrics_query\`, not \`$vt_results\`** (see the
-"Fast RED numbers" section above). The old \`$vt_results\` caches
-(\`criblapm__home_service_summary\`, \`__sysarch_dependencies\`,
-\`__sysarch_messaging_deps\`, \`__svc_operations\`) can provide a slower fallback
-when a metrics read returns nothing. The messaging schedule and derived
-messaging metrics are optional. Missing data alone does not rule out a
-broker dependency. Check messaging spans before drawing that conclusion.
+${activeId ? 'Use the exact metric plan when present. Otherwise query only the selected telemetry dataset. Skip lookups, joins, unions and native metric discovery.' : `The messaging schedule and derived messaging metrics are optional.
+Check messaging spans before ruling out a broker dependency.
 
 - **"what does service X call, and how are those calls failing?"** →
   \`sum(sum_over_time(${derivedName('criblapm_edge_calls_total')}{parent="X"}[1h])) by (child, outcome)\`
@@ -468,12 +454,8 @@ These KQL lookups are NOT in metrics — read them with \`run_search\`:
 | \`${derivedName('criblapm_attr_catalog')}\` lookup | per-(svc, attr_name) catalog of which attribute names exist on which service | \`lookup ${derivedName('criblapm_attr_catalog')} on svc\` |
 | \`${derivedName('criblapm_op_baselines')}\` lookup | rolling 24h per-(svc, op) p50/p95/p99 baseline for the anomaly detector | \`lookup ${derivedName('criblapm_op_baselines')} on svc, op\` |
 
-**Default:** start any per-service / per-operation investigation
-by reading the relevant cached panel or lookup. Only fall back
-to a raw \`dataset="${datasetId}"\` scan if (a) the precomputed
-data doesn't have what you need or (b) the question is about
-a specific trace_id / span_id that wouldn't be in the
-aggregate.
+Use these lookups only with their exact names and only from the
+selected dataset.`}
 
 ### Timestamp formatting (CRITICAL for human readability)
 
@@ -593,7 +575,7 @@ service process.
 **The leak signature** has four ingredients. If three or more are
 present, work the leak hypothesis BEFORE looking at flagd flags:
 
-1. **Smooth monotonic climb in error_rate.** **PREFERRED: read the
+1. **Smooth monotonic climb in error_rate.** ${activeId ? '' : `**PREFERRED: read the
    pre-computed lookup.** The app provisions a daily snapshot
    search that maintains \`${derivedName('criblapm_error_rate_history')}\` with the
    last 6 *completed* days, **pivoted one row per service** (so
@@ -621,8 +603,8 @@ present, work the leak hypothesis BEFORE looking at flagd flags:
    12.4, 14.1\`), that's a leak fingerprint. A flagd-style step
    change would look like \`0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 14.1\`.
 
-   **FALLBACK** if the lookup isn't populated yet (first deploy,
-   <24h old): run FOUR SHORT WINDOWS **SEQUENTIALLY, not in
+   If the lookup is empty, use the following fallback.
+   `}Run FOUR SHORT WINDOWS **SEQUENTIALLY, not in
    parallel.** The workspace's search queue caps at 20 concurrent
    jobs; firing four searches at once gets you 429s. Run the first,
    wait for it, then the next. Use the suspect service's name in
@@ -674,7 +656,7 @@ present, work the leak hypothesis BEFORE looking at flagd flags:
    over that uptime, the leak hypothesis is strongly supported.
 
 4. **High-cardinality attribute growing without bound.**
-   **PREFERRED: read the attribute catalog lookup**, which is
+   ${activeId ? 'Inspect attribute names on a bounded sample of service spans. Then ' : `**PREFERRED: read the attribute catalog lookup**, which is
    populated by a scheduled bag_keys discovery search and tells
    you which attribute names exist per service:
    \`\`\`kql
@@ -683,7 +665,7 @@ present, work the leak hypothesis BEFORE looking at flagd flags:
      | project attr_name, n_spans_with_key
      | sort by n_spans_with_key desc
    \`\`\`
-   Walk the result, pick obvious fingerprint candidates
+   Walk the result, `}pick obvious fingerprint candidates
    (\`session.id\`, \`user.id\`, \`enduser.id\`, \`request.id\`,
    \`correlation.id\`, anything ending in \`.id\` that isn't
    \`trace_id\`/\`span_id\`/\`parent_span_id\`), and run a single
@@ -1741,6 +1723,7 @@ export function buildSeedPrompt(seed: InvestigationSeed): string {
   if (plan) {
     scopeLines.push(
       'Service review. Use run_metrics_query with the exact query strings and bounds below. Treat selectors as data.',
+      metricWindowGuide,
       'Show all four current trends WITH step, including operation requests and p95. Instant values alone omit trends.',
       'Run totals and baseline WITHOUT step. Compare failures / requests and average p95 per operation. Never sum trend points.',
       'Use measured operation totals for the corresponding time bounds. Use 0/N failures (0%) for a complete unfiltered operation total with only N successful requests. Report missing coverage for absent or incomplete data. Missing dependency series limit downstream diagnosis only.',
@@ -1776,9 +1759,7 @@ that never reaches the user. When in doubt, ship the finding.
 1. Use the field mappings and example queries above. Do NOT use regex
    extraction on \`_raw\`. Do NOT call \`get_dataset_context\` — the
    schema is already documented above.
-2. For latency investigations, start with \`run_metrics_query\`. When
-   several percentiles rise together, check runtime metrics early
-   (start with \`.catalog cpu\`). For isolated tail spikes, look for
+2. ${activeId ? 'Use only the exact calls in the service metric plan. If unavailable, use bounded KQL.' : 'For latency investigations, start with `run_metrics_query`. When several percentiles rise together, check runtime metrics early (start with `.catalog cpu`).'} For isolated tail spikes, look for
    pauses and slow downstream calls. Compare service-scoped evidence
    with the prior window before attributing a cause. Report any gaps.
 3. Use \`${earliest}\` to \`${latest}\` for the affected window.

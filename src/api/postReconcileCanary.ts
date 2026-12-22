@@ -1,3 +1,4 @@
+import { scheduledId } from './applicationScope.js';
 import { derivedName } from './eventDataset.js';
 /**
  * Post-reconcile canary (ROADMAP P0.2) — APM's configuration of the
@@ -49,7 +50,7 @@ function safeDataset(): string {
  * the highest-volume search in the plan, so it is the first to show a
  * broken pipeline. Change only if that search is renamed or retired.
  */
-export const CANARY_SENTINEL_SEARCH_ID = 'criblapm__home_service_summary';
+export const CANARY_SENTINEL_SEARCH_ID = scheduledId('home_service_summary');
 
 /**
  * Lookup we join-probe. trace_originators is the one the June outage

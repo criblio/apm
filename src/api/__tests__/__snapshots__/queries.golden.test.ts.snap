@@ -1753,7 +1753,7 @@ exports[`queries.ts — golden snapshots + invariants > previewSpans > snapshot 
     | where isnotnull(start_time_unix_nano) or isnotnull(end_time_unix_nano)
     | project _time, trace_id, span_id, parent_span_id, name, kind,
               start_time_unix_nano, end_time_unix_nano,
-              status_code=tostring(status.code), service_name=tostring(resource.attributes['service.name'])
+              status_code=tostring(status.code), service_name=tostring(resource.attributes['service.name']), scope_ns=tostring(resource.attributes['service.namespace'])
     | sort by _time desc | limit 100"
 `;
 

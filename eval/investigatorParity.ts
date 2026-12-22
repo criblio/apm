@@ -1,5 +1,22 @@
 import type { FrameLocator, Page } from '@playwright/test';
 
+// Check the plan in the prompt before spending any quota. The question
+// alone cannot verify that the client received aligned comparison windows.
+export function preparedReview(body: string | null, question: string, plan: object) {
+  if (!body) return false;
+  const expected = JSON.stringify(plan);
+  let matched = false;
+  try {
+    JSON.parse(body, (_, value) => {
+      if (typeof value === 'string' && value.includes(question) && value.includes(expected)) matched = true;
+      return value;
+    });
+  } catch {
+    return false;
+  }
+  return matched;
+}
+
 // Count attempts in the latest snapshot, including failed calls that
 // produced no chart. Keep arguments and telemetry out of test logs.
 export function auditPaths(attempts: string[], planned: string[]) {

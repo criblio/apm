@@ -2,9 +2,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { criblCredentialsFromEnv } from '@criblio/app-tooling/playwright';
 import { createNodeHttpClient } from '@criblio/app-utils/provisioner';
+import { alertSnapshotFields } from '../backend/alertTransport.js';
 import { compareCached } from '../backend/compareDecisions.js';
 import { kqlDatasetId } from '@criblio/app-utils/kql';
 import { readSettings } from '../scripts/readSettings.js';
+import { applicationIdPattern } from '../src/api/applicationScope.js';
 import { getEventDataset } from '../src/api/eventDataset.js';
 import { DEFAULT_DATASET } from '../src/datasetDefault.js';
 import { generatedDatatypePredicate, ALERT_EVENT_DATATYPE, INCIDENT_GROUPER_PRODUCER } from '../src/api/generatedEventContract.js';
@@ -13,6 +15,8 @@ import { configureProvisioning } from '../src/api/provisioningSettings.js';
 import { maxRows, sources } from '../src/api/decisionInputs.js';
 import { alertEvaluator } from '../src/api/queries.js';
 import { compareDecisions } from '../backend/compare.js';
+import { historyJob } from '../scripts/eventHistory.js';
+import { replayMonitors } from './monitorReplay.js';
 import { historyCoverage, previewQuery, replayHistory } from './alertReplay.js';
 
 class UsageError extends Error {}
@@ -35,7 +39,11 @@ async function preview() {
 }
 
 async function main() {
-  const [from, to, focus] = process.argv.slice(2);
+  const episode = process.argv[2] === '--episode';
+  const [from, to, focus, control, ...extra] = process.argv.slice(episode ? 3 : 2);
+  if (extra.length || (episode && from?.startsWith('--')) || (control !== undefined && (!episode || !applicationIdPattern.test(control)))) {
+    throw new UsageError('Use --episode start end service [control-application-id] for an error-rate exercise.');
+  }
   if (from === '--cached') {
     if (process.argv.length > 4 || (to !== undefined && to !== '--compare-app')) {
       throw new UsageError('Use --cached alone or with --compare-app.');
@@ -70,16 +78,20 @@ async function main() {
   if ((settings.searchCadence ?? '5m') !== '5m') throw new UsageError('This replay needs the five-minute cadence.');
   configureProvisioning(settings);
   const dataset = getEventDataset();
+  if (episode) {
+    if (start % 300 || end % 300) throw new UsageError('Use complete UTC five-minute buckets.');
+    const http = await createNodeHttpClient(criblCredentialsFromEnv());
+    const report = await replayMonitors(query => historyJob(http, query, { start, end }), dataset, focus, { start, end }, control);
+    console.log(JSON.stringify(report, null, 2));
+    if (report.affected.failures.length || report.isolation === 'failed') process.exitCode = 1;
+    return;
+  }
   const rows = await runQuery(`dataset="${dataset}"
     | where ${generatedDatatypePredicate(ALERT_EVENT_DATATYPE)}
     | where isnull(is_canary) or tostring(is_canary) != "true"
     | where (record_kind == "evaluation" and producer == "criblapm__home_alerts")
          or (record_kind == "incident" and producer == "${INCIDENT_GROUPER_PRODUCER}" and event_type == "attached")
-    | project _time, record_kind, evaluation_id, alert_id, event_id, alert_event_id, incident_id, svc,
-        signal_type, alert_status, is_bad, curr_requests, prev_requests, curr_error_rate, prev_error_rate,
-        error_ref_n, error_ref_errors, fire_count, consecutive_bad, consecutive_good, event_type,
-        curr_errors, prev_errors, curr_p95_us, prev_p95_us, prev_status, prev_bad, prev_good,
-        prev_fire_count, prior_ref_n, prior_ref_errors, low_volume
+    | project _time, ${alertSnapshotFields.join(', ')}, services, incident_id, alert_event_id, author
     | limit 2001`, String(start), String(end), 2001);
   if (rows.length >= 2001) throw new UsageError('Result capped. Shorten the window.');
   const report = replayHistory(rows, settings.lowVolumeMode === true, focus);
