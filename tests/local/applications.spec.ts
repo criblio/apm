@@ -5,7 +5,7 @@ const orders = { id: 'app-' + '2'.repeat(32), name: 'Fulfillment', kind: 'view',
 const existing = () => ({ version: 1, applications: [shop, orders] });
 const link = (id: string) => '/applications/' + id;
 
-async function setup(page: Page, registry?: ReturnType<typeof existing>) {
+async function setup(page: Page, registry?: { version: number; applications: (typeof shop & { monitoring?: boolean })[] }) {
   const flags = { deny: false, lost: false, registry, settings: { dataset: 'warehouse', eventDataset: 'apm_events' } };
   const jobs: string[] = [];
   const writes: string[] = [];
@@ -31,6 +31,9 @@ async function setup(page: Page, registry?: ReturnType<typeof existing>) {
     }
     if (request.method() !== 'GET') writes.push(request.method() + ' ' + path);
     if (request.method() === 'DELETE' && path.endsWith('/search/jobs/1')) return route.fulfill({ status: 204 });
+    if (path.endsWith('/kvstore/applications/' + shop.id + '/settings')) {
+      return route.fulfill({ status: 404, json: { message: 'Key not found' } });
+    }
     if (path.endsWith('/kvstore/settings/app')) return route.fulfill({ json: flags.settings });
     if (path.endsWith('/kvstore/applications/registry')) {
       if (request.method() === 'PUT') {
@@ -193,7 +196,7 @@ test('do not replace another editor’s changes or recover a broken registry by 
   flags.registry = existing();
   await page.getByRole('button', { name: 'Confirm addition' }).click();
   await expect(page.getByRole('alert')).toContainText('changed');
-  flags.registry.version = 2;
+  flags.registry.version = 3;
   await page.reload();
   await expect(page.getByRole('alert')).toContainText('Could not read');
   await expect(page.getByRole('button', { name: 'Add application' })).toHaveCount(0);
@@ -256,4 +259,54 @@ test('unknown links, unsupported subpages and denied sources never fall back to 
   await expect(page.getByRole('alert')).toContainText('Access denied');
   await expect(page.getByRole('button', { name: 'Check last hour' })).toHaveCount(0);
   expect([...jobs, ...writes, ...unexpected]).toEqual([]);
+});
+
+test('activate monitoring separately, browse the registered source and fail closed on a retired link', async ({ page }) => {
+  const { flags, jobs, writes } = await setup(page, existing());
+  // The original installation can persist only its event destination.
+  Reflect.deleteProperty(flags.settings, 'dataset');
+  await page.goto('/applications');
+  await page.getByRole('button', { name: shop.name }).press('Enter');
+  await page.getByRole('button', { name: 'Set up monitoring' }).press('Enter');
+  expect(writes).toEqual([]);
+  await page.getByRole('button', { name: 'Confirm monitoring setup' }).press('Enter');
+  const open = page.getByRole('link', { name: 'Open Storefront' });
+  const path = link(shop.id) + '/monitor/';
+  await expect(open).toHaveAttribute('href', new URL(path, page.url()).href);
+  expect(flags.registry).toMatchObject({ version: 2, applications: [{ ...shop, monitoring: true }, orders] });
+  await open.press('Enter');
+  await expect(page).toHaveURL(path + 'setup');
+  await expect(page.getByText(/Registered telemetry dataset/)).toContainText('shop');
+  flags.registry = existing();
+  await page.reload();
+  await expect(page.getByText(/Could not verify this application/)).toBeVisible();
+  await expect(page.locator('#dataset-input')).toHaveCount(0);
+  expect(jobs).toEqual([]);
+  expect(writes).toEqual(['PUT /api/v1/kvstore/applications/registry']);
+});
+
+test('Cribl delivers the monitoring bookmark after iframe load with an implicit primary dataset', async ({ page }) => {
+  const { flags, jobs, writes } = await setup(page, { version: 2, applications: [{ ...shop, monitoring: true }] });
+  Reflect.deleteProperty(flags.settings, 'dataset');
+  const route = link(shop.id) + '/monitor/setup';
+  await page.route('**/host-fixture', req => req.fulfill({ contentType: 'text/html',
+    body: '<iframe src="/" title="APM"></iframe>' }));
+  await page.goto('/host-fixture');
+  const frame = page.frames().find(item => item.parentFrame() === page.mainFrame())!;
+  await frame.evaluate(path => {
+    history.replaceState({}, '', path);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, route);
+  const wizard = page.frameLocator('iframe').getByText(/Registered telemetry dataset/);
+  await expect(wizard).toContainText(shop.dataset);
+  expect(new URL(frame.url()).pathname).toBe(route);
+  expect(jobs).toEqual([]);
+  expect(writes).toEqual([]);
+  await frame.evaluate(() => {
+    history.replaceState({}, '', '/applications');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await expect(page.frameLocator('iframe').getByRole('button', { name: 'Add application' })).toBeVisible();
+  expect(jobs).toEqual([]);
+  expect(writes).toEqual([]);
 });

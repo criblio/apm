@@ -1,3 +1,4 @@
+import { scheduledId } from './applicationScope.js';
 import { latestRunRows, readVtResults, runStartedMs } from '@criblio/app-utils/vt-results';
 import { getSearchCadence } from '@criblio/app-utils/cadence';
 import { alertReadPlan, newestAlertRows } from './alertFreshness';
@@ -55,8 +56,8 @@ function readCachedPanelsRaw(
 export async function listCachedHomePanels(
   rules: import('./errorFilter').ErrorFilterRule[] = DEFAULT_FILTER_RULES,
 ) {
-  const slow = 'criblapm__home_slow_traces';
-  const errors = 'criblapm__home_error_spans';
+  const slow = scheduledId('home_slow_traces');
+  const errors = scheduledId('home_error_spans');
   const partitions = await readCachedPanelsRaw([slow, errors]);
   const slowRows = partitions.get(slow);
   const errorRows = partitions.get(errors);
@@ -143,8 +144,8 @@ export interface CachedErrorClasses {
 export async function listCachedErrorClasses(
   rules: import('./errorFilter').ErrorFilterRule[] = DEFAULT_FILTER_RULES,
 ): Promise<CachedErrorClasses | null> {
-  const partitions = await readCachedPanelsRaw(['criblapm__home_error_spans']);
-  const rows = partitions.get('criblapm__home_error_spans');
+  const partitions = await readCachedPanelsRaw([scheduledId('home_error_spans')]);
+  const rows = partitions.get(scheduledId('home_error_spans'));
   if (!rows || rows.length === 0) return null;
   const lastUpdatedMs = newestSample([rows]);
   const { kept, droppedBy } = applyFilterRulesToRaw(rows, rules);
@@ -160,7 +161,7 @@ export async function listCachedErrorClasses(
  * cannot distinguish a fresh installation from a quiet week. Never turn
  * that into a raw telemetry scan from a background refresh. */
 export async function readCachedAlertHistory(signal?: AbortSignal): Promise<Record<string, unknown>[] | null> {
-  const name = 'criblapm__alert_history';
+  const name = scheduledId('alert_history');
   const partitions = await readVtResults([name], { runQuery, signal });
   return partitions.get(name) ?? null;
 }
@@ -178,8 +179,8 @@ export async function readCachedAlertHistory(signal?: AbortSignal): Promise<Reco
 export async function listCachedIncidents(): Promise<
   import('./types').IncidentSummary[] | null
 > {
-  const partitions = await readCachedPanelsRaw(['criblapm__incidents_state']);
-  const rows = partitions.get('criblapm__incidents_state');
+  const partitions = await readCachedPanelsRaw([scheduledId('incidents_state')]);
+  const rows = partitions.get(scheduledId('incidents_state'));
   if (!rows || rows.length === 0) return null;
 
   const latest = latestRunRows(rows);
@@ -253,7 +254,7 @@ export async function listCachedIncidents(): Promise<
  * null if the scheduled search hasn't run yet.
  */
 export async function listCachedMetricCatalog(): Promise<Record<string, unknown>[] | null> {
-  const partitions = await readCachedPanelsRaw(['criblapm__metric_catalog']);
-  const rows = partitions.get('criblapm__metric_catalog');
+  const partitions = await readCachedPanelsRaw([scheduledId('metric_catalog')]);
+  const rows = partitions.get(scheduledId('metric_catalog'));
   return rows && rows.length > 0 ? rows : null;
 }

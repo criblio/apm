@@ -1,3 +1,4 @@
+import { scheduledId } from './applicationScope.js';
 import { derivedName } from './eventDataset.js';
 import { isSameAsPlan, type ProvisionedSearch, type SavedSearchRow } from '@criblio/app-utils/provisioner';
 import { decisionInputs, sources } from './decisionInputs.js';
@@ -6,10 +7,10 @@ import { ALERT_PREV_LOOKUP, INCIDENTS_LOOKUP, OP_BASELINES_LOOKUP, TRACE_ORIGINA
 
 // Explicit opt-in per definition. No arbitrary prefix, caller-supplied KQL or stored query text.
 // Incident migration needs a long-lived operator process to verify recovery.
-const summary = 'criblapm__home_service_summary';
-const operations = 'criblapm__svc_operations';
+const summary = scheduledId('home_service_summary');
+const operations = scheduledId('svc_operations');
 export const handoffIds = [sources.edges, summary, operations, sources.alerts, decisionInputs.id];
-export const incidentExport = 'criblapm__incidents_export';
+export const incidentExport = scheduledId('incidents_export');
 export const operatorIds = [...handoffIds, sources.attachments, sources.members, incidentExport];
 
 export function prerequisites(id: string): string[] {

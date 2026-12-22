@@ -68,6 +68,13 @@ start-over review, including named deletions and notification checks.
 Keep old event datasets subject to their retention policies. Never reuse
 old history on a later setup, even if the operator returns to that source.
 
+## Monitoring on 0.23.2
+
+[ADR 0003](0003-application-monitoring.md) extends the preview-only decision
+for explicitly enabled direct datasets. A version 2 registry can protect a
+monitored registration. Earlier preview builds reject that version. An app
+rollback leaves any separately provisioned Search schedules running.
+
 ## Consequences
 
 This is a trusted-workspace pilot. App-wide grants and shared KV prevent

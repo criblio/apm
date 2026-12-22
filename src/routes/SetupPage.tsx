@@ -1,3 +1,4 @@
+import { activeId } from '../api/applicationScope';
 import { useCallback, useEffect, useState } from 'react';
 import { Breadcrumb, Breadcrumbs, Button, PageHeader, Step, Stepper } from '@capra/core';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -101,10 +102,11 @@ export default function SetupPage() {
               <Button variant="primary" onClick={exit}>Review configuration</Button>
             </> : <>
               {step === 0 && <section id="dataset" aria-labelledby="dataset-heading">
-                <h2 id="dataset-heading" tabIndex={-1}>Choose your telemetry dataset</h2>
-                <p>Choose the dataset receiving your OpenTelemetry spans in OTLP format.
-                  A Lakehouse Engine gives you faster queries. Cribl Lake also works.</p>
-                <TelemetrySource draft={draft} onChange={setDraft} saving={busy} />
+                <h2 id="dataset-heading" tabIndex={-1}>{activeId ? 'Check your telemetry' : 'Choose your telemetry dataset'}</h2>
+                {!activeId && <p>Choose the dataset receiving your OpenTelemetry spans in OTLP format.
+                  A Lakehouse Engine gives you faster queries. Cribl Lake also works.</p>}
+                {activeId ? <p>Registered telemetry dataset · <strong>{current}</strong></p>
+                  : <TelemetrySource draft={draft} onChange={setDraft} saving={busy} />}
                 <ConnectTelemetry />
                 <TelemetryPreview key={source} dataset={valid ? source : ''} active={false} />
                 {problem && <div role="alert"><p>{problem}</p>

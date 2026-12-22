@@ -4,7 +4,7 @@ import { Breadcrumb, Breadcrumbs, Button, defineColumns, PageHeader, Table, Text
 import { useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
 import { useStore } from '@criblio/app-utils/store';
 import {
-  applicationList, confirmRegistration, installedApplication, registration, replacePreview, REGISTRY_KEY, validDataset, verifySource,
+  applicationList, confirmRegistration, installedApplication, registration, replacePreview, reserveMonitoring, REGISTRY_KEY, validDataset, verifySource,
   type Application, type Binding, type Registry,
 } from '../api/applications';
 import { eventDatasetStore } from '../api/eventDataset';
@@ -12,7 +12,8 @@ import { hasSavedSource } from '../api/appSettings';
 import { useApplicationRegistry } from '../hooks/useApplicationRegistry';
 import CopyAppLink from '../components/CopyAppLink';
 import { newQueryGeneration } from '../api/queryGeneration';
-import { APPLICATIONS_PATH, applicationPath, CONFIGURATION_PATH, SETUP_PATH } from './paths';
+import { APPLICATIONS_PATH, applicationPath, CONFIGURATION_PATH, SETUP_PATH, installationLink } from './paths';
+import { monitoringPath } from '../api/applicationScope';
 import StartOver from './StartOver';
 import { TelemetrySource } from './TelemetrySource';
 import TelemetryPreview from './TelemetryPreview';
@@ -41,6 +42,7 @@ function ApplicationForm({ registry, binding, current, onCancel, onSaved }: Edit
   const valid = validDataset(dataset.trim(), kind) && binding.eventDataset !== dataset.trim();
 
   const showReset = reset && valid && kind === 'dataset' && !conflict;
+  const reserve = !!change?.row.monitoring && !current?.monitoring;
 
   function review() {
     setError('');
@@ -74,7 +76,10 @@ function ApplicationForm({ registry, binding, current, onCancel, onSaved }: Edit
 
   return <section className={s.card} aria-labelledby="application-editor">
     <h2 id="application-editor">{current ? current.name + ' settings' : 'Add application'}</h2>
-    {change && changing && current ? <p role="status">
+    {reserve && current ? <p role="status">Reserve monitoring for <strong>{current.name}</strong> on <code>{current.dataset}</code> in
+      {' '}<code>{REGISTRY_KEY}</code> for everyone? This locks the source to this application. Open it to review
+      event storage, Search workload and creation of schedules separately. Nothing starts automatically.</p>
+    : change && changing && current ? <p role="status">
       Replace <strong>{current.name}</strong> (<code>{current.dataset}</code>) with <strong>{change.row.name}</strong>
       {' '}(<code>{change.row.dataset}</code>) in <code>{REGISTRY_KEY}</code> for everyone?
       This permanently retires the old preview and its links. Previews have no stored monitoring history.
@@ -86,9 +91,11 @@ function ApplicationForm({ registry, binding, current, onCancel, onSaved }: Edit
       {' '}{current ? 'Links and the source stay the same.' : 'This enables on-demand previews only.'}
       {' '}Existing searches and history stay in place.
     </p> : <>
-      {current && <p>{installed ? 'Installed' : 'Preview'} · Current source <code>{current.dataset}</code></p>}
+      {current && <p>{installed ? 'Installed' : current.monitoring ? 'Monitoring' : 'Preview'} · Current source <code>{current.dataset}</code></p>}
       <TextField label="Application name" value={name} maxLength={80} onChange={setName} autoFocus disabled={busy || reset} />
       {installed && !changing && <Link to={CONFIGURATION_PATH}>Monitoring settings</Link>}
+      {current?.monitoring ? <a href={installationLink(monitoringPath(current.id) + CONFIGURATION_PATH)} target="_top">
+        Monitoring settings and source change</a> : <>
       <ToggleButtonGroup aria-label="Source type" selectionMode="single" disallowEmptySelection
         disabled={busy}
         selectedKeys={new Set([kind])} onSelectionChange={keys => {
@@ -107,12 +114,18 @@ function ApplicationForm({ registry, binding, current, onCancel, onSaved }: Edit
       {showReset && <StartOver key={dataset.trim()} previous={binding}
         installed={binding.dataset} selected={dataset.trim()} saving={busy} onSaving={setBusy}
         onCancel={() => setDataset(binding.dataset)} onComplete={() => navigate(SETUP_PATH)} />}
+      {!installed && current?.kind === 'dataset' && !changing && name === current.name &&
+        <Button variant="secondary" onClick={() => {
+          try { setError(''); setChange(reserveMonitoring(registry, current)); }
+          catch (e) { setError(e instanceof Error ? e.message : 'Check monitoring capacity.'); }
+        }}>Set up monitoring</Button>}
+      </>}
     </>}
     {error && <p role="alert">{error}</p>}
     {!showReset && <div className={s.actions}>
       <Button variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>
       {change ? <Button variant="primary" appearance={changing ? 'danger' : undefined} onClick={() => void save()} disabled={busy}>
-        {busy ? 'Verifying…' : changing ? 'Replace preview' : current ? 'Confirm rename' : 'Confirm addition'}
+        {busy ? 'Verifying…' : reserve ? 'Confirm monitoring setup' : changing ? 'Replace preview' : current ? 'Confirm rename' : 'Confirm addition'}
       </Button> : <Button variant="primary" disabled={reset || !name.trim() || !valid || (!changing && current?.name === name.trim())} onClick={review}>
         {changing ? 'Review source change' : current ? 'Review rename' : 'Review application'}
       </Button>}
@@ -164,6 +177,7 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
     const app = apps.find(item => item.id === id);
     if (!app) return <p role="alert">Application unavailable. Check the link or choose another application.</p>;
     if (app === primary) return <Navigate to="/" replace />;
+    if (app.monitoring) return <a href={installationLink(monitoringPath(app.id) + '/')} target="_top">Open monitoring for {app.name}</a>;
     if (app.dataset === binding.dataset || app.dataset === binding.eventDataset) {
       return <p role="alert">The source now belongs to the installed application. Review Configuration before continuing.</p>;
     }
@@ -174,8 +188,10 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
     { id: 'name', label: 'Application', render: (name, app) => <Button size="sm" variant="tertiary"
       onClick={() => { setNotice(''); setEdit({ current: app }); }}>{name}</Button> },
     { id: 'dataset', label: 'Source', render: (dataset, app) => <>{dataset}{app.kind === 'view' ? ' · View' : ''}</> },
-    { id: 'kind', label: 'Mode', render: (_, app) => app.id === primary.id ? 'Installed' : 'Preview' },
-    { id: 'id', label: 'Actions', render: (_, app) => <Link to={applicationPath(app.id)}
+    { id: 'kind', label: 'Mode', render: (_, app) => app.id === primary.id ? 'Installed' : app.monitoring ? 'Monitoring' : 'Preview' },
+    { id: 'id', label: 'Actions', render: (_, app) => app.monitoring
+      ? <a href={installationLink(monitoringPath(app.id) + '/')} target="_top" aria-label={'Open ' + app.name}>Open</a>
+      : <Link to={applicationPath(app.id)}
       aria-label={'Open ' + app.name}>{app.id === primary.id ? 'Open' : 'Open preview'}</Link> },
   ]);
   return <>
@@ -187,7 +203,10 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
     {edit ? <ApplicationForm registry={registry} binding={binding} current={edit.current}
       onCancel={() => setEdit(undefined)} onSaved={(next, name) => {
         setRegistry(next);
-        setNotice(edit.current ? 'Saved settings for ' + name + '.' : 'Added ' + name + '. Choose Open preview to inspect traces.');
+        const reserved = edit.current && !edit.current.monitoring &&
+          next.applications.some(app => app.id === edit.current?.id && app.monitoring);
+        setNotice(reserved ? 'Choose Open for ' + name + ' to finish monitoring setup.'
+          : edit.current ? 'Saved settings for ' + name + '.' : 'Added ' + name + '. Choose Open preview to inspect traces.');
         setEdit(undefined);
       }} /> : <>
       <div className={s.scroll}>

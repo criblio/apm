@@ -1,4 +1,4 @@
-import { derivedName } from './eventDataset.js';
+import { derivedName, metricInScope } from './eventDataset.js';
 import { browserMetricsCatalog } from '@criblio/app-utils/metrics-catalog';
 import { listMetricMetadata, listSeries } from './metrics';
 import { METRIC_REQUESTS_TOTAL, METRIC_EDGE_CALLS_TOTAL, METRIC_MESSAGING_TOTAL, METRIC_STATUS_CLASS_TOTAL } from './metricNames';
@@ -54,10 +54,7 @@ export async function nativeCatalog(signal: AbortSignal): Promise<ExplorerMetric
     if (metadata.status === 'rejected') throw metadata.reason;
     if (summary.status === 'rejected' && /403|denied|forbidden/i.test(String(summary.reason))) throw summary.reason;
   }
-  return [...metrics.values()].filter(({ name }) => {
-    if (!name.startsWith('criblapm_')) return true;
-    return name === derivedName(name.replace(/_r[a-f0-9]{16}$/, ''));
-  });
+  return [...metrics.values()].filter(({ name }) => metricInScope(name));
 }
 
 export function describeLabels(rows: Record<string, string>[]) {
@@ -73,7 +70,7 @@ export function describeLabels(rows: Record<string, string>[]) {
 }
 
 export async function nativeDimensions(name: string, signal: AbortSignal) {
-  if (!PROM_METRIC_RE.test(name)) throw new Error('Unsupported PromQL metric name.');
+  if (!metricInScope(name) || !PROM_METRIC_RE.test(name)) throw new Error('Unsupported PromQL metric name.');
   return describeLabels(await listSeries(name, { signal }));
 }
 
@@ -117,7 +114,7 @@ const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4 })
 export function formatMetric(metric: ExplorerMetric, agg: MetricAgg, v: number): string {
   if (!Number.isFinite(v)) return '—';
   if (agg === 'count') return number.format(v);
-  const unit = metric.unit || metric.name.match(/(?:^|[_.])(milliseconds|seconds|bytes|ms)(?:_total)?(?:_r[a-f0-9]{16})?$/)?.[1];
+  const unit = metric.unit || metric.name.match(/(?:^|[_.])(milliseconds|seconds|bytes|ms)(?:_total)?(?:_r[a-f0-9]{16}|_a[a-f0-9]{32})?$/)?.[1];
   const suffix = agg === 'rate' ? '/s' : '';
   if (unit === 'bytes' || unit === 'By' || unit === 'B') {
     const power = Math.min(4, Math.max(0, Math.floor(Math.log10(Math.abs(v) || 1) / 3)));

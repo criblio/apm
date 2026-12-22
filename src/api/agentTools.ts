@@ -1,3 +1,4 @@
+import { activeId } from './applicationScope';
 /**
  * APM's tool implementations for the Copilot Investigator agent
  * loop. The generic plumbing (run_search execution, native-UI tool
@@ -30,7 +31,7 @@ import { getTrace } from './search';
 import { browserSearchClient, type SearchClient } from './searchClient';
 import type { JaegerTrace } from './types';
 import { summarizeTrace } from './transform';
-import { operationTotals } from './serviceMetricPlan';
+import { operationTotals, scopedMetricQuery } from './serviceMetricPlan';
 
 export {
   parseArgs,
@@ -239,7 +240,12 @@ export function createApmToolExecutors(deps: ApmToolExecutorDeps = {}): ApmToolE
 
   const runSearchTool = createRunSearchTool({
     runQuery: (...args) => client.runQuery(...args),
-    assertSafe: (query, allowedDatasets) => assertReadOnlyKql(query, allowedDatasets),
+    assertSafe(query, allowedDatasets) {
+      if (activeId && /\b(?:lookup|union|join|externaldata)\b|\$vt_/i.test(query)) {
+        throw Error('Use a single read from the current telemetry dataset.');
+      }
+      assertReadOnlyKql(query, allowedDatasets);
+    },
     datasetId: dataset,
   });
 
@@ -275,6 +281,10 @@ export function createApmToolExecutors(deps: ApmToolExecutorDeps = {}): ApmToolE
       }
 
       case 'run_metrics_query': {
+        const { query } = parseArgs<{query?: string}>(call.arguments);
+        if (!scopedMetricQuery(query)) {
+          return { id: call.id, name: call.name, content: 'Use the current application’s service or dependency metrics plan.' };
+        }
         const result = await runMetricsQueryTool(call, signal);
         const totals = result.ui?.kind === 'metrics' && operationTotals(result.ui as MetricsQueryUi);
         if (!totals) return result;

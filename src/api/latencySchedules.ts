@@ -1,6 +1,7 @@
+import { scheduledId } from './applicationScope.js';
 import type { ProvisionedSearch } from '@criblio/app-utils/provisioner';
 
-export const latencyFamilies = ['criblapm__metric_req_lat_', 'criblapm__metric_op_lat_'];
+export const latencyFamilies = [scheduledId('metric_req_lat_'), scheduledId('metric_op_lat_')];
 type InventoryRow = { id: string; name?: string; query?: string; schedule?: unknown };
 
 // Cribl can catch up an earlier slot immediately after changing cron.

@@ -1,15 +1,19 @@
+import { activeId, scheduledId } from './applicationScope.js';
 import { createStore } from '@criblio/app-utils/backend-state';
 import { latencyInventory } from './latencySchedules.js';
 import { earlyMarker } from './alertAuthority.js';
 import { decisionInputs, sources } from './decisionInputs.js';
 
 export const groups = {
-  messaging: ['criblapm__sysarch_messaging_deps', 'criblapm__metric_messaging', 'criblapm__metric_msg_lat_p95'],
+  messaging: [scheduledId('sysarch_messaging_deps'), scheduledId('metric_messaging'), scheduledId('metric_msg_lat_p95')],
   comparison: [decisionInputs.id],
 };
 
 export function scheduleOptions(settings?: { omitMessaging?: unknown; omitComparison?: unknown } | null) {
-  return { omitMessaging: settings?.omitMessaging === true, omitComparison: settings?.omitComparison === true };
+  return {
+    omitMessaging: activeId ? settings?.omitMessaging !== false : settings?.omitMessaging === true,
+    omitComparison: !!activeId || settings?.omitComparison === true,
+  };
 }
 
 export const optionsStore = createStore(scheduleOptions());

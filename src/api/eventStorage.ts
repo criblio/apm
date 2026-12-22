@@ -3,6 +3,7 @@ import { savedSearchesPath, type HttpClient } from '@criblio/app-utils/provision
 import { DEFAULT_EVENT_DATASET, eventDatasetSetting } from './eventDataset.js';
 import { sources } from './decisionInputs.js';
 import { kqlDatasetId } from './kqlSafety.js';
+import { scheduledId, scope } from './applicationScope.js';
 
 export const EVENT_RETENTION_DAYS = 30;
 const description = 'Cribl APM - alert, incident and deployment history';
@@ -13,7 +14,7 @@ type Dataset = {
 };
 export type StoragePlan = { id: string; engine: string; provider: string; retentionDays: number; action: 'create' | 'reuse' };
 
-export const eventSearches: readonly string[] = [sources.alerts, sources.attachments, 'criblapm__deploy_events'];
+export const eventSearches: readonly string[] = [sources.alerts, sources.attachments, scheduledId('deploy_events')];
 
 function missingItem(error: unknown, path: string, message: string) {
   const prefix = 'GET ' + path + ' failed (404): ';
@@ -44,7 +45,7 @@ async function read(http: HttpClient, id: string, optional = false) {
 /** Only new installations can request a create. An existing binding must
  * remain available. Recreating a lost history would mask a recovery problem. */
 export async function inspectEventStorage(http: HttpClient, telemetry: string, configured?: string, proposed?: string): Promise<StoragePlan> {
-  const id = eventDatasetSetting(configured ?? proposed) ?? DEFAULT_EVENT_DATASET;
+  const id = eventDatasetSetting(configured ?? proposed) ?? scope.events ?? DEFAULT_EVENT_DATASET;
   const source = await read(http, kqlDatasetId(telemetry), true);
   if (!source) throw Error('Could not find ' + telemetry + '. Enter the existing dataset containing your spans and logs.');
   if (!source.type || source.managedBy === 'lhe_metrics' || source.engineDeleted || (configured === undefined && id === telemetry)) {

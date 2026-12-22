@@ -1,3 +1,5 @@
+import { activeId } from './applicationScope';
+import { loadAppSettings } from './storedSettings';
 /**
  * Human warroom writes (P4.4 Phase 2B): notes, status/severity
  * overrides, close/reopen, and investigation links — appended to the
@@ -30,6 +32,13 @@ export type HumanIncidentAction =
   | { kind: 'severity'; severity: IncidentSeverity }
   | { kind: 'close' }
   | { kind: 'reopen' };
+
+async function commitEvent(kql: string) {
+  if (activeId && (await loadAppSettings()).eventDataset !== getEventDataset()) {
+    throw Error('Verify this application’s event history before recording incident updates.');
+  }
+  await runQuery(kql, '-1m', 'now', 5);
+}
 
 /** Commit one warroom action. Resolves when the commit search job has
  *  completed (the event is durably in the dataset). `author` defaults
@@ -109,7 +118,7 @@ export async function commitHumanIncidentAction(
       break;
   }
 
-  await runQuery(kql, '-1m', 'now', 5);
+  await commitEvent(kql);
 }
 
 /**
@@ -136,5 +145,5 @@ export async function commitInvestigationLink(
     },
     getEventDataset(),
   );
-  await runQuery(kql, '-1m', 'now', 5);
+  await commitEvent(kql);
 }

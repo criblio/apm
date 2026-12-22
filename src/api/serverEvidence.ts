@@ -1,3 +1,4 @@
+import { scopedMetricQuery } from './serviceMetricPlan';
 // Render only matched ARE REST responses. Never execute a stored call, render
 // model-supplied chart data, or expose the raw transcript to the component.
 import { createRunMetricsQueryTool, type ToolResultUi } from '@criblio/app-utils/agent-tools';
@@ -84,7 +85,7 @@ async function metricCard(id: string, path: string, body: string, status: string
   const step = params.has('step') ? Number(params.get('step')) : undefined;
   if (params.has('jobId') || params.has('queryId') || params.has('force') ||
       params.get('searchJobSource') !== 'metrics' || !query || !earliest || !latest ||
-      query.length > 1500 || query.trimStart().startsWith('.') || !query.includes('criblapm_') ||
+      query.length > 1500 || !scopedMetricQuery(query) || query.trimStart().startsWith('.') || !query.includes('criblapm_') ||
       (step !== undefined && (!Number.isSafeInteger(step) || step < 1))) return;
   const description = query.includes('latency') ? 'Latency (ms)' : 'Requests by outcome';
   const title = query.includes('edge_') ? 'Dependency · ' + description : description;
