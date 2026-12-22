@@ -3,7 +3,16 @@
 December 22, 2026. Untagged 0.23.x. See [ADR 0002](../decisions/0002-telemetry-mapping.md)
 and [independent monitoring](../decisions/0003-application-monitoring.md).
 
-## Test plan
+## December 22 scope decision
+
+Defer read-time transformation until the platform supports the required
+sources. Keep the diagnostics in 0.23.4. Stop the temporary view experiments
+and leave source configuration unchanged. The next live exercise is
+[two direct applications](2026-12-22-application-monitoring.md#verification-plan)
+with overlapping service names. The [roadmap](../../ROADMAP.md) tracks the
+remaining release checks independently of Dataset View support.
+
+## Deferred test plan
 
 1. Compare a physical OTel source and a view that passes through its records.
    Check one closed interval and a narrower interval inside it. Require real
@@ -96,12 +105,12 @@ The default Lake spans source returned no records during the same interval.
 Neither sample establishes telemetry parity. Do not switch a shared Lake
 dataset to v2 to run a compatibility check.
 
-## Open gates
+## Checks before resuming view-backed monitoring
 
 No accessible Dataset View was present at staging preflight. Keep views
 preview-only. Run paired fixtures on the engine and on federated Lake v2
 with real spans, logs, errors and dataset metrics. Verify the view under
 the scheduling identity and a member with view-only access. Check the
 effect of saved time bounds on historical baselines. Recheck the definition
-before binding and define the response to an external edit. The phase 2 live
-isolation test also remains open. Keep the mapper and release tag pending.
+before binding and define the response to an external edit. Revisit the
+mapper only after the compatibility and access checks pass.

@@ -16,25 +16,33 @@ UI responsiveness as a regression check.
 Develop on **0.23.x**, incrementing the untagged patch for each staging
 upgrade. Reserve **v0.30.0** for the complete, tested feature.
 The [session plan](docs/sessions/2026-12-21-application-foundation.md) links
-the decisions and test cases. Each phase contributes to the same release.
+the decisions and test cases. **Next, validate two monitored applications
+on direct OTel datasets.** Keep the existing phase numbers for traceability.
 
 | Order | Work | Exit test |
 |---|---|---|
-| 1 · Implemented for review | [Application registry, upgrade, switcher and routing](docs/decisions/0001-application-identity.md). One primary dataset or view per application. | Existing installation opens without rewriting any resource. Add a second source, switch in independent tabs, follow a bookmark and recover from an unknown ID or denied read. Preview cannot use the installed application's monitors. |
+| 1 · Implemented for review | [Application registry, upgrade, switcher and routing](docs/decisions/0001-application-identity.md). Each monitored application uses one direct OTel dataset. Existing Dataset Views support preview only. | Existing installation opens without rewriting any resource. Add a second source, switch in independent tabs, follow a bookmark and recover from an unknown ID or denied read. Preview cannot use the installed application's monitors. |
 | 2 · Direct dataset pilot | [Opt-in monitoring and workload review](docs/sessions/2026-12-22-application-monitoring.md). Validate the [isolation decision](docs/decisions/0003-application-monitoring.md) on a live pair. Scope searches, caches, derived metrics, event history, incident actions, policies, notifications and both Investigators. | Two applications share a service name. Only the injected one fires, groups and recovers. No leakage across refresh, restart or simultaneous evaluations. Compare 1, 2 and 10 applications against the single-app cost and latency baseline. |
-| 3 · [Live comparison blocked](docs/sessions/2026-12-22-dataset-views.md#leader-validation) | Resolve the staging Leader's rejection of the engine source and obtain a federated v2 OTel fixture. Keep [Dataset Views](docs/decisions/0002-telemetry-mapping.md) in preview. | Verify time ranges, field access, permissions and the full scheduled and interactive query set on equivalent direct and view fixtures. Measure scan and latency cost. |
-| 4 | Add the embedded ARE Telemetry Mapper. Profile approved sources, propose mappings, validate and preview before creation. | An operator can review, reject or create a named view from a bounded sample of a mixed dataset. Verify the saved definition and coverage before binding. Edits and denied access fail safely. |
-| 5 | Map additional logs and native metrics to services. Support partial instrumentation and signal-specific experiences. | Show measured capabilities and gaps for logs alone, native metrics and full OTel. Avoid fabricated spans, topology and false zeroes. Validate the agreed portfolio experience. |
-| 6 | Validate mapping revisions, source drift, access boundaries, scale and operations. | Pass the complete gate below and document measured limits, rollback and recovery. |
+| 5 · Direct signals | Support partial instrumentation where existing OTel fields or native metric labels identify the application and service. | Show measured coverage and gaps for logs, native metrics and spans. Exclude ambiguous series. Avoid fabricated spans, topology and false zeroes. Validate the agreed portfolio experience. |
+| 6 · Release validation | Validate source drift, access boundaries, scale and operations for direct datasets. | Pass the complete gate below and document measured limits, rollback and recovery. |
 
-**0.30.0 release gate.** Complete all six phases. Test a clean install and an
+**0.30.0 release gate.** Complete the active work above. Test a clean install and an
 upgrade preserving IDs, ownership, notification bindings, history and active
 alerts. Run the isolation, permission, performance, failure and recovery
 matrix, the backend alert and client/server Investigator evaluations and
 the operator walkthrough below. Record results on both demo generations
-and an independent mixed-data application. Resolve material regressions
+and an independent application with OTel data in a direct dataset. Resolve material regressions
 and outstanding access decisions before tagging. A simulated pass alone
 does not establish live compatibility.
+
+### Deferred · Read-time transformation
+
+Phases 3 and 4 and the mapping-dependent parts of phases 5 and 6 are outside
+the 0.30.0 release gate. Keep browsing and previewing existing views. Pause
+view-backed monitoring, the ARE Telemetry Mapper, custom log and metric
+transformations and mapping revision management. The [staging evidence](docs/sessions/2026-12-22-dataset-views.md#leader-validation)
+and [ADR 0002](docs/decisions/0002-telemetry-mapping.md) describe when to
+revisit this work and how to verify it.
 
 ## What has landed
 

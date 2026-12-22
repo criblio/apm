@@ -1,6 +1,19 @@
 # ADR 0002 · Telemetry mapping and Dataset Views
 
-Proposed December 21, 2026 for phases 3–5. No new agent or grant in phase 1.
+Proposed December 21, 2026. Read-time transformation deferred December 22, 2026.
+
+## Current decision
+
+Monitor direct OTel datasets under [ADR 0003](0003-application-monitoring.md).
+Keep existing Dataset Views available for browsing, coverage checks and
+bounded trace previews. Defer view-backed monitoring, automatic schema
+mapping and the ARE Telemetry Mapper. These capabilities are outside the
+[0.30.0 release gate](../../ROADMAP.md). The existing Investigator is unaffected.
+
+Revisit when the target Leader supports views over the intended telemetry
+sources and equivalent OTel fixtures are available. Run the paired benchmark
+and verify member and schedule access before considering monitoring. The
+proposal below remains available for that review.
 
 ## Context
 
@@ -15,7 +28,7 @@ Views cannot read native Metrics Datasets or
 other views. View definitions exclude joins, unions, macros and indirect
 references. Results omit `_raw`. Retain `_time` and test effective ranges.
 
-## Phase 3 compatibility decision
+## Compatibility checks when work resumes
 
 Use the view ID in the same quoted dataset selector as a direct source.
 Evaluate operators in the consuming query separately from the restrictions
@@ -32,7 +45,7 @@ request. A successful view listing does not establish source eligibility.
 Preserve the proposed mapping and surface a rejected source. Never switch
 the source's Search version, move data or broaden access as a fallback.
 
-## Proposed decision
+## Deferred mapping proposal
 
 Keep one primary source per application and allow additional signal mappings.
 Have a separate, manually invoked **ARE Telemetry Mapper** propose typed
