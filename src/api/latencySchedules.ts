@@ -1,4 +1,4 @@
-import { scheduledId } from './applicationScope.js';
+import { scheduledId, scheduledName } from './applicationScope.js';
 import type { ProvisionedSearch } from '@criblio/app-utils/provisioner';
 
 export const latencyFamilies = [scheduledId('metric_req_lat_'), scheduledId('metric_op_lat_')];
@@ -28,7 +28,8 @@ export function latencyQuerySince(query: string, seconds?: number) {
 
 export function groupedLatency(row: InventoryRow) {
   return latencyFamilies.some(prefix => row.id === prefix + 'p95') &&
-    (row.name?.endsWith(' latency percentile gauges') || row.query?.includes('| mv-expand quantile'));
+    (row.name?.endsWith(' latency percentile gauges') || row.name?.endsWith(scheduledName(' latency percentile gauges')) ||
+      row.query?.includes('| mv-expand quantile'));
 }
 
 export function latencyInventory(rows: InventoryRow[]) {

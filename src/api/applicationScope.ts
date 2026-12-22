@@ -27,3 +27,7 @@ export const activeId = typeof window === 'undefined' || !window.location ? unde
   : monitoringId(window.location.pathname, window.CRIBL_BASE_PATH ?? '/');
 export const scope = resources(activeId);
 export const scheduledId = (name: string) => scope.searchPrefix + name;
+
+// Search requires unique display names across the workspace as well as
+// unique IDs. Application renames must not invalidate installed schedules.
+export const scheduledName = (title: string) => activeId ? title + ' - ' + activeId.slice(4) : title;

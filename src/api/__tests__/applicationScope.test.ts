@@ -93,6 +93,65 @@ it('isolates plans, metrics, incident lookups and cache reads for identical serv
   expect(costs).toEqual([6486, 6486 + 5334, 6486 + 9 * 5334]);
 });
 
+it.each(['1m', '2m', '5m', '10m'] as const)('separates control lookup writes when %s has room without delaying decisions', async cadence => {
+  open(1);
+  const { configureProvisioning } = await import('../provisioningSettings');
+  const { getProvisioningPlan } = await import('../provisionedSearches');
+  const { cadenceToCron, offsetCron } = await import('@criblio/app-utils/cadence');
+  configureProvisioning({ dataset: 'second', searchCadence: cadence, eventDataset: resources(id(1)).events });
+  const plan = getProvisioningPlan();
+  const find = (key: string) => plan.find(s => s.id.endsWith('__' + key))!;
+  const cron = cadenceToCron(cadence);
+  const minutes = parseInt(cadence, 10);
+  const stagger = minutes >= 5;
+  const reference = find('home_alerts_prev');
+  expect(reference.schedule.cronSchedule).toBe(offsetCron(cron, stagger ? minutes - 1 : 0));
+  expect([reference.earliest, reference.latest]).toEqual(stagger ? ['-74m', '-59m'] : ['-75m', '-1h']);
+  expect(find('incidents_export').schedule.cronSchedule).toBe(offsetCron(cron, stagger ? 1 : 0));
+  expect(find('home_alerts').schedule.cronSchedule).toBe(offsetCron(cron, 1));
+  expect(find('incident_grouper').schedule.cronSchedule).toBe(offsetCron(cron, 3));
+  expect(find('incidents_state').schedule.cronSchedule).toBe(offsetCron(cron, 4));
+});
+
+it('accepts only exact scoped metric plans when reviewing historical and new service evidence', async () => {
+  const { scopedMetricQuery, scope } = await installation(1);
+  const { serviceMetricPlan, metricReads } = await import('../serviceMetricPlan');
+  for (const version of ['sixReads', 'eightReads', 'completeMinutes'] as const) {
+    const plan = serviceMetricPlan('shop [90s] "UK"', '-15m', 'now', version)!;
+    for (const { query } of metricReads(plan)) {
+      expect(scopedMetricQuery(query)).toBe(true);
+      expect(scopedMetricQuery(query.replace(scope.suffix, resources(id(2)).suffix))).toBe(false);
+      if (version === 'completeMinutes') {
+        expect(scopedMetricQuery(query.replace('offset 1m', 'offset 2m'))).toBe(false);
+      }
+    }
+  }
+});
+
+it('keeps workspace search names unique across full, optional and split plans and recognizes grouped latency on reload', async () => {
+  const used = new Set<string>();
+  for (let n = 0; n < 10; n++) {
+    const { plan } = await installation(n);
+    const { getProvisioningPlan, splitLatencySchedules } = await import('../provisionedSearches');
+    const { groupedLatency } = await import('../latencySchedules');
+    const { planOnly } = await import('../provisioner');
+    for (const search of [...getProvisioningPlan(true), ...splitLatencySchedules(true)]) {
+      const name = search.name.toLowerCase();
+      expect(used.has(name), name).toBe(false);
+      used.add(name);
+      if (n) expect(name.endsWith(' - ' + id(n).slice(4))).toBe(true);
+      else expect(name).not.toMatch(/ - [0-9a-f]{32}$/);
+    }
+    const latency = plan.filter(s => s.name.includes(' latency percentile gauges'));
+    expect(latency).toHaveLength(2);
+    for (const { id, name } of latency) expect(groupedLatency({ id, name })).toBe(true);
+    const http = { get: async () => ({ items: plan, count: plan.length, offset: 0, totalCount: plan.length }) } as unknown as Parameters<typeof planOnly>[0];
+    const { actions } = await planOnly(http);
+    expect(actions).toHaveLength(plan.length);
+    expect(actions.every(action => action.kind === 'noop')).toBe(true);
+  }
+});
+
 it('rechecks a session against both the application and dataset before returning history', async () => {
   const { sessionResult } = await installation(1);
   for (const [applicationId, datasetId] of [[id(2), app(1).dataset], [id(1), app(2).dataset], [undefined, app(1).dataset]]) {
