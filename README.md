@@ -192,13 +192,24 @@ the same review as starting over from Configuration. APM deletes the
 listed searches, starts new history and returns to setup to rebuild.
 Existing source and event datasets remain in Search.
 
-Each tab has its own selection. Only the installed application runs
-continuous monitoring. Additional applications run bounded searches on
-demand. **Configuration → Setup** changes the monitored installation.
-Starting over there retires existing searches and starts fresh history.
-Use **Applications** to switch safely. See the
-[application decision](docs/decisions/0001-application-identity.md) for
-the trusted-workspace boundary.
+Each tab has its own selection. For continuous monitoring of a second
+**dataset**, click its name, choose **Set up monitoring** and confirm the
+registration. Choose **Open** to check telemetry, prepare event storage
+and review the scheduled workload. The first confirmation reserves the
+application ID. You still need to approve storage and create the searches.
+Dataset Views remain available for previews pending compatibility tests.
+
+The [monitoring pilot](docs/decisions/0003-application-monitoring.md)
+keeps the installed writer and uses scheduled Search for other applications.
+Each has its own Configuration, derived metrics, searches and event history.
+Native engine metrics lack application identity and appear only in the
+original application. In an additional application choose **Monitoring
+settings and source change** to review a reset. Old links to the retired
+ID expire. A reset keeps the display name of an additional application.
+
+Allow one trusted operator to edit registrations or change monitoring at a
+time. Application selection cannot restrict Cribl permissions. All members
+can see the registry. See the [operational limits and workload estimates](docs/sessions/2026-12-22-application-monitoring.md).
 
 ## What you get
 
