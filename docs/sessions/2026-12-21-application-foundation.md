@@ -9,7 +9,9 @@ The release introduced no additional grants.
 
 ## Product agreement
 
-Develop on 0.23.0 and reserve v0.30.0 for the complete, tested initiative.
+Develop on untagged 0.23.x builds and reserve v0.30.0 for the complete,
+tested direct-dataset experience. On December 22 we
+[deferred read-time transformation](2026-12-22-dataset-views.md#december-22-scope-decision).
 The [roadmap](../../ROADMAP.md) owns the sequence and release gate.
 The first deliverable is a registry, non-destructive adoption of the
 existing installation, a switcher and application-aware links.
@@ -80,10 +82,9 @@ their original meaning.
 - The staging dry run reported all 35 searches unchanged and acceleration
   current. App and agent policies are unchanged. APM has no new schedules.
 - Simulated previews do not establish production support for Dataset Views.
-  Phase 2 must isolate the scheduled paths. Phase 3 must exercise real views
-  before a mapper can create one. Keep the pilot in a trusted workspace with
-  one registry editor at a time. Do not tag 0.23.0 or promote this preview as
-  a complete multi-application release.
+  Phase 2 must isolate the scheduled paths. If mapping resumes, test real
+  views before a mapper can create one. Keep the pilot in a trusted workspace
+  with one registry editor at a time. Keep 0.23.x untagged.
 
 ## Management follow-up · 0.23.1
 

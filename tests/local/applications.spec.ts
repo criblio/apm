@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 const shop = { id: 'app-' + '1'.repeat(32), name: 'Storefront', kind: 'dataset', dataset: 'shop' };
-const orders = { id: 'app-' + '2'.repeat(32), name: 'Fulfillment', kind: 'view', dataset: 'orders_view' };
+const orders = { id: 'app-' + '2'.repeat(32), name: 'Fulfillment', kind: 'view', dataset: 'orders_filtered' };
 const existing = () => ({ version: 1, applications: [shop, orders] });
 const link = (id: string) => '/applications/' + id;
 
@@ -43,7 +43,7 @@ async function setup(page: Page, registry?: { version: number; applications: (ty
       return flags.registry ? route.fulfill({ json: flags.registry })
         : route.fulfill({ status: 404, json: { message: 'Key not found' } });
     }
-    if (path.endsWith('/datasets/shop') || path.endsWith('/dataset/views/orders_view')) {
+    if (path.endsWith('/datasets/shop') || path.endsWith('/dataset/views/orders_filtered')) {
       return flags.deny ? route.fulfill({ status: 403 }) : list([{ id: path.split('/').at(-1) }]);
     }
     if (path.includes('/jobs/') && path.endsWith('/results')) {
@@ -150,6 +150,46 @@ test('browse view IDs across pages without exposing queries, review and cancel, 
   expect(jobs).toEqual([]);
 });
 
+test('view readers can check overlapping windows without definition access or fallback to a dataset', async ({ page }) => {
+  const { jobs, writes, unexpected } = await setup(page, existing());
+  let deny = false;
+  await page.route('**/dataset/views/' + orders.dataset, route => route.fulfill({
+    json: { items: [{ id: orders.dataset, query: '', earliest: '-1h' }], count: 1 },
+  }));
+  const windows: { start: number; end: number }[] = [];
+  await page.route('**/search/jobs', async route => {
+    if (deny) return route.fulfill({ status: 403, json: { message: 'Access denied' } });
+    const { earliest, latest } = route.request().postDataJSON();
+    windows.push({ start: Number(earliest), end: Number(latest) });
+    return route.fallback();
+  });
+  await page.route('**/jobs/*/results?*', route => {
+    const { start, end } = windows.at(-1)!;
+    const events = end - start;
+    const row = { events, timed: events, spans: events, connected: events - 10, recent: events / 2,
+      first_seen: start, last_seen: end - 1 };
+    return route.fulfill({ body: '{}\n' + JSON.stringify(row) + '\n' });
+  });
+  await page.goto(link(orders.id));
+  await expect(page.getByText(/limits the time range/)).toBeVisible();
+  expect(jobs).toEqual([]);
+  const check = page.getByRole('button', { name: 'Check view coverage' });
+  await check.press('Enter');
+  await expect(page.getByText('590 of 600 spans')).toBeVisible();
+  expect(windows.map(w => w.end - w.start)).toEqual([600, 300]);
+  expect(windows[0].end).toBe(windows[1].end);
+  expect(jobs.map(q => q.split('"')[1])).toEqual([orders.dataset, orders.dataset]);
+  if (process.env.APM_GUIDE_SHOTS) await page.screenshot({ path: process.env.APM_GUIDE_SHOTS + '/view-coverage.png' });
+  await page.evaluate(() => document.body.classList.add('dark'));
+  await page.setViewportSize({ width: 410, height: 820 });
+  deny = true;
+  await check.click();
+  await expect(page.getByRole('alert')).toContainText('Access denied');
+  await expect(page.getByRole('alert')).toContainText('stale');
+  await expect(page.getByText('590 of 600 spans')).toBeVisible();
+  expect([...writes, ...unexpected]).toEqual([]);
+});
+
 test('switch between same-named services in two tabs, including a view and browser history', async ({ page, context }) => {
   const other = await context.newPage();
   const a = await setup(page, existing());
@@ -184,8 +224,8 @@ test('switch between same-named services in two tabs, including a view and brows
   await expect(page.getByRole('heading', { name: shop.name })).toBeVisible();
   await expect(page.getByText('b'.repeat(32))).toHaveCount(0);
   await expect(other.getByText('b'.repeat(32))).toBeVisible();
-  expect(a.jobs.map(q => q.split('"')[1])).toEqual(['shop', 'shop', 'orders_view']);
-  expect(b.jobs.map(q => q.split('"')[1])).toEqual(['orders_view', 'orders_view']);
+  expect(a.jobs.map(q => q.split('"')[1])).toEqual(['shop', 'shop', 'orders_filtered']);
+  expect(b.jobs.map(q => q.split('"')[1])).toEqual(['orders_filtered', 'orders_filtered']);
   expect([...a.writes, ...b.writes, ...a.unexpected, ...b.unexpected]).toEqual([]);
 });
 
@@ -227,7 +267,7 @@ test('switch while results are still in flight on a narrow screen', async ({ pag
   await page.getByRole('button', { name: 'Check last 15 minutes' }).click();
   await expect(page.getByText('b'.repeat(32))).toBeVisible();
   await expect(page.getByText('a'.repeat(32))).toHaveCount(0);
-  expect(jobs.map(q => q.split('"')[1])).toEqual(['shop', 'orders_view']);
+  expect(jobs.map(q => q.split('"')[1])).toEqual(['shop', 'orders_filtered']);
   // The framework cancels the abandoned preview job on navigation.
   expect(writes).toEqual(['DELETE /api/v1/m/default_search/search/jobs/1']);
   expect(unexpected).toEqual([]);
