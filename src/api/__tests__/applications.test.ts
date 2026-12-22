@@ -38,6 +38,13 @@ it('preserves a view ID across renames and never substitutes a different source'
   expect(() => registration(empty, { ...installed, eventDataset: 'history' }, { ...source, dataset: 'history' })).toThrow(/valid/);
 });
 
+it('rejects a new reserved view ID without breaking the rest of an older directory', () => {
+  const legacy = { ...row, kind: 'view' as const, dataset: 'orders_view' };
+  expect(() => registration(empty, installed, legacy)).toThrow(/valid/);
+  const registry = parseRegistry({ version: 1, applications: [legacy] });
+  expect(registration(registry, installed, { ...source, name: 'Billing' }).next.applications[0]).toEqual(legacy);
+});
+
 it('rejects corrupt, ambiguous or newer registry data', () => {
   for (const raw of [null, [], {}, { version: 3, applications: [] }, { ...empty, active: row.id }]) {
     expect(() => parseRegistry(raw)).toThrow(/registry/);

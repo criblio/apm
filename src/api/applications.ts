@@ -3,6 +3,7 @@ import { datasetPath } from '@criblio/app-utils/dataset-provisioner';
 import { apiUrl } from './cribl';
 import { loadInstallationSettings } from './storedSettings';
 import { activeId, applicationIdPattern as generated } from './applicationScope';
+import { viewId } from './viewCoverage';
 import { validSource } from './setupPreview';
 import { DEFAULT_EVENT_DATASET } from './eventDataset';
 import { DEFAULT_DATASET } from '../datasetDefault';
@@ -34,9 +35,9 @@ function validName(name: string) {
   return !!name && name === name.trim() && name.length <= 80 && !/[\p{Cc}\p{Cf}]/u.test(name);
 }
 
-export function validDataset(id: string, kind: Application['kind']) {
+export function validDataset(id: string, kind: Application['kind'], existing = false) {
   return validSource(id) && id !== DEFAULT_EVENT_DATASET && !history.test(id) && !/^apm_events_a[0-9a-f]{32}$/.test(id) &&
-    (kind === 'dataset' || /^[a-zA-Z0-9_]+$/.test(id));
+    (kind === 'dataset' || viewId(id) || (existing && /^[a-zA-Z0-9_]+$/.test(id)));
 }
 
 // Never cast arbitrary shared KV into a route, a query or an installed
@@ -56,7 +57,7 @@ export function parseRegistry(raw: unknown): Registry {
         (monitored && (raw.version !== 2 || typeof id !== 'string' || !generated.test(id) || kind !== 'dataset'))) throw Error(invalid);
     if (typeof id !== 'string' || (!generated.test(id) && !installedId.test(id)) ||
         typeof name !== 'string' || !validName(name) || typeof dataset !== 'string' ||
-        (kind !== 'dataset' && kind !== 'view') || (installedId.test(id) && kind !== 'dataset') || !validDataset(dataset, kind) ||
+        (kind !== 'dataset' && kind !== 'view') || (installedId.test(id) && kind !== 'dataset') || !validDataset(dataset, kind, true) ||
         ids.has(id) || sources.has(dataset) || names.has(name.toLowerCase())) throw Error(invalid);
     ids.add(id);
     sources.add(dataset);
@@ -78,7 +79,7 @@ export function registration(registry: Registry, binding: Binding, draft: Omit<A
   const name = draft.name.trim();
   const dataset = draft.dataset.trim();
   if (!validName(name)) throw Error('Enter a display name of up to 80 characters.');
-  if (!validDataset(dataset, draft.kind) || dataset === binding.eventDataset) throw Error('Enter a valid telemetry source ID.');
+  if (!validDataset(dataset, draft.kind, !!renameId) || dataset === binding.eventDataset) throw Error('Enter a valid telemetry source ID.');
   if (apps.some(row => row.name.toLowerCase() === name.toLowerCase() && row.id !== renameId)) {
     throw Error('Choose a different application name.');
   }
@@ -153,6 +154,7 @@ export async function verifySource(row: Application, signal: AbortSignal) {
       items[0].engineDeleted || items[0].managedBy === 'lhe_metrics') {
     throw Error('Search did not confirm a usable telemetry source.');
   }
+  return { restrictedTime: row.kind === 'view' && [items[0].earliest, items[0].latest].some(v => v != null && v !== '') };
 }
 
 export async function confirmRegistration(previous: Registry, binding: Binding, change: ReturnType<typeof registration>,

@@ -100,7 +100,7 @@ export function TelemetrySource({ kind = 'dataset', draft, saving, eventDataset,
     </div>
     {!valid && draft.trim() && <div className={s.fieldHelp} role="alert">
       {/^metrics(?:_|$)/i.test(draft.trim()) ? 'Choose the span dataset. Metrics use a separate dataset.'
-        : view ? 'Use letters, numbers and underscores. Choose a telemetry view.'
+        : view ? 'Use letters, numbers and underscores. The suffix _view is reserved.'
         : 'Use letters, numbers, underscores and hyphens. Choose a telemetry dataset.'}
     </div>}
     {message && <p role="status" className={s.fieldHelp}>{message}</p>}

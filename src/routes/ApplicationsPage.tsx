@@ -134,13 +134,13 @@ function ApplicationForm({ registry, binding, current, onCancel, onSaved }: Edit
 }
 
 function ApplicationPreview({ app }: { app: Application }) {
-  const [ready, setReady] = useState(false);
+  const [source, setSource] = useState<Awaited<ReturnType<typeof verifySource>>>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    void verifySource(app, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])).then(() => {
-      if (!controller.signal.aborted) setReady(true);
+    void verifySource(app, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])).then(metadata => {
+      if (!controller.signal.aborted) setSource(metadata);
     }).catch(e => {
       if (!controller.signal.aborted) setError(e instanceof Error && e.name === 'Error' ? e.message :
         'Could not verify source access. Check Search and retry.');
@@ -153,11 +153,14 @@ function ApplicationPreview({ app }: { app: Application }) {
       <div><h2>{app.name}</h2><p>{app.kind === 'view' ? 'Dataset View' : 'Dataset'} · <code>{app.dataset}</code></p></div>
       <CopyAppLink subject="application" path={applicationPath(app.id)} />
     </div>
-    <p><strong>Preview only.</strong> Check recent spans and inspect a trace.
-      Monitoring, maps, alerts and investigations are available for the installed application.</p>
+    <p><strong>Preview only.</strong> Check recent spans and inspect a trace.{' '}
+      {app.kind === 'view' ? 'Continuous monitoring for views is still under evaluation.'
+        : 'To enable monitoring, open this application’s settings.'}</p>
+    {source?.restrictedTime && <p role="status">This view limits the time range. Search can return only the overlap
+      with the selected window. Ask the view maintainer to check its time bounds if data is missing.</p>}
     {error ? <><p role="alert">{error}</p><Button variant="secondary"
       onClick={() => { setError(''); setRetry(n => n + 1); }}>Retry access check</Button></>
-      : ready ? <TelemetryPreview dataset={app.dataset} active={false} registered />
+      : source ? <TelemetryPreview dataset={app.dataset} active={false} registered view={app.kind === 'view'} />
       : <p role="status">Checking source access…</p>}
   </section>;
 }
