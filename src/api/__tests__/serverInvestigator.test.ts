@@ -101,7 +101,7 @@ describe('manual APM server sessions', () => {
       const decoded = sent[key].calls.map((call: { method: string; path: string }) => {
         const { path } = call;
         expect(call).toStrictEqual({ method: 'GET', path });
-        expect(path).toContain('%7D' + token + '))');
+        expect(path).toContain('%7D' + token + '%20offset%201m))');
         const [base, search] = path.split('?');
         expect(base).toBe('/m/default_search/search/query');
         const params = new URLSearchParams(search);
@@ -132,6 +132,25 @@ describe('manual APM server sessions', () => {
     }
   });
 
+  it.each([0, 4])('keeps the first bad minute out of the previous window at +%is', delta => {
+    const boundary = 1797915420;
+    const start = boundary + delta;
+    const plan = serviceMetricPlan('store', String(start), String(start + 900))!;
+    // APM timestamps each count at the start of its minute. Model the
+    // right-closed interval Search returned for these historical samples.
+    const bins = [[boundary - 60, 0], [boundary, 15], [boundary + 840, 4], [boundary + 900, 3]];
+    function count(group: typeof plan.totals) {
+      const [, span, offset] = /\[(\d+)s\](?: offset (\d+)m)?\)\)/.exec(group.queries[0])!;
+      const end = Number(group.latest) - 60 * Number(offset ?? 0);
+      return bins.filter(([at]) => at > end - Number(span) && at <= end)
+        .reduce((sum, [, errors]) => sum + errors, 0);
+    }
+    expect(count(plan.baseline)).toBe(0);
+    expect(count(plan.totals)).toBe(19);
+    expect(plan.current.earliest).toBe(String(start));
+    expect(plan.current.latest).toBe(String(start + 900));
+  });
+
   it('preserves a six-hour service range and its baseline in the RED and dependency selectors', () => {
     const plan = serviceMetricPlan('store', '-6h', 'now')!;
     expect(plan.current).toMatchObject({ earliest: '-6h', latest: 'now', step: 900 });
@@ -141,8 +160,8 @@ describe('manual APM server sessions', () => {
     expect(plan.current.queries[2]).toContain('criblapm_edge_calls_total{parent="store"}');
     expect(plan.current.queries[3]).toContain('criblapm_edge_latency_ms{parent="store",quantile="p95"}');
     expect(plan.totals).toEqual({ earliest: '-6h', latest: 'now', range: '21600s', queries: plan.baseline.queries });
-    expect(plan.totals.queries[0]).toContain('[21600s])) by (operation, outcome)');
-    expect(plan.totals.queries[1]).toContain('[21600s])) by (operation)');
+    expect(plan.totals.queries[0]).toContain('[21600s] offset 1m)) by (operation, outcome)');
+    expect(plan.totals.queries[1]).toContain('[21600s] offset 1m)) by (operation)');
     expect(serviceMetricPlan('store', '1700000000', '1700000300')?.baseline.earliest).toBe('1699999700');
     expect(serviceMetricPlan('store', '-1h', '-3h')).toBeUndefined();
   });

@@ -1,4 +1,5 @@
-import { readServiceEvidence } from '../../eval/investigatorParity';
+import { serviceMetricPlan } from '../../src/api/serviceMetricPlan';
+import { preparedReview, readServiceEvidence } from '../../eval/investigatorParity';
 import { expect, test } from '@playwright/test';
 import { investigationPrompt } from '../helpers/apmApp';
 
@@ -73,6 +74,10 @@ test('a scoped Copilot review skips fleet reads and keeps historical bounds and 
   await expect(page.getByText('Scoped review.')).toBeVisible();
   expect(preflight).toBe(0);
   expect(prompts).toHaveLength(1);
+  const plan = serviceMetricPlan('store', '1797524700', '1797525600')!;
+  const question = 'What is currently wrong with this service?';
+  expect(preparedReview(prompts[0], question, plan)).toBe(true);
+  expect(preparedReview(prompts[0].replaceAll(' offset 1m', ''), question, plan)).toBe(false);
   for (const token of ['Synthetic service signal', '1797524700', '1797525600', 'Service review.']) {
     expect(prompts[0]).toContain(token);
   }

@@ -6,7 +6,7 @@ import { createNodeMetricsTransport } from '@criblio/app-utils/provisioner';
 import { metricsQueryPath, queryInstant } from '@criblio/app-utils/metrics';
 import { promOpLatencyGauge, promOpReqErr } from '../src/api/metricNames';
 import { metricCalls, metricReads, serviceMetricPlan } from '../src/api/serviceMetricPlan';
-import { assessService, auditPaths, benchmarkTarget, isTargetOperation, mentionsP95Pair, metricAudit, readServiceEvidence } from '../eval/investigatorParity';
+import { assessService, auditPaths, benchmarkTarget, isTargetOperation, mentionsP95Pair, metricAudit, preparedReview, readServiceEvidence } from '../eval/investigatorParity';
 
 // Deliberately separate from both regular CI and the flag-changing scenario
 // suite. A paid run creates ONE retained investigation for each Server case.
@@ -43,7 +43,9 @@ for (const period of ['control', 'fault'] as const) {
         const counts = { requests: 0, errors: 0 };
         const transport = createNodeMetricsTransport(criblCredentialsFromEnv());
         const read = (query: string) => queryInstant(query, {
-          earliest: String(from), latest: String(from + 900), transport,
+          // Independent reference for start-stamped minute bins. Shift the
+          // evaluation time instead of using the plan's PromQL offset.
+          earliest: String(from - 60), latest: String(from + 900 - 60), transport,
           signal: AbortSignal.timeout(20_000),
         });
         const series = await read(promOpReqErr('900s', target.service));
@@ -105,7 +107,7 @@ for (const period of ['control', 'fault'] as const) {
           if (path.endsWith('/sessions') && counts.starts === 0) {
             const msg = JSON.parse(req.postDataJSON().message);
             valid = msg.service === seed.service && msg.question === question && msg.datasetId === dataset &&
-              msg.earliest === earliest && msg.latest === latest && !!msg.serviceReview &&
+              msg.earliest === earliest && msg.latest === latest && !!msg.serviceReview && msg.metricPlan?.version === plan.version &&
               msg.metricPlan?.current?.calls?.length === 4 && msg.metricPlan?.totals?.calls?.length === 2 &&
               msg.metricPlan?.baseline?.calls?.length === 2;
             if (valid) {
@@ -133,7 +135,7 @@ for (const period of ['control', 'fault'] as const) {
       await page.route(/\/ai\/q\/agents\/local_search/, route => {
         const req = route.request();
         if (armed && !server && dataset && req.method() === 'POST') {
-          if (!counts.modelTurns) valid = !!req.postData()?.includes(question);
+          if (!counts.modelTurns) valid = preparedReview(req.postData(), question, plan);
           if (valid && !dry && counts.modelTurns < 16) {
             counts.modelTurns++;
             return route.continue();

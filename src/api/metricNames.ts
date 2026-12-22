@@ -97,6 +97,12 @@ function w(range?: string): string {
   return range ? toPromWindow(range) : DEFAULT_METRIC_WINDOW;
 }
 
+// APM exporters stamp each minute at its start. A right-closed PromQL
+// window must end one minute earlier to count bins by completion time.
+function metricRange(range: string | undefined, completeMinutes: boolean) {
+  return '[' + w(range) + ']' + (completeMinutes ? ' offset 1m' : '');
+}
+
 // ── Service-level reads (aggregate over operation) ───────────────────
 // `histogram_quantile` costs ~700-800ms each on this engine, and counter
 // reads ~114ms — so the readers fetch requests+errors in ONE query (split
@@ -157,15 +163,15 @@ export function promServiceLatencyGaugeSeries(q: number, bucket: string, svc?: s
   return `avg(avg_over_time(${derivedName(METRIC_REQUEST_LATENCY_MS)}${sel}[${bucket}])) by ${by}`;
 }
 /** Per-operation latency percentile gauge (ms), scoped to a service. */
-export function promOpLatencyGauge(q: number, range?: string, svc?: string): string {
+export function promOpLatencyGauge(q: number, range?: string, svc?: string, completeMinutes = false): string {
   const sel = svc ? `{svc="${promLabelValue(svc)}",quantile="${QLABEL[q]}"}` : `{quantile="${QLABEL[q]}"}`;
   const by = svc ? '(operation)' : '(svc, operation)';
-  return `avg(avg_over_time(${derivedName(METRIC_OP_LATENCY_MS)}${sel}[${w(range)}])) by ${by}`;
+  return `avg(avg_over_time(${derivedName(METRIC_OP_LATENCY_MS)}${sel}${metricRange(range, completeMinutes)})) by ${by}`;
 }
 /** Edge (parent→child) latency percentile gauge (ms). */
-export function promEdgeLatencyGauge(q: number, range?: string, parent?: string): string {
+export function promEdgeLatencyGauge(q: number, range?: string, parent?: string, completeMinutes = false): string {
   const filter = parent ? `parent="${promLabelValue(parent)}",` : '';
-  return `avg(avg_over_time(${derivedName(METRIC_EDGE_LATENCY_MS)}{${filter}quantile="${QLABEL[q]}"}[${w(range)}])) by (parent, child)`;
+  return `avg(avg_over_time(${derivedName(METRIC_EDGE_LATENCY_MS)}{${filter}quantile="${QLABEL[q]}"}${metricRange(range, completeMinutes)})) by (parent, child)`;
 }
 /** Messaging edge latency percentile gauge (ms). */
 export function promMessagingLatencyGauge(q: number, range?: string): string {
@@ -174,9 +180,9 @@ export function promMessagingLatencyGauge(q: number, range?: string): string {
 
 // ── Per-(svc, operation) reads — Top Operations table ────────────────
 /** Requests AND errors per (svc, operation, outcome) in one query. */
-export function promOpReqErr(range?: string, svc?: string): string {
+export function promOpReqErr(range?: string, svc?: string, completeMinutes = false): string {
   const by = svc ? '(operation, outcome)' : '(svc, operation, outcome)';
-  return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}${svcSel(svc)}[${w(range)}])) by ${by}`;
+  return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}${svcSel(svc)}${metricRange(range, completeMinutes)})) by ${by}`;
 }
 export function promOpRequests(range?: string): string {
   return `sum(sum_over_time(${derivedName(METRIC_REQUESTS_TOTAL)}[${w(range)}])) by (svc, operation)`;
@@ -220,9 +226,9 @@ export function promStatusClassSeries(bucket: string): string {
 
 // ── Dependency edge reads — System Architecture ──────────────────────
 /** Edge calls AND errors per (parent, child, outcome) in one query. */
-export function promEdgeReqErr(range?: string, parent?: string): string {
+export function promEdgeReqErr(range?: string, parent?: string, completeMinutes = false): string {
   const filter = parent ? `{parent="${promLabelValue(parent)}"}` : '';
-  return `sum(sum_over_time(${derivedName(METRIC_EDGE_CALLS_TOTAL)}${filter}[${w(range)}])) by (parent, child, outcome)`;
+  return `sum(sum_over_time(${derivedName(METRIC_EDGE_CALLS_TOTAL)}${filter}${metricRange(range, completeMinutes)})) by (parent, child, outcome)`;
 }
 export function promEdgeCalls(range?: string): string {
   return `sum(sum_over_time(${derivedName(METRIC_EDGE_CALLS_TOTAL)}[${w(range)}])) by (parent, child)`;

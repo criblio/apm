@@ -221,7 +221,12 @@ inside both `sum_over_time` and `avg_over_time`.
 Four operation and dependency trends show timing. Two instant reads
 per window measure requests by operation and outcome and the mean of
 the reported operation p95 gauges. Summing points on a chart can include
-data outside the window. A pair of completed dependency reads with zero
+data outside the window. Starting in 0.23.6 the shared service plan uses
+`offset 1m` to count each minute by its end. An investigation starting at
+10:00 no longer attributes failures between 10:00 and 10:01 to the baseline.
+Endpoints between minutes round down for these rollups. Use spans for exact
+timestamps. Reopening a report or filling gaps keeps its original convention.
+A pair of completed dependency reads with zero
 samples leaves downstream health unknown. The cards show this limitation
 without suggesting a retry. Missing responses, one-sided gaps, failed
 requests and absent service measurements still mark the report partial.

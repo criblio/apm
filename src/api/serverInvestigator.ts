@@ -12,7 +12,7 @@ import { buildTelemetryPreamble, tightenEarliestFromPrompt, type InvestigationSe
 import { DEFAULT_DATASET } from '../datasetDefault';
 import { getMetricsRead } from './metricsRead';
 import { investigationDiagnostics } from './investigationDiagnostics';
-import { metricReads, serviceMetricPlan, metricCalls, seconds } from './serviceMetricPlan';
+import { metricReads, serviceMetricPlan, metricCalls, metricWindowGuide, seconds, type MetricPlanVersion } from './serviceMetricPlan';
 
 // App-relative paths. The Cribl host adds the installation prefix.
 const sessions = '/agents/apm/sessions';
@@ -203,6 +203,7 @@ export async function startSession(dataset: string, input: string, signal: Abort
       'Investigate this service for the entire selected window compared with the prior equal window.',
       ...(metricPlan ? [
         'After validating the dataset, execute all eight PromQL reads in metricPlan via GET /m/default_search/search/query with searchJobSource=metrics BEFORE any KQL.',
+        metricWindowGuide,
         'Each calls entry is one complete cribl_api argument object. Copy it verbatim once. Check requiredRangeToken inside every sum_over_time and avg_over_time, including dependency latency. Reads 1-4 show operation and dependency trends. Reads 5-6 are totals, 7-8 baseline. Instant reads omit step but still require the range token. No retries. Use instant totals for counts and rates per business operation.',
       ] : []),
       'Use only two sequential KQL jobs for request verification. First sample up to five slow or failed inbound application requests in the final 15 minutes of the window or a shorter selected range.',
@@ -491,6 +492,7 @@ export interface ReviewGaps {
   start: number;
   end: number;
   metricCount: number;
+  metricVersion: MetricPlanVersion;
   missingMetrics: number[];
   missingTrace: boolean;
   preferredOperation?: string;
@@ -504,8 +506,11 @@ export function reviewGaps(message: string, createdAt: unknown, cards: ServerExc
   if (!record(seed) || !text(seed.service) || !validId(seed.datasetId) || !text(seed.earliest) || !text(seed.latest)) return;
   const review = record(seed.serviceReview) ? seed.serviceReview : undefined;
   if (!review && (!seed.metricPlan || seed.incidentId || seed.operation)) return;
-  const legacy = !record(seed.metricPlan) || !record(seed.metricPlan.totals);
-  const plan = serviceMetricPlan(seed.service, seed.earliest, seed.latest, legacy);
+  // Reports created before minute alignment have no version. Never mix
+  // their original evidence with shifted reads when filling a gap.
+  const metricVersion = !record(seed.metricPlan) || !record(seed.metricPlan.totals) ? 'sixReads'
+    : seed.metricPlan.version === 'completeMinutes' ? 'completeMinutes' : 'eightReads';
+  const plan = serviceMetricPlan(seed.service, seed.earliest, seed.latest, metricVersion);
   if (!plan) return;
   const at = text(createdAt) ? Math.floor(Date.parse(createdAt) / 1000) : Number(review?.requestedAt);
   const start = seconds(seed.earliest, at);
@@ -536,7 +541,7 @@ export function reviewGaps(message: string, createdAt: unknown, cards: ServerExc
     row.service_name === seed.service && !isProbeOperation(String(row.name)) &&
     (!samples.length || samples.some(r => r.trace_id === row.trace_id && r.span_id === row.span_id))));
   if (!missingMetrics.length && !missingTrace) return;
-  return { service: seed.service, dataset: seed.datasetId, start, end, metricCount: reads.length, missingMetrics, missingTrace,
+  return { service: seed.service, dataset: seed.datasetId, start, end, metricVersion, metricCount: reads.length, missingMetrics, missingTrace,
     preferredOperation: text(review?.preferredOperation) ? review.preferredOperation : undefined,
     canLoad: start >= 1e9 && end > start && end <= Date.now() / 1000 + 60 && end - start <= 30 * 86400 };
 }
