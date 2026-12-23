@@ -1,0 +1,5 @@
+description: Suggest APM telemetry field assignments from a schema inventory.
+model: default
+limits:
+  maxTurnsPerMessage: 4
+  maxMessageSeconds: 60

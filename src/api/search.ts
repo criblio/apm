@@ -1039,8 +1039,9 @@ export async function searchLogs(
   earliest = '-1h',
   latest = 'now',
   signal?: AbortSignal,
+  view?: string,
 ): Promise<TraceLogEntry[]> {
-  const rows = await runQuery(Q.searchLogs(params), earliest, latest, params.limit ?? 200, signal);
+  const rows = await runQuery(Q.searchLogs(params, view), earliest, latest, params.limit ?? 200, signal);
   return rows.map((r) => ({
     time: toNum(r._time) * 1000,
     traceID: String(r.trace_id ?? ''),
@@ -1057,8 +1058,8 @@ export async function searchLogs(
 }
 
 /** List distinct services that have emitted logs. */
-export async function listLogServices(earliest = '-1h'): Promise<string[]> {
-  const rows = await runQuery(Q.logServices(), earliest, 'now', 500);
+export async function listLogServices(earliest = '-1h', signal?: AbortSignal, view?: string): Promise<string[]> {
+  const rows = await runQuery(Q.logServices(view), earliest, 'now', 500, signal);
   return rows.map((r) => String(r.svc ?? '')).filter(Boolean);
 }
 

@@ -203,7 +203,43 @@ Each tab has its own selection. For continuous monitoring of a second
 registration. Choose **Open** to check telemetry, prepare event storage
 and review the scheduled workload. The first confirmation reserves the
 application ID. You still need to approve storage and create the searches.
-Dataset Views support previews only. Read-time transformation is deferred.
+Dataset Views support on-demand reads only.
+
+**Map existing telemetry.** In **Manage applications → Map telemetry**, select
+logs, numeric metric events or spans. Choose a supported Search dataset
+and **Inspect fields**. APM reads up to 200 events into your browser.
+Review field assignments manually or open **Optional ARE suggestions**.
+Check the inventory first. Only field names, types, counts and role
+descriptions go to a retained mapper session when you click **Ask ARE**.
+Keep sensitive information out of field names, filters and view IDs.
+
+For a shared log dataset, limit the mapping to an exact program value.
+Assign its service explicitly or use **Find services** to pick a name
+observed in a direct application. Review coverage, exclusions, group
+names and the generated query. **Create private view** saves an all-time
+projection, including selected message content and filters. APM checks
+the result in two windows before offering **Review link** and **Confirm
+link**. Choose an existing application or create a preview application.
+The link is shared in APM. Sharing the private view is separate.
+
+Open a mapped application from **Applications**, or choose **Mapped signals**
+beside an existing application. **Services** groups logs, metric events and
+spans by exact mapped service name within this application. Any combination
+works. Use **Add telemetry** from a service to attach another source.
+If names differ, filter the source to one service and assign its canonical
+name. Scope overlapping names by environment or namespace before linking.
+
+For structured logs, review the suggested duration, reported rate, units
+and host fields. **Overview** shows log volume, warnings and errors.
+**Services** compares each source with the previous interval. Log errors
+alone cannot establish a request failure rate. **Check host metrics** uses
+a stable machine ID and the observed placement window for CPU and memory.
+Existing views keep their original fields. A new reviewed view can supply
+missing measurements.
+
+Linked views require permission to read their definitions. Native Metrics
+Datasets still use PromQL. Links leave existing dashboards, sources, alerts
+and history intact. See [limits and recovery](docs/sessions/2026-12-23-map-telemetry.md).
 
 The [monitoring pilot](docs/decisions/0003-application-monitoring.md)
 keeps the installed writer and uses scheduled Search for other applications.

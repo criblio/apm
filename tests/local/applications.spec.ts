@@ -31,7 +31,8 @@ async function setup(page: Page, registry?: { version: number; applications: (ty
     }
     if (request.method() !== 'GET') writes.push(request.method() + ' ' + path);
     if (request.method() === 'DELETE' && path.endsWith('/search/jobs/1')) return route.fulfill({ status: 204 });
-    if (path.endsWith('/kvstore/applications/' + shop.id + '/settings')) {
+    if (path.endsWith('/kvstore/applications/' + shop.id + '/settings') ||
+        path.endsWith('/kvstore/applications/' + orders.id + '/signals')) {
       return route.fulfill({ status: 404, json: { message: 'Key not found' } });
     }
     if (path.endsWith('/kvstore/settings/app')) return route.fulfill({ json: flags.settings });
@@ -85,7 +86,7 @@ test('adopt without writing, register and rename with confirmation, recover a lo
   await expect(page.getByRole('link', { name: shop.name })).toBeVisible();
   flags.lost = false;
   const id = flags.registry!.applications[0].id;
-  await page.getByRole('button', { name: 'Storefront' }).click();
+  await page.getByRole('button', { name: 'Storefront', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Storefront settings' })).toBeVisible();
   await expect(page).toHaveURL('/applications');
   await page.getByLabel('Application name').fill('Online store');
@@ -118,7 +119,7 @@ test('browse view IDs across pages without exposing queries, review and cancel, 
     return route.fulfill({ json: { items: [{ id: offset ? orders.dataset : 'first', query: 'secret definition' }], offset, totalCount: 2, count: 1 } });
   });
   await page.goto('/applications');
-  await page.getByRole('button', { name: 'Storefront' }).click();
+  await page.getByRole('button', { name: 'Storefront', exact: true }).click();
   await page.getByText('Dataset View', { exact: true }).click();
   const browse = page.getByRole('button', { name: 'Browse Dataset Views' });
   await browse.click();
@@ -137,7 +138,7 @@ test('browse view IDs across pages without exposing queries, review and cancel, 
   await expect(page.getByText(/permanently retires/)).toContainText('cannot be undone');
   await page.getByRole('button', { name: 'Cancel' }).click();
   expect(writes).toEqual([]);
-  await page.getByRole('button', { name: 'Storefront' }).click();
+  await page.getByRole('button', { name: 'Storefront', exact: true }).click();
   await page.getByText('Dataset View', { exact: true }).click();
   await page.getByLabel('Dataset View ID').fill(orders.dataset);
   await page.getByRole('button', { name: 'Review source change' }).click();
@@ -316,7 +317,7 @@ test('activate monitoring separately, browse the registered source and fail clos
     await page.keyboard.press(direction);
   };
   await enterStorefront('ArrowRight');
-  await expect(page.getByRole('button', { name: shop.name })).toBeFocused();
+  await expect(page.getByRole('button', { name: shop.name, exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Storefront settings' })).toBeVisible();
   await page.getByRole('button', { name: 'Set up monitoring' }).press('Enter');
@@ -429,4 +430,375 @@ test('Cribl delivers the monitoring bookmark after iframe load with an implicit 
   await expect(page.frameLocator('iframe').getByRole('button', { name: 'Add application' })).toBeVisible();
   expect(jobs).toEqual([]);
   expect(writes).toEqual([]);
+});
+
+async function mappingFixture(page: Page) {
+  const setupState = await setup(page, existing());
+  const requests: string[] = [];
+  const now = Math.floor(1790000012 / 60) * 60 - 240;
+  const saved = new Map<string, unknown>();
+  const state = { empty: false, mismatch: false, denied: false, hidden: false, message: '', saved, requests, ...setupState };
+  let view: Record<string, string> | undefined;
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.split('/api/v1/')[1];
+    const method = request.method();
+    const list = (items: unknown[], status = 200) => route.fulfill({ status, json: { count: items.length, items } });
+    const absent = () => route.fulfill({ status: 404, json: { status: 'error', message: "Item '" + path.split('/').at(-1) + "' not found" } });
+    if (path.endsWith('/datasets/input')) return list([{ id: 'input', type: 'cribl_search' }]);
+    if (path.endsWith('/datasets/mapped_logs')) return absent();
+    if (path.endsWith('/dataset/views/mapped_logs')) {
+      if (state.denied) return route.fulfill({status: 403});
+      return view ? list([state.hidden ? { ...view, query: '' } : view]) : absent();
+    }
+    if (path.endsWith('/dataset/views') && method === 'POST') {
+      requests.push(method + ' ' + path);
+      view = request.postDataJSON();
+      return route.fulfill({ status: 504 });
+    }
+    if (path.endsWith('/signals')) {
+      if (method === 'PUT') { requests.push(method + ' ' + path); saved.set(path, request.postDataJSON()); }
+      return saved.has(path) ? route.fulfill({json:saved.get(path)}) :
+        route.fulfill({status:404,json:{message:'Key not found'}});
+    }
+    if (path.startsWith('agents/telemetry-mapper/sessions')) {
+      if (method === 'POST') {
+        state.message = request.postDataJSON().message;
+        return list([{ sessionId: 'one' }], 202);
+      }
+      return list([{ sessionId:'one', state:'idle', lastSettled:1, turns:[{
+        seq:1, inboxProgress:{ lastMessageSeq:1, messageDone:true }, transcript:[
+          { role:'user', content:state.message },
+          { role:'assistant', content:JSON.stringify({fields:{service:0,body:1,severity:2}}) },
+        ],
+      }] }]);
+    }
+    if (path.includes('/jobs/') && path.endsWith('/results')) {
+      const query = state.jobs[Number(path.split('/').at(-2)) - 1];
+      const fromView = query.startsWith('dataset="mapped_logs"');
+      const narrow = state.jobs.filter(q => q === query).length % 2 === 0;
+      const first = now - (narrow ? 150 : 500);
+      const rows = state.empty ? []
+        : query.includes('summarize events=count()') && query.includes('by bucket=bin') ?
+          Array.from({length:30},(_,i) => ({bucket:now-(30-i)*60,events:35+i,errors:i===21 ? 3 : 0,warnings:i%4}))
+        : query.includes('summarize events=count()') ? [
+          {svc:'checkout',events:1080,errors:3,warnings:26,last_seen:now-64},
+          {svc:'orders',events:405,errors:0,warnings:17,last_seen:now-72}]
+        : fromView && query.includes('summarize by svc') ? [{svc:'checkout'},{svc:'orders'}]
+        : !fromView && query.includes('limit 200') ? [{ appname:'checkout', message:'sensitive sample', level:'warn', password:'unsafe',
+          duration_ms:120,requests_per_minute:180,hostname:'worker',host_id:'worker-id',metric_name:'cpu', value:21, trace_id:'a'.repeat(32), span_id:'b'.repeat(16), start_ns:1, end_ns:2, name:'call', kind:2, status_code:0 }]
+        : query.includes('summarize total') ? [{ total: 41, scoped:38 }]
+        : query.includes('summarize mapped') ? [{ mapped:narrow?10:30, valid_rows:narrow?10:30,
+            issues: fromView && state.mismatch ? 2 : 1, first_seen:first,last_seen:now-30,recent:10 }]
+        : query.includes('summarize by svc') ? [{svc:'orders'}]
+        : query.includes('by bucket=bin') ? [{bucket:now-120,low:1,high:2},{bucket:now-60,low:2,high:3}]
+        : query.includes('summarize samples') ? [{ svc:'checkout', samples:30, errors:1,
+            name:'call', metric_name:'cpu', metric_kind:'gauge', metric_unit:'1', low:0, high:0.2 }]
+        : [{ _time:now-30, service_name:'checkout', body:'Verified log result',
+          ...(query.includes('severity_number >= 17') ? {severity_number:17, severity_text:'3'}
+            : {severity_number:5, severity_text:'7'}) }];
+      return route.fulfill({ body: [{isFinished:true},...rows].map(r=>JSON.stringify(r)).join('\n')+'\n' });
+    }
+    return route.fallback();
+  });
+  return state;
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test('map a log view in ' + theme + ', recover without duplicate creation and isolate on-demand reads', async ({ page }) => {
+    if (theme === 'dark') await page.setViewportSize({width:430,height:880});
+    await page.emulateMedia({colorScheme:theme});
+    const state = await mappingFixture(page);
+    await page.goto('/applications');
+    if (theme === 'dark') await page.evaluate(() => document.body.classList.add('dark'));
+    const button = (name: string) => page.getByRole('button', { name, exact:true });
+    await button('Map telemetry').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#dataset-input').fill('input');
+    await button('Inspect fields').click();
+    await expect(page.getByLabel('Service identity')).toHaveValue('0');
+    await expect(page.getByLabel('Duration unit')).toHaveValue('ms');
+    await expect(page.getByLabel('Rate unit')).toHaveValue('min');
+    await expect(page.getByRole('combobox',{name:'Host ID',exact:true})).not.toHaveValue('');
+    if (theme === 'light') {
+      await page.getByText('Optional ARE suggestions', {exact:false}).click();
+      await button('Ask ARE to suggest fields').click();
+      await expect(page.getByText(/Review the 3 ARE suggestions/)).toBeVisible();
+      expect(state.message).not.toMatch(/sensitive sample|checkout|password|unsafe/);
+    }
+    await button('Preview mapping').click();
+    await page.getByLabel('New Dataset View ID').fill('mapped_logs');
+    await expect(page.getByRole('table', {name:'Mapped service samples'})).toContainText('checkout');
+    expect(state.requests).toEqual([]);
+    if (process.env.APM_GUIDE_SHOTS) await page.screenshot({path:process.env.APM_GUIDE_SHOTS + '/mapping-'+theme+'.png',fullPage:true});
+    state.mismatch = true;
+    await button('Create private view').click();
+    await expect(page.getByText(/differ from preview/)).toBeVisible();
+    state.mismatch = false;
+    await button('Check again').click();
+    await expect(page.getByLabel('Destination')).toBeVisible();
+    expect(state.requests).toEqual(['POST m/default_search/search/dataset/views']);
+    if (theme === 'light') await page.getByLabel('Destination').selectOption('primary');
+    else await page.getByLabel('New application name').fill('Log preview');
+    await button('Review link').click();
+    await expect(page.getByText(/Members need access/)).toBeVisible();
+    expect(state.saved.size).toBe(0);
+    await button('Confirm link').click();
+    await expect(page.getByRole('heading', { name:'Log overview' })).toBeVisible();
+    await expect(page.getByRole('table',{name:'Log events by service'})).toContainText('checkout');
+    expect(state.saved.size).toBe(1);
+    expect(JSON.stringify([...state.saved.values()])).not.toMatch(/message|sensitive sample|checkout/);
+    await button('Back to applications').click();
+    if (theme === 'light') {
+      expect(state.writes).toEqual([]);
+      await button('Mapped signals for warehouse').click();
+    } else {
+      await page.getByRole('link',{name:'Open Log preview'}).click();
+    }
+    const nav = page.getByRole('navigation');
+    const navItem = (name:string) => nav.getByRole('button', {name,exact:true});
+    const table = page.getByRole('table',{name:'Log events by service'});
+    await expect(table).toContainText('checkout');
+    await expect(page.getByText('1,485',{exact:true})).toBeVisible();
+    for (const item of ['Overview','Services','Logs','Errors']) await expect(navItem(item)).toBeVisible();
+    for (const item of ['Service Map','Traces','Alerts','Investigate','Configuration']) await expect(navItem(item)).toHaveCount(0);
+    if (process.env.APM_GUIDE_SHOTS) await page.screenshot({path:process.env.APM_GUIDE_SHOTS + '/log-overview-'+theme+'.png',fullPage:true});
+    const sessionStart = state.jobs.length;
+    await navItem('Services').press('Enter');
+    await page.getByLabel('Filter services').fill('check');
+    await expect(table).not.toContainText('orders');
+    await table.getByRole('link', {name:'Open error logs for checkout'}).click();
+    await expect(page.getByRole('heading',{name:'Error logs'})).toBeVisible();
+    await expect(page.getByText('Verified log result')).toBeVisible();
+    expect(state.jobs.some(q => q.includes('=="checkout"') && q.includes('severity_number >= 17'))).toBe(true);
+    await navItem('Logs').click();
+    await expect(page.getByText('Verified log result')).toBeVisible();
+    await expect(page.getByText('DEBUG',{exact:true})).toBeVisible();
+    const message = page.getByRole('button',{name:'Verified log result'});
+    await message.press('Enter');
+    await expect(message).toHaveAttribute('aria-expanded','true');
+    await expect(page.getByRole('option',{name:'orders'})).toBeAttached();
+    const filtersStart = state.jobs.length;
+    await page.getByRole('combobox',{name:'Service',exact:true}).selectOption('checkout');
+    await page.getByPlaceholder('free-text substring').fill('declined');
+    await button('Apply').click();
+    await expect.poll(() => state.jobs.some(q => q.includes('=="checkout"') && q.includes('contains "declined"'))).toBe(true);
+    await expect(page.getByText('Verified log result')).toBeVisible();
+    expect(state.jobs.slice(filtersStart).some(q => q.includes('summarize by svc'))).toBe(false);
+    await navItem('Errors').click();
+    await expect(page.getByText('Verified log result')).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('heading',{name:'Error logs'})).toBeVisible();
+    await expect(page.getByText('Verified log result')).toBeVisible();
+    await navItem('Overview').click();
+    await expect(table).toBeVisible();
+    await expect(button('Refresh')).toBeEnabled();
+    expect(state.jobs.slice(sessionStart).every(q=>q.startsWith('dataset="mapped_logs"'))).toBe(true);
+    const count = state.jobs.length;
+    state.hidden = true;
+    await button('Refresh').click();
+    await expect(page.getByText(/definition is hidden/).first()).toBeVisible();
+    await expect(table).toContainText('checkout');
+    await expect(page.getByText(/may be stale/).first()).toBeVisible();
+    state.denied = true;
+    await button('Refresh').click();
+    await expect(page.getByText(/Access denied/).first()).toBeVisible();
+    expect(state.jobs.length).toBe(count);
+    state.denied = state.hidden = false;
+    state.empty = true;
+    await button('Refresh').click();
+    await expect(page.getByText(/No log events returned/)).toBeVisible();
+    await expect(table).toHaveCount(0);
+    const current = new URL(page.url());
+    const before = state.jobs.length;
+    await page.goto(current.pathname.replace('/mapped_logs/', '/warehouse/'));
+    await expect(page.getByRole('alert')).toContainText('unavailable');
+    expect(state.jobs.length).toBe(before);
+    expect(state.unexpected).toEqual([]);
+    if (theme === 'dark') expect(state.message).toBe('');
+  });
+}
+
+test('select a known service for a filtered metric stream and chart only the linked view', async ({ page }) => {
+  const state = await mappingFixture(page);
+  const button = (name: string) => page.getByRole('button', { name, exact:true });
+  await page.goto('/applications');
+  await button('Map telemetry').click();
+  await page.getByText('Metric events',{exact:true}).click();
+  await page.locator('#dataset-input').fill('input');
+  await button('Inspect fields').click();
+  await page.getByLabel('Limit to field').selectOption('0');
+  await page.getByLabel('Equals exactly').fill('order_worker');
+  await page.getByText('Assign this filter to a service', {exact:false}).click();
+  await page.getByLabel('Application to search').selectOption(shop.id);
+  await button('Find services').click();
+  await page.getByLabel('Observed service').selectOption('orders');
+  expect(state.jobs.at(-1)).toContain('dataset="shop"');
+  await page.getByLabel('Output unit').fill('1');
+  await page.getByLabel('Multiply values by').fill('0.01');
+  await button('Preview mapping').click();
+  await page.getByLabel('New Dataset View ID').fill('mapped_logs');
+  expect(state.jobs.at(-1)).toContain('tostring(appname)=="order_worker"');
+  expect(state.jobs.at(-1)).toContain('bag_pack("service.name","orders","host.id",tostring(host_id)');
+  await button('Create private view').click();
+  await expect(page.getByLabel('Destination')).toHaveValue(shop.id);
+  await button('Review link').click();
+  await button('Confirm link').click();
+  await button('Show metric samples').click();
+  await button('Chart range').click();
+  await expect(page.getByText(/one-minute ranges/)).toBeVisible();
+  expect(state.jobs.at(-1)).toContain('dataset="mapped_logs"');
+  expect(state.jobs.at(-1)).toContain('metric_name=="cpu"');
+  expect(state.unexpected).toEqual([]);
+});
+
+test('preserve the reviewed span projection if the operator cannot check a view ID', async ({ page }) => {
+  const state = await mappingFixture(page);
+  const button = (name: string) => page.getByRole('button', { name, exact:true });
+  await page.goto('/applications');
+  await button('Map telemetry').click();
+  await page.getByText('Spans', {exact:true}).click();
+  await page.locator('#dataset-input').fill('input');
+  await button('Inspect fields').click();
+  await button('Preview mapping').click();
+  await page.getByLabel('New Dataset View ID').fill('mapped_logs');
+  state.denied = true;
+  await button('Create private view').click();
+  await expect(page.getByText(/Access denied/)).toBeVisible();
+  await expect(page.getByRole('table', { name:'Mapped service samples' })).toContainText('call');
+  expect(state.requests).toEqual([]);
+  expect(state.jobs.at(-1)).toContain('trace_id=tolower');
+  await button('Edit mapping').click();
+  await expect(page.getByRole('combobox', {name:'Trace ID', exact:true})).toHaveValue('9');
+});
+
+for (const theme of ['light','dark'] as const) test('combine mapped signals into one scoped service in '+theme, async ({page}) => {
+  const {createHash} = await import('node:crypto');
+  const {jobs, writes, unexpected} = await setup(page,existing());
+  const queries:Record<string,string> = { app_logs:'log "host.id"', app_metrics:'gauge', app_spans:'trace' };
+  const links = ['logs','metrics','spans'].map(type=>({view:'app_'+type,type,
+    digest:createHash('sha256').update(queries['app_'+type]).digest('hex')}));
+  const point={first_seen:1789999100,last_seen:1790000000,samples:180,window_id:1};
+  let denied=false;
+  const metrics:string[]=[];
+  await page.route('**/api/v1/**',async route=>{
+    const url=new URL(route.request().url());
+    const path=url.pathname;
+    if(path.endsWith('/applications/'+shop.id+'/signals'))return route.fulfill({json:{
+      version:1,applicationId:shop.id,dataset:shop.dataset,links}});
+    if(path.includes('/dataset/views/')){
+      const id=path.split('/').at(-1)!;
+      if(denied && id==='app_spans')return route.fulfill({status:403});
+      return route.fulfill({json:{items:[{id,query:queries[id]}]}});
+    }
+    if(path.endsWith('/search/query')){
+      const query=url.searchParams.get('query')!;
+      metrics.push(query);
+      const cpu=query.includes('cpu');
+      return route.fulfill({body:JSON.stringify({_kind:'sample',_time:1789999700,_value:cpu?0.83:0.34,
+        host_id:'worker-42',host_name:'node-a',state:cpu?'idle':'used'})+'\n'});
+    }
+    if(!path.endsWith('/results'))return route.fallback();
+    const q=jobs[Number(path.split('/').at(-2))-1];
+    const logs=q.includes('app_logs'), spans=q.includes('app_spans');
+    const rows=q.includes('=="worker"') && (spans||logs) ? [] : q.includes('by machine, label') ? [{...point,machine:'worker-42',label:'node-a'}]
+      : q.includes('window_id') ? logs ? [
+        {...point,errors:7,warnings:8,durations:120,rates:120,p95:380,reported:12},
+        {...point,window_id:0,errors:1,warnings:3,durations:88,rates:99,p95:102,reported:8}]
+      : spans ? [{...point,inbound:true,errors:2,p95:211}] :
+        [{...point,metric_kind:'gauge',metric_name:'cpu',metric_unit:'%',low:22,high:48}]
+      : logs ? [{svc:'checkout',events:180,errors:7,warnings:8,last_seen:point.last_seen}]
+      : [{svc:'checkout',...point,errors:2},...(!spans?[{svc:'worker',...point}]:[])];
+    return route.fulfill({body:[{isFinished:true},...rows].map(r=>JSON.stringify(r)).join('\n')+'\n'});
+  });
+  await page.emulateMedia({colorScheme:theme});
+  await page.goto(link(shop.id)+'/signals');
+  if(theme==='dark')await page.evaluate(()=>document.body.classList.add('dark'));
+  const button=(name:string)=>page.getByRole('button',{name,exact:true});
+  const table=page.getByRole('table',{name:'Mapped services'});
+  await expect(table.getByRole('row')).toHaveCount(3);
+  for(const name of ['Services','Metrics','Logs','Traces'])await expect(button(name)).toBeVisible();
+  await table.getByRole('link',{name:'worker',exact:true}).click();
+  await expect(page.getByText('Request health unknown',{exact:true})).toBeVisible();
+  await expect(page.getByText('Metric events · observed',{exact:true})).toBeVisible();
+  await expect(page.getByText('Logs · no evidence',{exact:true})).toBeVisible();
+  await page.getByRole('link',{name:'All services'}).click();
+  await expect(table.getByRole('row')).toHaveCount(3);
+  expect(jobs).toHaveLength(9);
+  await table.getByRole('link',{name:'checkout',exact:true}).press('Enter');
+  await expect(page.getByText('Errors on server spans',{exact:true})).toBeVisible();
+  await expect(page.getByText('380 ms',{exact:true})).toBeVisible();
+  await expect(page.getByText('12/s',{exact:true})).toBeVisible();
+  await expect(page.getByText(/cpu · gauge · 22 – 48/)).toBeVisible();
+  await expect(page.getByText('211 ms',{exact:true})).toBeVisible();
+  expect(metrics).toHaveLength(0);
+  await button('Check host metrics').click();
+  await expect(page.getByText('CPU busy 17% · Memory used 34%')).toBeVisible();
+  expect(metrics).toHaveLength(2);
+  expect(metrics.every(q=>q.includes('host_id="worker-42"'))).toBe(true);
+  if(process.env.APM_GUIDE_SHOTS)await page.screenshot({path:process.env.APM_GUIDE_SHOTS+'/unified-'+theme+'.png',fullPage:true});
+  await page.getByRole('link',{name:'Chart metrics'}).click();
+  await expect(page.getByLabel('Exact service name')).toHaveValue('checkout');
+  await page.goBack();
+  await page.getByRole('link',{name:'Inspect trace'}).click();
+  await expect(page.getByText(/Sampling spans from checkout/)).toBeVisible();
+  denied=true;
+  await page.goBack();
+  await expect(page.getByText(/app_spans unavailable/)).toBeVisible();
+  await expect(page.getByText(/request impact unknown/)).toBeVisible();
+  await expect(page.getByText('380 ms',{exact:true})).toBeVisible();
+  await button('Add telemetry').click();
+  await expect(page.getByText(/Adding telemetry to Storefront for checkout/)).toBeVisible();
+  expect(jobs.every(q=>q.startsWith('dataset="app_'))).toBe(true);
+  expect(writes).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('connect a second shape with a different alias from a mapped service without replacing its existing view', async ({page})=>{
+  const {createHash}=await import('node:crypto');
+  const state=await mappingFixture(page);
+  const key='kvstore/applications/'+orders.id+'/signals';
+  const query='reviewed logs';
+  const old={view:orders.dataset,type:'logs',digest:createHash('sha256').update(query).digest('hex')};
+  state.saved.set(key,{version:1,applicationId:orders.id,dataset:orders.dataset,links:[old]});
+  await page.route('**/api/v1/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/dataset/views/'+orders.dataset))return route.fulfill({json:{items:[{id:orders.dataset,query}]}});
+    if(path.endsWith('/results')){
+      const q=state.jobs[Number(path.split('/').at(-2))-1];
+      if(q.includes('window_id')){
+        const common={first_seen:1789999100,last_seen:1790000000,samples:5,window_id:1};
+        const rows=q.includes('by machine, label') ? [] : q.includes('orders_filtered') ?
+          [{...common,rates:0,durations:0,warnings:1,errors:0}] :
+          [{...common,metric_name:'load',metric_unit:'1',metric_kind:'gauge',low:0.3,high:0.5}];
+        return route.fulfill({body:[{isFinished:true},...rows].map(r=>JSON.stringify(r)).join('\n')+'\n'});
+      }
+    }
+    return route.fallback();
+  });
+  const button=(name:string)=>page.getByRole('button',{name,exact:true});
+  await page.goto(link(orders.id)+'/signals/orders_filtered/services?service=checkout');
+  await expect(page.getByText('Logs · observed')).toBeVisible();
+  await button('Add telemetry').click();
+  await page.getByText('Metric events',{exact:true}).click();
+  await page.locator('#dataset-input').fill('input');
+  await button('Inspect fields').click();
+  await page.getByLabel('Limit to field').selectOption('0');
+  await page.getByLabel('Equals exactly').fill('worker-alias');
+  await button('Assign to checkout').click();
+  await page.getByLabel('Output unit').fill('1');
+  await button('Preview mapping').click();
+  await page.getByLabel('New Dataset View ID').fill('mapped_logs');
+  expect(state.jobs.at(-1)).toContain('bag_pack("service.name","checkout"');
+  await button('Create private view').click();
+  await expect(page.getByLabel('Destination')).toHaveValue(orders.id);
+  await button('Review link').click();
+  await button('Confirm link').click();
+  await expect(page.getByText('Metric events · observed')).toBeVisible();
+  await expect(page.getByText('Logs · observed')).toBeVisible();
+  await expect(page.getByText('Spans · unlinked')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'checkout'})).toBeVisible();
+  expect(state.saved.get(key)).toMatchObject({links:[old,{type:'metrics',view:'mapped_logs'}]});
+  expect(state.requests).toEqual(['POST m/default_search/search/dataset/views','PUT '+key]);
+  expect(state.writes).toEqual([]);
 });

@@ -9,7 +9,13 @@ const search = '/m/default_search/search';
 
 describe('the APM installation contains a single bounded Investigator', () => {
   it('ships a definition without private files or agent workspace contents', () => {
-    expect(readdirSync('config/agents')).toEqual(['apm']);
+    expect(readdirSync('config/agents').sort()).toEqual(['apm', 'telemetry-mapper']);
+    expect(readdirSync('config/agents/telemetry-mapper').sort()).toEqual(['agent.md', 'agent.yml']);
+    expect(yaml('agents/telemetry-mapper/agent.yml')).toStrictEqual({
+      description: expect.stringMatching(/^[^\n]+$/),
+      model: 'default',
+      limits: { maxTurnsPerMessage: 4, maxMessageSeconds: 60 },
+    });
     expect(readdirSync('config/agents/apm').sort()).toEqual(['agent.md', 'agent.yml', 'policies.yml']);
     expect(yaml('agents/apm/agent.yml')).toStrictEqual({
       description: expect.stringMatching(/^[^\n]+$/),

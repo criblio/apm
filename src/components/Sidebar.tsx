@@ -14,8 +14,9 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { VerticalNavigation } from '@capra/core';
+import type { SignalLink } from '../api/mappedSignals';
 import ApplicationSwitcher from './ApplicationSwitcher';
-import { APPLICATION_PATH, CONFIGURATION_PATH } from '../routes/paths';
+import { APPLICATION_PATH, CONFIGURATION_PATH, MAPPED_PATH, isLogPanel, mappedPath } from '../routes/paths';
 
 interface NavItem {
   label: string;
@@ -166,7 +167,7 @@ function pathMatches(pathname: string, item: NavItem): boolean {
   return pathname === item.to || pathname.startsWith(`${item.to}/`);
 }
 
-export default function Sidebar() {
+export default function Sidebar({ links }: { links?: SignalLink[] }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [narrow] = useState(() => window.matchMedia('(max-width: 760px)'));
@@ -192,7 +193,21 @@ export default function Sidebar() {
   // Preview applications have no installed monitors or diagnostic sessions.
   // Do not offer links that implicitly return to the installed application's data.
   const scoped = useMatch(APPLICATION_PATH);
-  const allItems = scoped ? [] : sections.flat();
+  const mapped = useMatch(MAPPED_PATH);
+  const allItems = scoped ? sections.flat().flatMap(item => {
+    const { applicationId, view } = mapped?.params ?? {};
+    const active = links?.find(link => link.view === view);
+    if (!applicationId || !active) return [];
+    const page = item.to === '/' ? 'overview' : item.to.slice(1);
+    if (!isLogPanel(page) && page !== 'metrics' && page !== 'traces') return [];
+    const type = page === 'services' ? active.type : page === 'metrics' ? 'metrics' : page === 'traces' ? 'spans' : 'logs';
+    const link = active.type === type ? active : links?.find(l => l.type === type);
+    return link ? [{ ...item, to: mappedPath(applicationId, link.view, page), exact: true }] : [];
+  }) : sections.flat();
+  function open(item: NavItem) {
+    const range = new URLSearchParams(location.search).get('range');
+    navigate(item.to + (mapped && range ? '?' + new URLSearchParams({ range }) : ''));
+  }
   return (
     <VerticalNavigation collapsed={collapsed} onCollapseChange={setCollapsed}>
       <VerticalNavigation.ItemList>
@@ -203,7 +218,7 @@ export default function Sidebar() {
             label={item.label}
             icon={item.icon}
             isActive={pathMatches(location.pathname, item)}
-            onClick={() => navigate(item.to)}
+            onClick={() => open(item)}
           />
         ))}
       </VerticalNavigation.ItemList>

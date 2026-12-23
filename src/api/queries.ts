@@ -108,8 +108,8 @@ function sampleFirstHexClause(rate: number): string {
   return `| where substring(tolower(tostring(span_id)), 0, 1) in (${chars})`;
 }
 
-function spansBase(): string {
-  return `${datasetClause()} | where isnotnull(end_time_unix_nano)`;
+function spansBase(dataset?: string): string {
+  return `${datasetClause(dataset === undefined ? undefined : kqlDatasetId(dataset))} | where isnotnull(end_time_unix_nano)`;
 }
 
 // Database peers and messaging destinations require span attributes. Keep
@@ -297,8 +297,8 @@ function metricValue(metric: string): string {
 }
 
 /** All distinct service names. */
-export function services(opts?: QueryOpts): string {
-  return `${spansBase()}
+export function services(opts?: QueryOpts, dataset?: string): string {
+  return `${spansBase(dataset)}
     | extend svc=${svcExpr(opts)}
     | summarize by svc
     | sort by svc asc`;
@@ -408,9 +408,9 @@ const waterfallFields = (opts?: QueryOpts) => `trace_id, span_id, parent_span_id
 // or project arbitrary resource attributes into the preview.
 export const previewLimit = 100;
 const previewFields = () => waterfallFields() + ", scope_ns=tostring(resource.attributes['service.namespace'])";
-export function previewSpans(dataset: string) {
+export function previewSpans(dataset: string, service?: string) {
   return `dataset="${kqlDatasetId(dataset)}"
-    | where isnotnull(start_time_unix_nano) or isnotnull(end_time_unix_nano)
+    | where isnotnull(start_time_unix_nano) or isnotnull(end_time_unix_nano)${service ? "\n    | where tostring(resource.attributes['service.name'])==" + kqlStringLiteral(service) : ''}
     | project _time, ${previewFields()}
     | sort by _time desc | limit ${previewLimit}`;
 }
@@ -2097,7 +2097,7 @@ export interface SearchLogsParams {
  * Sort order is reverse-chronological so "most recent" is always at
  * the top; the UI paginates from there.
  */
-export function searchLogs(params: SearchLogsParams): string {
+export function searchLogs(params: SearchLogsParams, view?: string): string {
   const filters: string[] = [
     'isnotnull(body)',
     'isnotnull(severity_number)',
@@ -2124,7 +2124,7 @@ export function searchLogs(params: SearchLogsParams): string {
   }
 
   const lim = kqlInteger(params.limit ?? 200, { min: 1, max: 10_000 });
-  return `${datasetClause()}
+  return `${datasetClause(view === undefined ? undefined : kqlDatasetId(view))}
     | where ${filters.join(' and ')}
     | project _time, trace_id, span_id, body, severity_text, severity_number,
               attributes,
@@ -2141,12 +2141,12 @@ export function searchLogs(params: SearchLogsParams): string {
  * All distinct services that have emitted logs. Smaller than the span
  * services list because not every service logs structured events.
  */
-export function logServices(): string {
-  return `${datasetClause()}
+export function logServices(view?: string): string {
+  return `${datasetClause(view === undefined ? undefined : kqlDatasetId(view))}
     | where isnotnull(body) and isnotnull(severity_number)
     | extend svc=tostring(resource.attributes['service.name'])
     | summarize by svc
-    | sort by svc asc`;
+    | sort by svc asc${view === undefined ? '' : ' | limit 500'}`;
 }
 
 /**

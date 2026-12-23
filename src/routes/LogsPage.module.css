@@ -189,3 +189,16 @@
 .applyBtn:hover {
   filter: brightness(1.08);
 }
+
+.mapped {
+  composes: layout;
+  height: auto;
+  padding: 0;
+}
+.mapped .sidebar { position: static; }
+@media (max-width: 960px) {
+  .mapped { flex-direction: column; }
+  .mapped .sidebar { width: 100%; flex: auto; }
+  .mapped .panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
+  .mapped .panelHeader { grid-column: 1 / -1; }
+}

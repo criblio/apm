@@ -1,19 +1,25 @@
 # ADR 0002 · Telemetry mapping and Dataset Views
 
-Proposed December 21, 2026. Read-time transformation deferred December 22, 2026.
+Proposed December 21, 2026. Read-time transformation deferred December 22.
+Accepted for on-demand mapping December 23, 2026.
 
 ## Current decision
 
 Monitor direct OTel datasets under [ADR 0003](0003-application-monitoring.md).
 Keep existing Dataset Views available for browsing, coverage checks and
-bounded trace previews. Defer view-backed monitoring, automatic schema
-mapping and the ARE Telemetry Mapper. These capabilities are outside the
+bounded trace previews. Allow a [manually reviewed mapping](../sessions/2026-12-23-map-telemetry.md)
+to a new private view. Link it to an existing application or register a
+new preview. Keep all mapped reads explicit. View-backed monitoring and
+the mapping pilot remain outside the
 [0.30.0 release gate](../../ROADMAP.md). The existing Investigator is unaffected.
 
-Revisit when the target Leader supports views over the intended telemetry
-sources and equivalent OTel fixtures are available. Run the paired benchmark
-and verify member and schedule access before considering monitoring. The
-proposal below remains available for that review.
+Separate mapping feasibility from publishing a view. The [December 23
+probe](../sessions/2026-12-23-mapping-feasibility.md) demonstrated a
+log projection with the existing APM readers. A program field yielded
+candidates on 9.1% of the events. None exactly matched an instrumented
+service. Start by reviewing attribution and unmatched coverage before
+considering a persistent binding. Verify each source on the target Leader
+and exercise a saved view under the intended identities before monitoring.
 
 ## Context
 
@@ -28,7 +34,7 @@ Views cannot read native Metrics Datasets or
 other views. View definitions exclude joins, unions, macros and indirect
 references. Results omit `_raw`. Retain `_time` and test effective ranges.
 
-## Compatibility checks when work resumes
+## Compatibility checks
 
 Use the view ID in the same quoted dataset selector as a direct source.
 Evaluate operators in the consuming query separately from the restrictions
@@ -45,14 +51,16 @@ request. A successful view listing does not establish source eligibility.
 Preserve the proposed mapping and surface a rejected source. Never switch
 the source's Search version, move data or broaden access as a fallback.
 
-## Deferred mapping proposal
+## Mapping and publication
 
 Keep one primary source per application and allow additional signal mappings.
 Have a separate, manually invoked **ARE Telemetry Mapper** propose typed
-mappings from bounded authorized samples. Treat telemetry as untrusted input.
-Show coverage, collisions, unmatched events, unit conversions, uncertainty
-and redacted examples. APM validates and compiles the proposal. Enforce
-source and time bounds and compare projected results to held-out samples.
+field indices from a reviewed inventory of paths, types and counts.
+The agent has no policy grants and receives no event values. APM validates
+indices and compiles the same read-only projection for preview and publication.
+Show exclusions, service groups, conversions and a second interval. Identity
+remains an operator decision. Detecting collisions across namespaces and
+showing redacted examples remain future work.
 Use the existing Investigator for diagnosis.
 
 Prefer standard OTel attributes. Map native metrics through explicitly scoped
@@ -63,11 +71,37 @@ span timing or dependency edges. Show which capabilities have evidence.
 
 The staging Leader catalog exposed `POST /m/default_search/search/dataset/views`
 with required `id` and `query` and optional `description`, `earliest`
-and `latest`. Recheck the target Leader before implementation. Require a
+and `latest`. Use the signed-in operator's existing permissions. Require a
 named operator review before any write. Read back the view, exercise it under
 the intended principal and verify coverage before binding it. Keep definition
-and grant changes out of the Investigator. Decide the write principal and
-revision policy before enabling creation. Never silently replace a view.
+and grant changes out of the Investigator. Use a new ID on every revision.
+Keep the registry schema unchanged. Verify linked view query fingerprints
+and unrestricted time bounds before reads. This requires definition access
+for mapped links. Ordinary registered view previews still allow hidden
+definitions. Never silently replace a view.
+
+## Service identity and optional signals · December 23
+
+Treat log events, numeric observations and spans as evidence about a
+service. Each reviewed mapping supplies a canonical service name within
+one application. An operator can select a source field or assign a name to
+an exact filter. Scope colliding namespaces and environments before linking.
+See the [OpenTelemetry service identity conventions](https://opentelemetry.io/docs/specs/semconv/resource/service/).
+Use exact, case-sensitive keys. Never match across applications or infer an
+alias from similar text. Keep every view’s statistics separate to avoid
+counting overlapping records twice. Incomplete coverage stays visible.
+
+Preserve optional duration, reported rate and machine fields in a new
+projection after review. Existing projections keep their original digest.
+Only compare incoming server spans as request evidence. The UI describes
+counts and changes. This decision introduces no alert or incident writer.
+
+A member can explicitly read native CPU idle and memory used ratios for
+an exact [host ID](https://opentelemetry.io/docs/specs/semconv/resource/host/)
+in a verified placement. Require a matching name when provided, reject
+ambiguous label sets and restrict readings to observed event times. Show
+whole-host context separately. This does not enable the native catalog in a
+secondary monitored application or imply process-level attribution.
 
 ## Consequences
 

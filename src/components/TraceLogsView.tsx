@@ -54,6 +54,7 @@ interface Props {
    * height for this to have an effect.
    */
   fillHeight?: boolean;
+  allowTraceLinks?: boolean;
 }
 
 /** Map OTel severity numbers to severity bucket. */
@@ -61,6 +62,7 @@ function bucket(severityNumber: number, severityText: string): 'error' | 'warn' 
   if (severityNumber >= 17) return 'error';
   if (severityNumber >= 13) return 'warn';
   if (severityNumber >= 9) return 'info';
+  if (severityNumber >= 1) return 'debug';
   const txt = (severityText || '').toUpperCase();
   if (txt.includes('ERROR') || txt.includes('FATAL')) return 'error';
   if (txt.includes('WARN')) return 'warn';
@@ -89,6 +91,7 @@ export default function TraceLogsView({
   compact,
   absoluteTimestamps,
   fillHeight,
+  allowTraceLinks = true,
 }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -210,7 +213,7 @@ export default function TraceLogsView({
                   <span className={s.serviceDot} style={{ background: color }} />
                   {l.service}
                 </div>
-                <div className={s.body}>{l.body || '(no body)'}</div>
+                <button type="button" className={s.body} aria-expanded={isExpanded}>{l.body || '(no body)'}</button>
                 {isExpanded && (
                   <div className={s.details}>
                     {l.codeFunction && (
@@ -225,7 +228,7 @@ export default function TraceLogsView({
                     <div className={s.detailsRow}>
                       <span className={s.detailsKey}>trace_id</span>
                       <span className={s.detailsValue}>
-                        {l.traceID ? (
+                        {l.traceID && allowTraceLinks ? (
                           <Link
                             to={`/trace/${l.traceID}`}
                             onClick={(e) => e.stopPropagation()}
@@ -234,7 +237,7 @@ export default function TraceLogsView({
                             {l.traceID}
                           </Link>
                         ) : (
-                          '(none)'
+                          l.traceID || '(none)'
                         )}
                       </span>
                     </div>

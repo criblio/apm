@@ -5,6 +5,7 @@ import { activeId } from '../api/applicationScope';
 import { eventDatasetStore } from '../api/eventDataset';
 import { useSetupInventory } from '../routes/useSetupInventory';
 import Sidebar from './Sidebar';
+import type { SignalLink } from '../api/mappedSignals';
 import ProvisioningBanners from './ProvisioningBanners';
 import { useStore } from '@criblio/app-utils/store';
 import { hasSavedSource, settingsReady } from '../api/appSettings';
@@ -14,6 +15,7 @@ import s from './AppShell.module.css';
 
 export default function AppShell() {
   const dataset = useDataset();
+  const [mapped, setMapped] = useState<SignalLink[]>();
   // Even when telemetry stays on the default, history can live elsewhere.
   // Avoid starting queries against the wrong dataset before KV resolves.
   const ready = useStore(settingsReady);
@@ -41,7 +43,7 @@ export default function AppShell() {
   const checking = firstVisit && !inventory && !problem;
   return (
     <div className={s.shell}>
-      <Sidebar />
+      <Sidebar links={mapped} />
       <main className={s.content}>
         {activeId && <StatusBanner kind="info">Application · <strong>{dataset}</strong>
           {' · '}<a href={installationLink(APPLICATIONS_PATH)} target="_top">Manage applications</a></StatusBanner>}
@@ -51,7 +53,7 @@ export default function AppShell() {
         </StatusBanner> : !applications && <ProvisioningBanners />}
         {error && <StatusBanner kind="error">Could not load storage settings. Showing defaults.
           Reload before recording incident updates.</StatusBanner>}
-        {!checking && (ready || error ? <Outlet key={dataset} /> : <p role="status">Loading APM settings…</p>)}
+        {!checking && (ready || error ? <Outlet key={dataset} context={setMapped} /> : <p role="status">Loading APM settings…</p>)}
       </main>
     </div>
   );

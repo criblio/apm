@@ -44,13 +44,13 @@ function usable(row: Row, problems: Set<string>, window?: { start: number; end: 
     probe: isProbeOperation(String(row.name)), inbound: kind === 'server' || kind === 'consumer' };
 }
 
-export async function previewSource(dataset: string, minutes: 15 | 60, signal: AbortSignal) {
+export async function previewSource(dataset: string, minutes: 15 | 60 | 360 | 1440, signal: AbortSignal, service?: string) {
   const end = Math.floor(Date.now() / 1000);
   const start = end - minutes * 60;
   const window = [String(start), String(end)] as const;
-  const rows = await runQuery(previewSpans(dataset), ...window, previewLimit, signal);
+  const rows = await runQuery(previewSpans(dataset,service), ...window, previewLimit, signal);
   const problems = new Set<string>();
-  if (!rows.length) {
+  if (!rows.length && !service) {
     const activity = await runQuery(previewActivity(dataset), ...window, 1, signal);
     if (activity.length) problems.add('start_time_unix_nano and end_time_unix_nano');
   }

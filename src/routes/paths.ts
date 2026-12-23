@@ -1,3 +1,4 @@
+import type { SignalLink } from '../api/mappedSignals';
 import { scope } from '../api/applicationScope';
 import { apiUrl } from '../api/cribl';
 /**
@@ -20,6 +21,21 @@ export const APPLICATION_PATH = APPLICATIONS_PATH + '/:applicationId/*';
 
 export function applicationPath(id: string) {
   return APPLICATIONS_PATH + '/' + encodeURIComponent(id);
+}
+
+export const MAPPED_PATH = APPLICATIONS_PATH + '/:applicationId/signals/:view/:panel';
+export const logPanels = ['overview', 'services', 'logs', 'errors'] as const;
+export type LogPanel = typeof logPanels[number];
+export function isLogPanel(value: string | undefined): value is LogPanel {
+  return logPanels.some(tab => tab === value);
+}
+
+export function mappedPath(id: string, view: string, panel: LogPanel | 'metrics' | 'traces') {
+  return applicationPath(id) + '/signals/' + encodeURIComponent(view) + '/' + panel;
+}
+
+export function signalPath(id: string, link: SignalLink) {
+  return mappedPath(id, link.view, link.type === 'logs' ? 'overview' : link.type === 'spans' ? 'traces' : 'metrics');
 }
 
 export function investigationPath(sessionId?: string) {

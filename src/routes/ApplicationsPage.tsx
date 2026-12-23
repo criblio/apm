@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Navigate, useMatch, useNavigate, useParams } from 'react-router-dom';
 import { Breadcrumb, Breadcrumbs, Button, defineColumns, PageHeader, Table, TextField, ToggleButtonGroup } from '@capra/core';
 import { useDataset, useDatasetLoadError } from '@criblio/app-utils/dataset';
 import { useStore } from '@criblio/app-utils/store';
@@ -12,13 +12,16 @@ import { hasSavedSource } from '../api/appSettings';
 import { useApplicationRegistry } from '../hooks/useApplicationRegistry';
 import CopyAppLink from '../components/CopyAppLink';
 import { newQueryGeneration } from '../api/queryGeneration';
-import { APPLICATIONS_PATH, applicationPath, CONFIGURATION_PATH, SETUP_PATH, installationLink } from './paths';
+import { APPLICATIONS_PATH, MAPPED_PATH, applicationPath, mappedPath, signalPath, CONFIGURATION_PATH, SETUP_PATH, installationLink } from './paths';
 import { monitoringPath } from '../api/applicationScope';
 import StartOver from './StartOver';
 import { TelemetrySource } from './TelemetrySource';
 import TelemetryPreview from './TelemetryPreview';
 import { useSetupInventory } from './useSetupInventory';
 import s from './ApplicationsPage.module.css';
+import MapTelemetry from './MapTelemetry';
+import { MappedSignals } from './SignalResults';
+import { readSignals, type SignalLink } from '../api/mappedSignals';
 
 type Edit = { current?: Application };
 type Change = ReturnType<typeof registration>;
@@ -137,16 +140,22 @@ function ApplicationPreview({ app }: { app: Application }) {
   const [source, setSource] = useState<Awaited<ReturnType<typeof verifySource>>>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [links, setLinks] = useState<SignalLink[]>([]);
   useEffect(() => {
     const controller = new AbortController();
-    void verifySource(app, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])).then(metadata => {
-      if (!controller.signal.aborted) setSource(metadata);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+    void Promise.all([verifySource(app, signal), app.kind === 'view' ? readSignals(app, signal) : []]).then(([metadata, mapped]) => {
+      if (!controller.signal.aborted) { setLinks(mapped); setSource(metadata); }
     }).catch(e => {
       if (!controller.signal.aborted) setError(e instanceof Error && e.name === 'Error' ? e.message :
         'Could not verify source access. Check Search and retry.');
     });
     return () => controller.abort();
   }, [app, retry]);
+
+  const primaryLink = links.find(link => link.view === app.dataset);
+  if (source && primaryLink) return <Navigate replace to={links.length > 1
+    ? mappedPath(app.id, primaryLink.view, 'services') : signalPath(app.id, primaryLink)} />;
 
   return <section className={s.card} aria-label="Application preview">
     <div className={s.lead}>
@@ -167,18 +176,36 @@ function ApplicationPreview({ app }: { app: Application }) {
 
 function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }) {
   const { registry, setRegistry, failed, refresh } = useApplicationRegistry();
+  const apps = useMemo(() => registry ? applicationList(registry, binding) : [], [registry, binding]);
   const [edit, setEdit] = useState<Edit>();
+  const [mapping, setMapping] = useState<{service?: string}>();
+  const navigate = useNavigate();
+  const mapped = useMatch(MAPPED_PATH);
+  const { '*': extra } = useParams();
   const [notice, setNotice] = useState('');
   useEffect(() => { newQueryGeneration(); }, []);
 
   if (failed) return <div><p role="alert">Could not read the application registry. Check KV access and the saved registry format.</p>
     <Button variant="secondary" onClick={refresh}>Retry registry</Button></div>;
   if (!registry) return <p role="status">Loading applications…</p>;
-  const apps = applicationList(registry, binding);
   const primary = apps[0];
   if (id) {
     const app = apps.find(item => item.id === id);
     if (!app) return <p role="alert">Application unavailable. Check the link or choose another application.</p>;
+    if (mapped || extra === 'signals') {
+      if (app !== primary && (app.dataset === binding.dataset || app.dataset === binding.eventDataset)) {
+        return <p role="alert">This source conflicts with the installed application. Check Configuration.</p>;
+      }
+      return mapping ? <MapTelemetry binding={binding} registry={registry}
+        destination={{ id: app.id, name: app.name, service: mapping.service }}
+        close={() => setMapping(undefined)}
+        saved={(target, link) => {
+          setMapping(undefined);
+          const params = target.id === app.id && mapping.service ? '?' + new URLSearchParams({ service:mapping.service }) : '';
+          navigate(mappedPath(target.id,link.view,'services') + params, { state: { linked: true } });
+        }} />
+        : <MappedSignals app={app} add={service => setMapping({service})} />;
+    }
     if (app === primary) return <Navigate to="/" replace />;
     if (app.monitoring) return <a href={installationLink(monitoringPath(app.id) + '/')} target="_top">Open monitoring for {app.name}</a>;
     if (app.dataset === binding.dataset || app.dataset === binding.eventDataset) {
@@ -187,20 +214,29 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
     return <ApplicationPreview app={app} />;
   }
 
+  if (mapping) return <MapTelemetry binding={binding} registry={registry} close={() => setMapping(undefined)}
+    saved={(app, link) => navigate(signalPath(app.id, link), { state: { linked: true } })} />;
+
   const columns = defineColumns<Application>([
     { id: 'name', label: 'Application', render: (name, app) => <Button size="sm" variant="tertiary"
       onClick={() => { setNotice(''); setEdit({ current: app }); }}>{name}</Button> },
     { id: 'dataset', label: 'Source', render: (dataset, app) => <>{dataset}{app.kind === 'view' ? ' · View' : ''}</> },
     { id: 'kind', label: 'Mode', render: (_, app) => app.id === primary.id ? 'Installed' : app.monitoring ? 'Monitoring' : 'Preview' },
-    { id: 'id', label: 'Actions', render: (_, app) => app.monitoring
+    { id: 'id', label: 'Actions', render: (_, app) => <div className={s.actions}>
+      <Button size="sm" variant="tertiary" aria-label={'Mapped signals for ' + app.name}
+        onClick={() => navigate(applicationPath(app.id) + '/signals')}>Mapped signals</Button>
+      {app.monitoring
       ? <a href={installationLink(monitoringPath(app.id) + '/')} target="_top" aria-label={'Open ' + app.name}>Open</a>
       : <Link to={applicationPath(app.id)}
-      aria-label={'Open ' + app.name}>{app.id === primary.id ? 'Open' : 'Open preview'}</Link> },
+      aria-label={'Open ' + app.name}>{app.id === primary.id ? 'Open' : 'Open preview'}</Link>}</div> },
   ]);
   return <>
     <div className={s.lead}>
       {!edit && <p>Select an application name to edit its settings. Use Open to switch this tab.</p>}
-      {!edit && <Button variant="primary" onClick={() => { setEdit({}); setNotice(''); }}>Add application</Button>}
+      {!edit && <div className={s.actions}>
+        <Button variant="secondary" onClick={() => { setMapping({}); setNotice(''); }}>Map telemetry</Button>
+        <Button variant="primary" onClick={() => { setEdit({}); setNotice(''); }}>Add application</Button>
+      </div>}
     </div>
     {notice && <p role="status">{notice}</p>}
     {edit ? <ApplicationForm registry={registry} binding={binding} current={edit.current}
@@ -224,12 +260,14 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
 
 export default function ApplicationsPage() {
   const { applicationId, '*': extra } = useParams();
+  const mapped = useMatch(MAPPED_PATH);
   const dataset = useDataset();
   const eventDataset = useStore(eventDatasetStore);
+  const binding = useMemo(() => ({ dataset, eventDataset }), [dataset, eventDataset]);
   const loadError = useDatasetLoadError();
   const saved = useStore(hasSavedSource);
   // A legacy CLI installation can have existing searches without settings.
-  const { inventory, problem } = useSetupInventory(!saved && !loadError && !extra, dataset, 0);
+  const { inventory, problem } = useSetupInventory(!saved && !loadError && (!extra || !!mapped || extra === 'signals'), dataset, 0);
   return <>
     <div className={s.header}>
       <PageHeader breadcrumbs={<Breadcrumbs><Breadcrumb>Applications</Breadcrumb></Breadcrumbs>}
@@ -237,11 +275,11 @@ export default function ApplicationsPage() {
     </div>
     <div className={s.grid}>
       {loadError || problem ? <p role="alert">Could not verify the installed application. Check Configuration and reload.</p>
-        : extra ? <p role="alert">This application link is unavailable. Choose another application.</p>
+        : extra && !mapped && extra !== 'signals' ? <p role="alert">This application link is unavailable. Choose another application.</p>
         : !saved && !inventory ? <p role="status">Checking the installed application…</p>
         : inventory?.fresh ? <p>Connect your first application before adding another. <Link to={SETUP_PATH}>Open setup guide</Link></p>
         : <ApplicationDirectory key={JSON.stringify([dataset, eventDataset, applicationId])} id={applicationId}
-          binding={{ dataset, eventDataset }} />}
+          binding={binding} />}
     </div>
   </>;
 }
