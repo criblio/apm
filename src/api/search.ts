@@ -1039,8 +1039,9 @@ export async function searchLogs(
   earliest = '-1h',
   latest = 'now',
   signal?: AbortSignal,
+  view?: string,
 ): Promise<TraceLogEntry[]> {
-  const rows = await runQuery(Q.searchLogs(params), earliest, latest, params.limit ?? 200, signal);
+  const rows = await runQuery(Q.searchLogs(params, view), earliest, latest, params.limit ?? 200, signal);
   return rows.map((r) => ({
     time: toNum(r._time) * 1000,
     traceID: String(r.trace_id ?? ''),
