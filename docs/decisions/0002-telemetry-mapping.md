@@ -1,6 +1,7 @@
 # ADR 0002 · Telemetry mapping and Dataset Views
 
-Proposed December 21, 2026. Read-time transformation deferred December 22, 2026.
+Proposed December 21, 2026. Read-time transformation deferred December 22.
+Feasibility reopened December 23, 2026.
 
 ## Current decision
 
@@ -10,10 +11,13 @@ bounded trace previews. Defer view-backed monitoring, automatic schema
 mapping and the ARE Telemetry Mapper. These capabilities are outside the
 [0.30.0 release gate](../../ROADMAP.md). The existing Investigator is unaffected.
 
-Revisit when the target Leader supports views over the intended telemetry
-sources and equivalent OTel fixtures are available. Run the paired benchmark
-and verify member and schedule access before considering monitoring. The
-proposal below remains available for that review.
+Separate mapping feasibility from publishing a view. The [December 23
+probe](../sessions/2026-12-23-mapping-feasibility.md) demonstrated a
+log projection with the existing APM readers. A program field yielded
+candidates on 9.1% of the events. None exactly matched an instrumented
+service. Start by reviewing attribution and unmatched coverage before
+considering a persistent binding. Verify each source on the target Leader
+and exercise a saved view under the intended identities before monitoring.
 
 ## Context
 
@@ -45,7 +49,7 @@ request. A successful view listing does not establish source eligibility.
 Preserve the proposed mapping and surface a rejected source. Never switch
 the source's Search version, move data or broaden access as a fallback.
 
-## Deferred mapping proposal
+## Mapping proposal under review
 
 Keep one primary source per application and allow additional signal mappings.
 Have a separate, manually invoked **ARE Telemetry Mapper** propose typed

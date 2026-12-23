@@ -56,14 +56,20 @@ and an independent application with OTel data in a direct dataset. Resolve mater
 and outstanding access decisions before tagging. A simulated pass alone
 does not establish live compatibility.
 
-### Deferred · Read-time transformation
+### Under review · Map existing telemetry to applications
 
-Phases 3 and 4 and the mapping-dependent parts of phases 5 and 6 are outside
-the 0.30.0 release gate. Keep browsing and previewing existing views. Pause
-view-backed monitoring, the ARE Telemetry Mapper, custom log and metric
-transformations and mapping revision management. The [staging evidence](docs/sessions/2026-12-22-dataset-views.md#leader-validation)
-and [ADR 0002](docs/decisions/0002-telemetry-mapping.md) describe when to
-revisit this work and how to verify it.
+The [December 23 feasibility test](docs/sessions/2026-12-23-mapping-feasibility.md)
+mapped 230 of 2,520 events into the Logs queries. All seven candidate program
+names required review. First propose a bounded log preview with explicit
+service assignment, infrastructure groups and visible unmatched counts.
+Validate a second interval before accepting a mapping. Treat metrics,
+request measures and traces as separate capabilities with their own tests.
+
+Keep existing views preview-only. Check publication separately for each
+source, including hidden definitions, effective times, schedule access
+and cost. Keep phases 3 and 4 and the mapping-dependent parts of phases 5
+and 6 outside the v0.30.0 gate. [ADR 0002](docs/decisions/0002-telemetry-mapping.md)
+covers the proposed ARE mapper, operator approval and revision boundaries.
 
 ## What has landed
 

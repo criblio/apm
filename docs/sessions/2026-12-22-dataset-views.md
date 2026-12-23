@@ -3,6 +3,9 @@
 December 22, 2026. Untagged 0.23.x. See [ADR 0002](../decisions/0002-telemetry-mapping.md)
 and [independent monitoring](../decisions/0003-application-monitoring.md).
 
+[December 23 follow-up](2026-12-23-mapping-feasibility.md) separates the
+inline mapping test from the question of which inputs a view can use.
+
 ## December 22 scope decision
 
 Defer read-time transformation until the platform supports the required
