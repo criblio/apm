@@ -723,6 +723,8 @@ for (const theme of ['light','dark'] as const) test('combine mapped signals into
   await expect(page.getByText('Metric events · observed',{exact:true})).toBeVisible();
   await expect(page.getByText('Logs · no evidence',{exact:true})).toBeVisible();
   await page.getByRole('link',{name:'All services'}).click();
+  await expect(table.getByRole('row')).toHaveCount(3);
+  expect(jobs).toHaveLength(9);
   await table.getByRole('link',{name:'checkout',exact:true}).press('Enter');
   await expect(page.getByText('Errors on server spans',{exact:true})).toBeVisible();
   await expect(page.getByText('380 ms',{exact:true})).toBeVisible();

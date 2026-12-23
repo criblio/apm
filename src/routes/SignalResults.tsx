@@ -131,7 +131,7 @@ export function MappedSignals({ app, add }: { app: Application; add: (service?:s
       </div>
     </div>
     {location.state?.linked && <p role="status">Linked the verified view to {app.name}.</p>}
-    {panel === 'services' ? <MappedServices id={app.id} active={selected} links={links} add={add} />
+    {panel === 'services' ? <MappedServices key={JSON.stringify([selected.view,focus])} id={app.id} active={selected} links={links} add={add} />
     : selected.type === 'logs'
       ? panel === 'logs' || panel === 'errors'
         ? <LogsPage key={selected.view + '/' + panel} mapped={selected} errorsOnly={panel === 'errors'} />
