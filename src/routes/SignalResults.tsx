@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Button, TextField } from '@capra/core';
 import { runQuery } from '../api/cribl';
-import { searchLogs } from '../api/search';
+import { Link, Navigate, useLocation, useMatch, useNavigate } from 'react-router-dom';
+import { usePanelRead } from '../hooks/usePanelRead';
+import { APPLICATIONS_PATH, MAPPED_PATH, isLogPanel, signalPath } from './paths';
+import MappedLogs from './MappedLogs';
+import LogsPage from './LogsPage';
 import { datasetQuery, groupsQuery, metricTrend, type Signal } from '../api/telemetryMapping';
 import { readSignals, verifyLink, type SignalLink } from '../api/mappedSignals';
 import type { Application } from '../api/applications';
 import LineChart from '../components/LineChart';
 import { entityColor } from '@criblio/app-utils/viz';
-import TraceLogsView from '../components/TraceLogsView';
+import CopyAppLink from '../components/CopyAppLink';
 import TelemetryPreview from './TelemetryPreview';
 import { labels, useMappingTask } from './useMappingTask';
 import s from './ApplicationsPage.module.css';
@@ -56,65 +60,74 @@ function MetricTrend({ link, rows, period }: { link: SignalLink; rows: Rows; per
   </>;
 }
 
-function SignalReader({ link }: { link: SignalLink }) {
+function MetricSamples({ link }: { link: SignalLink }) {
   const { busy, run, status, failed } = useMappingTask();
   const [service, setService] = useState('');
-  const [severity, setSeverity] = useState('1');
-  const [logs, setLogs] = useState<Awaited<ReturnType<typeof searchLogs>>>();
   const [rows, setRows] = useState<Rows>();
-
-  const [window, setWindow] = useState('-1h');
-  const logsMode = link.type === 'logs';
-  const spans = link.type === 'spans';
+  const [period, setPeriod] = useState('-1h');
   function read() {
     void run('Checking view and loading results', async signal => {
       await verifyLink(link, signal);
-      if (logsMode) setLogs(await searchLogs({ service, minSeverity: Number(severity), limit: 100 }, window, 'now', signal, link.view));
-      else if (!spans) setRows(await runQuery(groupsQuery(datasetQuery(link.view), link.type, service), window, 'now', 20, signal));
+      setRows(await runQuery(groupsQuery(datasetQuery(link.view), link.type, service), period, 'now', 20, signal));
     });
   }
   return <>
-    {!spans && <div className={s.fields}>
-      <TextField label="Exact service name" value={service} onChange={v => { setService(v); setRows(undefined); setLogs(undefined); }} disabled={busy} />
-      <label>Period<select value={window} disabled={busy} onChange={e => { setWindow(e.target.value); setRows(undefined); setLogs(undefined); }}>
+    <div className={s.fields}>
+      <TextField label="Exact service name" value={service} onChange={v => { setService(v); setRows(undefined); }} disabled={busy} />
+      <label>Period<select value={period} disabled={busy} onChange={e => { setPeriod(e.target.value); setRows(undefined); }}>
         <option value="-15m">Last 15 minutes</option><option value="-1h">Last hour</option><option value="-6h">Last 6 hours</option>
       </select></label>
-      {logsMode && <label>Severity<select disabled={busy} value={severity} onChange={e => { setSeverity(e.target.value); setLogs(undefined); }}>
-        <option value="1">All levels</option><option value="13">Warning and above</option><option value="17">Error and above</option>
-      </select></label>}
-    </div>}
-    {!spans && <div><Button disabled={busy} variant="primary" onClick={read}>
-      {logsMode ? 'Search mapped logs' : 'Show metric samples'}</Button></div>}
+    </div>
+    <div><Button disabled={busy} variant="primary" onClick={read}>Show metric samples</Button></div>
     {status}
-    {failed && (logs || rows) && <p>Previous results may be stale.</p>}
-    {logs && <TraceLogsView logs={logs} loading={false} title="Mapped logs" subtitle="Up to 100 events, newest first"
-      absoluteTimestamps emptyMessage="No mapped logs match these filters." />}
+    {failed && rows && <p>Previous results may be stale.</p>}
     {rows && <><p>Up to 20 groups. Ranges show observed values. No rates or resets are inferred.</p>
       <SignalGroups rows={rows} type={link.type} />
-      {!!rows.length && !busy && !failed && <MetricTrend link={link} rows={rows} period={window} />}</>}
-    {spans && <TelemetryPreview verifyAccess={signal => verifyLink(link, signal)} dataset={link.view} active={false} registered view />}
+      {!!rows.length && !busy && !failed && <MetricTrend link={link} rows={rows} period={period} />}</>}
   </>;
 }
 
-export function MappedSignals({ app, initial }: { app: Application; initial?: SignalLink[] }) {
-  const [links, setLinks] = useState(initial);
-  const [index, setIndex] = useState(0);
-  const { busy, run, status } = useMappingTask();
-  useEffect(() => {
-    if (!initial) void run('Loading mapped signals', async signal => setLinks(await readSignals(app, signal)));
-  }, [app, initial, run]);
-  const selected = links?.[index];
-  return <>
-    <h2>Mapped signals · {app.name}</h2>
-    {status}
-    {!busy && !links && <Button variant="secondary" onClick={() => void run('Loading mapped signals',
-      async signal => setLinks(await readSignals(app, signal)))}>Retry signal links</Button>}
-    {links?.length === 0 && <p>No signals linked yet. Choose Map telemetry in Manage applications.</p>}
-    {selected && <>
-      <label>Dataset View<select value={index} onChange={e => setIndex(Number(e.target.value))}>
-        {links?.map((link, i) => <option key={link.view} value={i}>{labels[link.type]} · {link.view}</option>)}
-      </select></label>
-      <SignalReader key={selected.view} link={selected} />
-    </>}
-  </>;
+export function MappedSignals({ app }: { app: Application }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const match = useMatch(MAPPED_PATH);
+  const [retry, setRetry] = useState(0);
+  const load = useCallback((signal: AbortSignal) =>
+    readSignals(app, AbortSignal.any([signal, AbortSignal.timeout(10000)])), [app]);
+  const { data: links, error, loading } = usePanelRead(load, retry);
+  if (loading) return <p role="status">Loading mapped signals…</p>;
+  if (error || !links) return <div><p role="alert">{error || 'Signal links unavailable.'}</p>
+    <Button variant="secondary" onClick={() => setRetry(n => n + 1)}>Retry signal links</Button></div>;
+  if (!match && links.length) return <Navigate replace to={signalPath(app.id, links[0])} />;
+  const selected = links.find(link => link.view === match?.params.view);
+  const panel = match?.params.panel;
+  if (!selected || (selected.type === 'logs' ? !isLogPanel(panel)
+      : panel !== (selected.type === 'metrics' ? 'metrics' : 'traces'))) {
+    return <div><p role={match ? 'alert' : 'status'}>{match ? 'This mapped signal is unavailable for this application.'
+      : 'No signals linked yet. Choose Map telemetry in Manage applications.'}</p>
+      <Link to={APPLICATIONS_PATH}>Back to applications</Link></div>;
+  }
+  return <section className={s.workspace} aria-label="Application signals">
+    <div className={s.lead}>
+      <div><h2>{app.name}</h2>{links.length > 1 ?
+        <label>Dataset View<select value={selected.view} onChange={e => {
+          const next = links.find(link => link.view === e.target.value);
+          if (next) navigate(signalPath(app.id, next));
+        }}>{links.map(link => <option key={link.view} value={link.view}>{labels[link.type]} · {link.view}</option>)}</select></label>
+        : <span>{labels[selected.type]} · <code>{selected.view}</code> · On demand</span>}</div>
+      <div className={s.actions}>
+        <CopyAppLink subject="application" path={location.pathname} />
+        <Button variant="secondary" size="sm" onClick={() => navigate(APPLICATIONS_PATH)}>Back to applications</Button>
+      </div>
+    </div>
+    {location.state?.linked && <p role="status">Linked the verified view to {app.name}.</p>}
+    {selected.type === 'logs'
+      ? panel === 'logs' || panel === 'errors'
+        ? <LogsPage key={selected.view + '/' + panel} mapped={selected} errorsOnly={panel === 'errors'} />
+        : <MappedLogs key={selected.view} id={app.id} link={selected} overview={panel === 'overview'} />
+      : <div className={s.mapper} key={selected.view}>
+          {selected.type === 'metrics' ? <MetricSamples link={selected} />
+            : <TelemetryPreview verifyAccess={signal => verifyLink(selected, signal)} dataset={selected.view} active={false} registered view />}
+        </div>}
+  </section>;
 }

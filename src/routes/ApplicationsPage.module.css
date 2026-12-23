@@ -108,3 +108,13 @@
 .samples { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
 .samples :is(th, td) { padding: 6px 8px; border-bottom: 1px solid var(--cds-color-border-subtle); }
 .samples th { color: var(--cds2-color-foreground-default); }
+
+.workspace {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--cds-space-lg);
+}
+.workspace > .lead { border-bottom: 1px solid var(--cds-color-border-subtle); padding-bottom: 14px; }
+.workspace > .lead > div { min-width: 0; }
+.workspace > .lead select { margin-left: 8px; color: inherit; background: var(--cds-color-bg); max-width: 100%; }

@@ -18,13 +18,16 @@ import { useQueryParam, useRangeParam } from '@criblio/app-utils/url-state';
  * Results render through the shared TraceLogsView with the absolute-
  * timestamp mode so each row shows local wall-clock instead of offset.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import TraceLogsView from '../components/TraceLogsView';
 import TimeRangePicker from '../components/TimeRangePicker';
 import StatusBanner from '../components/StatusBanner';
 import { PartialFailureBanner } from '@criblio/app-utils/partial-failure-banner';
 import { listLogServices, searchLogs } from '../api/search';
-import type { TraceLogEntry } from '../api/types';
+import { useDataset } from '@criblio/app-utils/dataset';
+import { TIME_RANGES } from '@criblio/app-utils/time';
+import { verifyLink, type SignalLink } from '../api/mappedSignals';
+import { usePanelRead } from '../hooks/usePanelRead';
 import s from './LogsPage.module.css';
 
 const DEFAULT_RANGE = '-1h';
@@ -43,76 +46,44 @@ const TIER_MIN_SEVERITY: Record<SeverityTier, number | undefined> = {
   error: 17,
 };
 
-export default function LogsPage() {
-  const [range, setRange] = useRangeParam(DEFAULT_RANGE, { legacy: ['lookback'] });
+export default function LogsPage({ mapped, errorsOnly = false }: { mapped?: SignalLink; errorsOnly?: boolean }) {
+  const dataset = useDataset();
+  const [requested, setRange] = useRangeParam(DEFAULT_RANGE, { legacy: ['lookback'] });
+  const range = mapped && !TIME_RANGES.some(item => item.value === requested) ? DEFAULT_RANGE : requested;
   const [service, setService] = useQueryParam('service', '');
   const [severity, setSeverity] = useState<SeverityTier>('any');
   const [bodyQuery, setBodyQuery] = useState('');
   const [limit, setLimit] = useState(DEFAULT_LIMIT);
-  const [services, setServices] = useState<string[]>([]);
-  const [logs, setLogs] = useState<TraceLogEntry[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [serviceCatalogFailure, setServiceCatalogFailure] = useState<string | null>(null);
-  const [serviceCatalogRetry, setServiceCatalogRetry] = useState(0);
-  // A separate "committed" version of the body query — only updates on
-  // submit so users can type freely without triggering a query per keystroke.
+  const [refresh, setRefresh] = useState(0);
+  const [catalogRetry, setCatalogRetry] = useState(0);
+  const [catalogRange, setCatalogRange] = useState<string>();
   const [committedBody, setCommittedBody] = useState('');
 
-  // The service-filter dropdown is secondary — it's only needed when the
-  // user opens it. Defer its catalog query until AFTER the primary log
-  // results have loaded once, so it doesn't contend with the log search
-  // on first paint.
-  const [primaryLoadedOnce, setPrimaryLoadedOnce] = useState(false);
-  useEffect(() => {
-    if (!primaryLoadedOnce) return;
-    let cancelled = false;
-    setServiceCatalogFailure(null);
-    listLogServices(range)
-      .then((svcs) => {
-        if (!cancelled) setServices(svcs);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setServices([]);
-          setServiceCatalogFailure(err instanceof Error ? err.message : String(err));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [primaryLoadedOnce, range, serviceCatalogRetry]);
-
-  const runSearch = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const rows = await searchLogs(
-        {
-          service: service || undefined,
-          minSeverity: TIER_MIN_SEVERITY[severity],
-          bodyContains: committedBody || undefined,
-          limit,
-        },
-        range,
-        'now',
-      );
-      setLogs(rows);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setLogs([]);
-    } finally {
-      setLoading(false);
-      setPrimaryLoadedOnce(true);
-    }
-  }, [service, severity, committedBody, limit, range]);
-
-  // Auto-run on any filter change. The body-text search only triggers
-  // via its committed state (user hits Enter / clicks Apply), so
-  // keystrokes don't spam the backend.
-  useEffect(() => {
-    void runSearch();
-  }, [runSearch]);
+  const readLogs = useCallback(async (signal: AbortSignal) => {
+    if (mapped) await verifyLink(mapped, signal);
+    const rows = await searchLogs({
+      service: service || undefined,
+      minSeverity: errorsOnly ? 17 : TIER_MIN_SEVERITY[severity],
+      bodyContains: committedBody || undefined, limit,
+    }, range, 'now', signal, mapped?.view);
+    if (!signal.aborted) setCatalogRange(range);
+    return rows;
+  }, [mapped, service, errorsOnly, severity, committedBody, limit, range]);
+  const results = usePanelRead(readLogs, refresh);
+  const logs = results.data ?? [];
+  const readServices = useCallback(async (signal: AbortSignal) => {
+    if (mapped) await verifyLink(mapped, signal);
+    return listLogServices(range, signal, mapped?.view);
+  }, [mapped, range]);
+  // Keep service discovery off the initial results path. On denied reads
+  // never start another Search job or substitute the installed source.
+  const catalog = usePanelRead(catalogRange === range ? readServices : null, catalogRetry);
+  const services = catalog.data ?? [];
+  function apply() {
+    const text = bodyQuery.trim();
+    if (text === committedBody) setRefresh(n => n + 1);
+    else setCommittedBody(text);
+  }
 
   const severityButtons: Array<{ id: SeverityTier; label: string }> = useMemo(
     () => [
@@ -126,7 +97,7 @@ export default function LogsPage() {
   );
 
   return (
-    <div className={s.layout}>
+    <div className={mapped ? s.mapped : s.layout}>
       <aside className={s.sidebar}>
         <div className={s.panel}>
           <div className={s.panelHeader}>
@@ -151,7 +122,7 @@ export default function LogsPage() {
             </select>
           </label>
 
-          <div className={s.field}>
+          {!errorsOnly && <div className={s.field}>
             <span className={s.fieldLabel}>Severity</span>
             <div className={s.sevGroup}>
               {severityButtons.map((b) => (
@@ -165,7 +136,7 @@ export default function LogsPage() {
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
 
           <label className={s.field}>
             <span className={s.fieldLabel}>Body contains</span>
@@ -176,7 +147,7 @@ export default function LogsPage() {
               value={bodyQuery}
               onChange={(e) => setBodyQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') setCommittedBody(bodyQuery.trim());
+                if (e.key === 'Enter') apply();
               }}
             />
           </label>
@@ -199,7 +170,7 @@ export default function LogsPage() {
                 setLimit(
                   Math.max(
                     1,
-                    Math.min(1000, Number(e.target.value) || DEFAULT_LIMIT),
+                    Math.min(1000, Math.floor(Number(e.target.value)) || DEFAULT_LIMIT),
                   ),
                 )
               }
@@ -209,47 +180,45 @@ export default function LogsPage() {
           <button
             type="button"
             className={s.applyBtn}
-            onClick={() => {
-              setCommittedBody(bodyQuery.trim());
-              void runSearch();
-            }}
+            onClick={apply}
           >
             Apply
           </button>
         </div>
       </aside>
 
-      <main className={s.results}>
+      <section className={s.results}>
         <div className={s.hero}>
           <div>
-            <h1 className={s.heroTitle}>Logs</h1>
+            <h1 className={s.heroTitle}>{errorsOnly ? 'Error logs' : 'Logs'}</h1>
             <div className={s.heroSubtitle}>
-              Standalone log search across all services in the{' '}
-              <code>otel</code> dataset.
+              {errorsOnly ? 'Error and fatal events' : 'Log events'} from <code>{mapped?.view ?? dataset}</code> · newest first
             </div>
           </div>
         </div>
 
-        {error && <StatusBanner kind="error">{error}</StatusBanner>}
+        {results.error && <StatusBanner kind="error">{results.error} {results.data && 'Previous results may be stale.'}</StatusBanner>}
         <PartialFailureBanner
-          failures={serviceCatalogFailure ? { 'Log service catalog': serviceCatalogFailure } : {}}
-          onRetry={() => setServiceCatalogRetry((value) => value + 1)}
+          failures={catalog.error ? { 'Log service catalog': catalog.error } : {}}
+          onRetry={() => setCatalogRetry((value) => value + 1)}
         />
 
-        <TraceLogsView
+        {(!results.error || results.data) && <TraceLogsView
           logs={logs}
-          loading={loading}
+          loading={results.loading && !results.data}
           title="Results"
           subtitle={
-            loading
+            results.loading
               ? 'Searching…'
               : `${logs.length.toLocaleString()} entr${logs.length === 1 ? 'y' : 'ies'} — newest first`
           }
           absoluteTimestamps
-          fillHeight
+          fillHeight={!mapped}
+          compact={!!mapped}
+          allowTraceLinks={!mapped}
           emptyMessage="No logs match these filters."
-        />
-      </main>
+        />}
+      </section>
     </div>
   );
 }

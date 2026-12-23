@@ -35,7 +35,7 @@ export default function ApplicationSwitcher({ selected }: { selected?: string })
       <path d="m4 8 8-4 8 4-8 4zM4 12l8 4 8-4M4 16l8 4 8-4" />
     </svg>}
     rightElement={<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden><path d="m2 4 4 4 4-4" fill="none" stroke="currentColor" /></svg>}
-    isActive={!!selected || pathname === APPLICATIONS_PATH}
+    isActive={pathname === APPLICATIONS_PATH || (!!selected && !pathname.includes('/signals/'))}
   />}>
     <Menu.Item label="Manage applications" onClick={() => openPath(APPLICATIONS_PATH)} />
     {activeId && <Menu.Item label="Installed application" onClick={() => openPath('/')} />}

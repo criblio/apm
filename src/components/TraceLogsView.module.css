@@ -164,6 +164,12 @@
 }
 
 .body {
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
   color: var(--cds-color-fg);
   overflow: hidden;
   text-overflow: ellipsis;

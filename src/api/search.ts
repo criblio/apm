@@ -1058,8 +1058,8 @@ export async function searchLogs(
 }
 
 /** List distinct services that have emitted logs. */
-export async function listLogServices(earliest = '-1h'): Promise<string[]> {
-  const rows = await runQuery(Q.logServices(), earliest, 'now', 500);
+export async function listLogServices(earliest = '-1h', signal?: AbortSignal, view?: string): Promise<string[]> {
+  const rows = await runQuery(Q.logServices(view), earliest, 'now', 500, signal);
   return rows.map((r) => String(r.svc ?? '')).filter(Boolean);
 }
 

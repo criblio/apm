@@ -222,7 +222,14 @@ the result in two windows before offering **Review link** and **Confirm
 link**. Choose an existing application or create a preview application.
 The link is shared in APM. Sharing the private view is separate.
 
-Choose **Mapped signals** beside the application for on-demand reads.
+Open a mapped log application from **Applications**, or choose **Mapped
+signals** beside an existing application and select its log view. **Overview**
+shows log volume, warnings and errors for the selected range. In **Services**,
+choose a service name to see its logs or an error count to see only its errors
+and fatal events. **Logs** and **Errors** support service and text filters.
+These pages query the view on demand. Log counts include background activity
+and cannot establish a request failure rate.
+
 Linked views require permission to read their definitions. Native Metrics
 Datasets still use PromQL. Links leave existing dashboards, sources, alerts
 and history intact. See [limits and recovery](docs/sessions/2026-12-23-map-telemetry.md).

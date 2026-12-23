@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react';
 import { useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { VerticalNavigation } from '@capra/core';
 import ApplicationSwitcher from './ApplicationSwitcher';
-import { APPLICATION_PATH, CONFIGURATION_PATH } from '../routes/paths';
+import { APPLICATION_PATH, CONFIGURATION_PATH, MAPPED_PATH, isLogPanel, mappedPath } from '../routes/paths';
 
 interface NavItem {
   label: string;
@@ -192,7 +192,21 @@ export default function Sidebar() {
   // Preview applications have no installed monitors or diagnostic sessions.
   // Do not offer links that implicitly return to the installed application's data.
   const scoped = useMatch(APPLICATION_PATH);
-  const allItems = scoped ? [] : sections.flat();
+  const mapped = useMatch(MAPPED_PATH);
+  const allItems = scoped ? sections.flat().flatMap(item => {
+    const { applicationId, panel, view } = mapped?.params ?? {};
+    if (!applicationId || !view) return [];
+    const page = item.to === '/' ? 'overview' : item.to.slice(1);
+    if ((isLogPanel(panel) && isLogPanel(page)) ||
+        ((page === 'metrics' || page === 'traces') && page === panel)) {
+      return [{ ...item, to: mappedPath(applicationId, view, page), exact: true }];
+    }
+    return [];
+  }) : sections.flat();
+  function open(item: NavItem) {
+    const range = new URLSearchParams(location.search).get('range');
+    navigate(item.to + (mapped && range ? '?' + new URLSearchParams({ range }) : ''));
+  }
   return (
     <VerticalNavigation collapsed={collapsed} onCollapseChange={setCollapsed}>
       <VerticalNavigation.ItemList>
@@ -203,7 +217,7 @@ export default function Sidebar() {
             label={item.label}
             icon={item.icon}
             isActive={pathMatches(location.pathname, item)}
-            onClick={() => navigate(item.to)}
+            onClick={() => open(item)}
           />
         ))}
       </VerticalNavigation.ItemList>

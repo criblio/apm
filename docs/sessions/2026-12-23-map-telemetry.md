@@ -1,6 +1,6 @@
 # Map telemetry to an application
 
-December 23, 2026 · 0.24.1 candidate · [ADR 0002](../decisions/0002-telemetry-mapping.md)
+December 23, 2026 · 0.24.2 candidate · [ADR 0002](../decisions/0002-telemetry-mapping.md)
 · [Leader tests](2026-12-23-mapping-feasibility.md)
 
 ## Operator walkthrough
@@ -45,13 +45,32 @@ December 23, 2026 · 0.24.1 candidate · [ADR 0002](../decisions/0002-telemetry-
    query fingerprint and unrestricted time bounds. Ordinary pre-existing
    view previews remain available to readers with hidden definitions.
 7. Open **Mapped signals** in the application directory. A standalone
-   preview also opens its own mapped signals directly. Logs use the regular
-   log reader and severity filter. Numeric event samples use a single unit,
+   preview opens its linked view directly. With multiple links, select the
+   Dataset View in the header. Numeric event samples use a single unit,
    multiplier and gauge or cumulative counter type per view. Inspect a
    service's one-minute min/max ranges. Spans use real IDs, nanosecond
    times, OTel kind and status codes and optional parent IDs. Check a trace
    with the existing preview. No rates, RED metrics or topology are inferred
    from logs or metric events.
+
+## Browsing an existing log mapping
+
+Open the application again after upgrading. Existing log links open the
+[log overview](screenshots/2026-12-23-map-telemetry/log-overview.png)
+without recreating the Dataset View. The sidebar changes with the signal.
+
+- **Overview** counts events across the selected range, charts volume and
+  lists up to eight services ranked by errors. Warnings use OpenTelemetry
+  severity 13–16. Errors include fatal events at severity 17 and above.
+- **Services** lists up to 500 services and flags a truncated list. Filter
+  by name. Choose the name to inspect logs or the error count to inspect
+  errors for that service. Both links keep the selected time range.
+- **Logs** shows the newest 200 records by default. Filter by service,
+  severity or message text and choose up to 1,000 records. **Errors** keeps
+  the error threshold in place when applying filters.
+- Every panel checks the registered view before querying it. A hidden,
+  changed or inaccessible view stops new reads. A failed refresh marks prior
+  results as stale. No link opens the installed application's traces.
 
 ## Safety and recovery
 
@@ -74,7 +93,7 @@ or sharing of Search views. Closing after creation keeps the view.
 
 ## Verification and scope
 
-Run `npm run verify`, package and inspect 0.24.1, and run
+Run `npm run verify`, package and inspect 0.24.2, and run
 `npx playwright test --config playwright.local.config.ts tests/local/applications.spec.ts tests/local/server-investigator.spec.ts`.
 The browser fixtures cover both themes, existing and new applications,
 operator-selected service identity, lost receipts, changed counts,
@@ -83,7 +102,11 @@ failed publication. The [review screen](screenshots/2026-12-23-map-telemetry/map
 uses synthetic data.
 
 The compiled log preview on the fixed staging sample returned the same
-230 attributed events and one error. Synthetic Search fixtures exercised
+230 attributed events and one error. The timeline and service queries
+each counted the same 230 events and one error across seven services.
+Browser fixtures exercise both entry points, keyboard navigation, service
+drilldowns, reloads and failures without cross-application reads.
+Synthetic Search fixtures exercised
 text severity, metric scaling (21 to 0.21), a failed span and per-service
 grouping. The verified real log view and the federated control do not prove
 support for every generated view or reader. Mapped reads are on demand.

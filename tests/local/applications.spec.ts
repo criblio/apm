@@ -437,7 +437,7 @@ async function mappingFixture(page: Page) {
   const requests: string[] = [];
   const now = Math.floor(1790000012 / 60) * 60 - 240;
   const saved = new Map<string, unknown>();
-  const state = { mismatch: false, denied: false, hidden: false, message: '', saved, requests, ...setupState };
+  const state = { empty: false, mismatch: false, denied: false, hidden: false, message: '', saved, requests, ...setupState };
   let view: Record<string, string> | undefined;
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
@@ -478,7 +478,14 @@ async function mappingFixture(page: Page) {
       const fromView = query.startsWith('dataset="mapped_logs"');
       const narrow = state.jobs.filter(q => q === query).length % 2 === 0;
       const first = now - (narrow ? 150 : 500);
-      const rows = query.includes('limit 200') ? [{ appname:'checkout', message:'sensitive sample', level:'warn', password:'unsafe',
+      const rows = state.empty ? []
+        : query.includes('summarize events=count()') && query.includes('by bucket=bin') ?
+          Array.from({length:30},(_,i) => ({bucket:now-(30-i)*60,events:35+i,errors:i===21 ? 3 : 0,warnings:i%4}))
+        : query.includes('summarize events=count()') ? [
+          {svc:'checkout',events:1080,errors:3,warnings:26,last_seen:now-64},
+          {svc:'orders',events:405,errors:0,warnings:17,last_seen:now-72}]
+        : fromView && query.includes('summarize by svc') ? [{svc:'checkout'},{svc:'orders'}]
+        : !fromView && query.includes('limit 200') ? [{ appname:'checkout', message:'sensitive sample', level:'warn', password:'unsafe',
           metric_name:'cpu', value:21, trace_id:'a'.repeat(32), span_id:'b'.repeat(16), start_ns:1, end_ns:2, name:'call', kind:2, status_code:0 }]
         : query.includes('summarize total') ? [{ total: 41, scoped:38 }]
         : query.includes('summarize mapped') ? [{ mapped:narrow?10:30, valid_rows:narrow?10:30,
@@ -487,7 +494,9 @@ async function mappingFixture(page: Page) {
         : query.includes('by bucket=bin') ? [{bucket:now-120,low:1,high:2},{bucket:now-60,low:2,high:3}]
         : query.includes('summarize samples') ? [{ svc:'checkout', samples:30, errors:1,
             name:'call', metric_name:'cpu', metric_kind:'gauge', metric_unit:'1', low:0, high:0.2 }]
-        : [{ _time:now-30, service_name:'checkout', body:'Verified log result', severity_number:17, severity_text:'error' }];
+        : [{ _time:now-30, service_name:'checkout', body:'Verified log result',
+          ...(query.includes('severity_number >= 17') ? {severity_number:17, severity_text:'3'}
+            : {severity_number:5, severity_text:'7'}) }];
       return route.fulfill({ body: [{isFinished:true},...rows].map(r=>JSON.stringify(r)).join('\n')+'\n' });
     }
     return route.fallback();
@@ -532,7 +541,8 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByText(/Members need access/)).toBeVisible();
     expect(state.saved.size).toBe(0);
     await button('Confirm link').click();
-    await expect(button('Search mapped logs')).toBeVisible();
+    await expect(page.getByRole('heading', { name:'Log overview' })).toBeVisible();
+    await expect(page.getByRole('table',{name:'Log events by service'})).toContainText('checkout');
     expect(state.saved.size).toBe(1);
     expect(JSON.stringify([...state.saved.values()])).not.toMatch(/message|sensitive sample|checkout/);
     await button('Back to applications').click();
@@ -542,19 +552,65 @@ for (const theme of ['light', 'dark'] as const) {
     } else {
       await page.getByRole('link',{name:'Open Log preview'}).click();
     }
-    await page.getByLabel('Exact service name').fill('checkout');
-    await button('Search mapped logs').click();
+    const nav = page.getByRole('navigation');
+    const navItem = (name:string) => nav.getByRole('button', {name,exact:true});
+    const table = page.getByRole('table',{name:'Log events by service'});
+    await expect(table).toContainText('checkout');
+    await expect(page.getByText('1,485',{exact:true})).toBeVisible();
+    for (const item of ['Overview','Services','Logs','Errors']) await expect(navItem(item)).toBeVisible();
+    for (const item of ['Service Map','Traces','Alerts','Investigate','Configuration']) await expect(navItem(item)).toHaveCount(0);
+    if (process.env.APM_GUIDE_SHOTS) await page.screenshot({path:process.env.APM_GUIDE_SHOTS + '/log-overview-'+theme+'.png',fullPage:true});
+    const sessionStart = state.jobs.length;
+    await navItem('Services').press('Enter');
+    await page.getByLabel('Filter services').fill('check');
+    await expect(table).not.toContainText('orders');
+    await table.getByRole('link', {name:'Open error logs for checkout'}).click();
+    await expect(page.getByRole('heading',{name:'Error logs'})).toBeVisible();
     await expect(page.getByText('Verified log result')).toBeVisible();
-    expect(state.jobs.at(-1)).toContain('dataset="mapped_logs"');
-    expect(state.jobs.at(-1)).toContain('=="checkout"');
+    expect(state.jobs.some(q => q.includes('=="checkout"') && q.includes('severity_number >= 17'))).toBe(true);
+    await navItem('Logs').click();
+    await expect(page.getByText('Verified log result')).toBeVisible();
+    await expect(page.getByText('DEBUG',{exact:true})).toBeVisible();
+    const message = page.getByRole('button',{name:'Verified log result'});
+    await message.press('Enter');
+    await expect(message).toHaveAttribute('aria-expanded','true');
+    await expect(page.getByRole('option',{name:'orders'})).toBeAttached();
+    const filtersStart = state.jobs.length;
+    await page.getByRole('combobox',{name:'Service',exact:true}).selectOption('checkout');
+    await page.getByPlaceholder('free-text substring').fill('declined');
+    await button('Apply').click();
+    await expect.poll(() => state.jobs.some(q => q.includes('=="checkout"') && q.includes('contains "declined"'))).toBe(true);
+    await expect(page.getByText('Verified log result')).toBeVisible();
+    expect(state.jobs.slice(filtersStart).some(q => q.includes('summarize by svc'))).toBe(false);
+    await navItem('Errors').click();
+    await expect(page.getByText('Verified log result')).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('heading',{name:'Error logs'})).toBeVisible();
+    await expect(page.getByText('Verified log result')).toBeVisible();
+    await navItem('Overview').click();
+    await expect(table).toBeVisible();
+    await expect(button('Refresh')).toBeEnabled();
+    expect(state.jobs.slice(sessionStart).every(q=>q.startsWith('dataset="mapped_logs"'))).toBe(true);
     const count = state.jobs.length;
     state.hidden = true;
-    await button('Search mapped logs').click();
-    await expect(page.getByText(/definition is hidden/)).toBeVisible();
+    await button('Refresh').click();
+    await expect(page.getByText(/definition is hidden/).first()).toBeVisible();
+    await expect(table).toContainText('checkout');
+    await expect(page.getByText(/may be stale/).first()).toBeVisible();
     state.denied = true;
-    await button('Search mapped logs').click();
-    await expect(page.getByText(/Access denied/)).toBeVisible();
+    await button('Refresh').click();
+    await expect(page.getByText(/Access denied/).first()).toBeVisible();
     expect(state.jobs.length).toBe(count);
+    state.denied = state.hidden = false;
+    state.empty = true;
+    await button('Refresh').click();
+    await expect(page.getByText(/No log events returned/)).toBeVisible();
+    await expect(table).toHaveCount(0);
+    const current = new URL(page.url());
+    const before = state.jobs.length;
+    await page.goto(current.pathname.replace('/mapped_logs/', '/warehouse/'));
+    await expect(page.getByRole('alert')).toContainText('unavailable');
+    expect(state.jobs.length).toBe(before);
     expect(state.unexpected).toEqual([]);
     if (theme === 'dark') expect(state.message).toBe('');
   });

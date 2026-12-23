@@ -2141,12 +2141,12 @@ export function searchLogs(params: SearchLogsParams, view?: string): string {
  * All distinct services that have emitted logs. Smaller than the span
  * services list because not every service logs structured events.
  */
-export function logServices(): string {
-  return `${datasetClause()}
+export function logServices(view?: string): string {
+  return `${datasetClause(view === undefined ? undefined : kqlDatasetId(view))}
     | where isnotnull(body) and isnotnull(severity_number)
     | extend svc=tostring(resource.attributes['service.name'])
     | summarize by svc
-    | sort by svc asc`;
+    | sort by svc asc${view === undefined ? '' : ' | limit 500'}`;
 }
 
 /**

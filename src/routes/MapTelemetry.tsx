@@ -15,7 +15,7 @@ import s from './ApplicationsPage.module.css';
 
 type Props = {
   binding: Binding; registry: Registry; close: () => void;
-  saved: (next: Registry, app: LinkReview['app']) => void;
+  saved: (app: LinkReview['app'], link: SignalLink) => void;
 };
 
 function MappingFields({ profile, plan, update }: {
@@ -205,7 +205,10 @@ export default function MapTelemetry({ binding, registry, saved, close }: Props)
             Members need access to the view definition in Search. This enables on-demand reads only. Existing links, history and alerts stay in place.</p>
           <div className={s.actions}><Button variant="secondary" onClick={back} disabled={busy}>Change destination</Button>
             <Button variant="primary" disabled={busy} onClick={() => void run('Saving link',
-              async signal => saved(await attachSignal(review, signal), review.app))}>Confirm link</Button></div>
+              async signal => {
+                await attachSignal(review, signal);
+                saved(review.app, review.link);
+              })}>Confirm link</Button></div>
         </>}
       </>}
     </fieldset>
