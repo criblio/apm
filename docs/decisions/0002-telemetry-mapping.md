@@ -1,14 +1,16 @@
 # ADR 0002 · Telemetry mapping and Dataset Views
 
 Proposed December 21, 2026. Read-time transformation deferred December 22.
-Feasibility reopened December 23, 2026.
+Accepted for on-demand mapping December 23, 2026.
 
 ## Current decision
 
 Monitor direct OTel datasets under [ADR 0003](0003-application-monitoring.md).
 Keep existing Dataset Views available for browsing, coverage checks and
-bounded trace previews. Defer view-backed monitoring, automatic schema
-mapping and the ARE Telemetry Mapper. These capabilities are outside the
+bounded trace previews. Allow a [manually reviewed mapping](../sessions/2026-12-23-map-telemetry.md)
+to a new private view. Link it to an existing application or register a
+new preview. Keep all mapped reads explicit. View-backed monitoring and
+the mapping pilot remain outside the
 [0.30.0 release gate](../../ROADMAP.md). The existing Investigator is unaffected.
 
 Separate mapping feasibility from publishing a view. The [December 23
@@ -32,7 +34,7 @@ Views cannot read native Metrics Datasets or
 other views. View definitions exclude joins, unions, macros and indirect
 references. Results omit `_raw`. Retain `_time` and test effective ranges.
 
-## Compatibility checks when work resumes
+## Compatibility checks
 
 Use the view ID in the same quoted dataset selector as a direct source.
 Evaluate operators in the consuming query separately from the restrictions
@@ -49,14 +51,16 @@ request. A successful view listing does not establish source eligibility.
 Preserve the proposed mapping and surface a rejected source. Never switch
 the source's Search version, move data or broaden access as a fallback.
 
-## Mapping proposal under review
+## Mapping and publication
 
 Keep one primary source per application and allow additional signal mappings.
 Have a separate, manually invoked **ARE Telemetry Mapper** propose typed
-mappings from bounded authorized samples. Treat telemetry as untrusted input.
-Show coverage, collisions, unmatched events, unit conversions, uncertainty
-and redacted examples. APM validates and compiles the proposal. Enforce
-source and time bounds and compare projected results to held-out samples.
+field indices from a reviewed inventory of paths, types and counts.
+The agent has no policy grants and receives no event values. APM validates
+indices and compiles the same read-only projection for preview and publication.
+Show exclusions, service groups, conversions and a second interval. Identity
+remains an operator decision. Detecting collisions across namespaces and
+showing redacted examples remain future work.
 Use the existing Investigator for diagnosis.
 
 Prefer standard OTel attributes. Map native metrics through explicitly scoped
@@ -67,11 +71,14 @@ span timing or dependency edges. Show which capabilities have evidence.
 
 The staging Leader catalog exposed `POST /m/default_search/search/dataset/views`
 with required `id` and `query` and optional `description`, `earliest`
-and `latest`. Recheck the target Leader before implementation. Require a
+and `latest`. Use the signed-in operator's existing permissions. Require a
 named operator review before any write. Read back the view, exercise it under
 the intended principal and verify coverage before binding it. Keep definition
-and grant changes out of the Investigator. Decide the write principal and
-revision policy before enabling creation. Never silently replace a view.
+and grant changes out of the Investigator. Use a new ID on every revision.
+Keep the registry schema unchanged. Verify linked view query fingerprints
+and unrestricted time bounds before reads. This requires definition access
+for mapped links. Ordinary registered view previews still allow hidden
+definitions. Never silently replace a view.
 
 ## Consequences
 

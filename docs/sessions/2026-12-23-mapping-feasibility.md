@@ -32,16 +32,22 @@ The two engine inputs in this test differ. The shared logs source omits
 `searchVersion` and the OTel source reports `v1`. A federated S3 dataset
 reports `v2`. All eight visible federated Lake datasets report `v1`.
 
-We checked the current Leader's API schema and source inventory. This
-review has not established that this build accepts either engine source.
-A successful listing or inline query does not answer that question.
-Repeat with separate private, time-limited test views for the two engine
-sources and the federated v2 control. Check distinct unused IDs in both
-collections, operator access, exact readback and overlapping time windows.
-Compare the transformed log fields and counts with the direct query. For
-the OTel source compare actual span coverage. Confirm the temporary
-definitions are unchanged before approved cleanup. Leave grants, source
-versions, APM settings and schedules untouched.
+On this Leader we created private test views for the fixed 16:35–16:39
+UTC interval after checking both ID namespaces. We verified exact
+definitions before cleanup. All test IDs are absent. No source version,
+grant, APM binding or schedule changed.
+
+| Source | Publication and reads |
+|---|---|
+| Engine, shared logs, version omitted | Accepted. The APM log projection returned 230 mapped rows, seven service candidates, 30 hits for one candidate and one error. |
+| Engine, instrumented OTel, explicit v1 | HTTP 400. Search rejected the dataset as a Lakehouse input. Confirmed absent. |
+| Federated S3 v2 | Accepted. The projection matched direct aggregates for 14,607 events and 6,928 in the second half. |
+
+One direct read in the shorter log interval returned 103 rows and no
+errors while the view returned 111 and one. Three repeat direct reads
+agreed with the view. The cause is unknown. The [operator workflow](2026-12-23-map-telemetry.md)
+requires both intervals to agree before linking and offers a read-only
+recheck. The comparison establishes aggregate agreement only.
 
 ## Does the mapping work on real logs?
 

@@ -56,6 +56,8 @@ Accept the view ID even when Search withholds the underlying query. Use
 only the selected source for bounded previews and group service samples by
 namespace and name inside that selection. No new access grants are needed
 for this pilot. A user without permission to read a view receives an error.
+[ADR 0002](0002-telemetry-mapping.md) adds definition checks for links
+published through Map telemetry and separate per-application signal keys.
 
 ## Application changes on 0.23.1
 

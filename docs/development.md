@@ -62,8 +62,10 @@ Build the app, then run `npx playwright test --config playwright.local.config.ts
 The fixtures supply the shell base for nested links, record all writes and
 reject unexpected traffic. For host verification, use a trusted workspace.
 Review and cancel a registration to test the editor without changing KV.
-Use synthetic data for screenshots. View-backed monitoring and the
-[ARE mapper](decisions/0002-telemetry-mapping.md) require separate validation.
+Use synthetic data for screenshots. Follow the [mapper checks](sessions/2026-12-23-map-telemetry.md)
+and [ADR 0002](decisions/0002-telemetry-mapping.md). Run the ordinary application
+tests without an agent or live view. Reserve real publication for approved
+temporary IDs. View-backed monitoring remains out of scope.
 
 ### Benchmark a Dataset View
 

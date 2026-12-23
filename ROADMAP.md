@@ -56,20 +56,22 @@ and an independent application with OTel data in a direct dataset. Resolve mater
 and outstanding access decisions before tagging. A simulated pass alone
 does not establish live compatibility.
 
-### Under review · Map existing telemetry to applications
+### On-demand pilot · Map existing telemetry to applications
 
-The [December 23 feasibility test](docs/sessions/2026-12-23-mapping-feasibility.md)
-mapped 230 of 2,520 events into the Logs queries. All seven candidate program
-names required review. First propose a bounded log preview with explicit
-service assignment, infrastructure groups and visible unmatched counts.
-Validate a second interval before accepting a mapping. Treat metrics,
-request measures and traces as separate capabilities with their own tests.
+The [mapping workflow](docs/sessions/2026-12-23-map-telemetry.md) supports
+manually reviewed fields, optional ARE suggestions, two-window checks,
+new private views and explicit signal links. Keep monitored sources
+unchanged. In the [December 23 test](docs/sessions/2026-12-23-mapping-feasibility.md)
+the engine log view worked and the v1 OTel dataset was rejected. Only 230
+of 2,520 events had program candidates. None identified an instrumented
+service by name alone.
 
-Keep existing views preview-only. Check publication separately for each
-source, including hidden definitions, effective times, schedule access
-and cost. Keep phases 3 and 4 and the mapping-dependent parts of phases 5
-and 6 outside the v0.30.0 gate. [ADR 0002](docs/decisions/0002-telemetry-mapping.md)
-covers the proposed ARE mapper, operator approval and revision boundaries.
+Next validate real metric and span views on compatible sources, surface
+unassigned infrastructure and namespace collisions, and add revision,
+unlink and recovery controls. Test hidden definitions, restricted readers,
+schedule identities, time bounds and cost before scheduled reads. Keep
+phases 3 and 4 and the mapping-dependent parts of phases 5 and 6 outside
+the v0.30.0 gate. See [ADR 0002](docs/decisions/0002-telemetry-mapping.md).
 
 ## What has landed
 
