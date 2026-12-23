@@ -51,7 +51,8 @@ function ViewResult({ result }: { result: Measurement }) {
 
 // Remount on a source change. A previous sample must never become the
 // evidence for another dataset or link into the wrong active workspace.
-export default function TelemetryPreview({ dataset, active, registered = false, view = false }: {
+export default function TelemetryPreview({ dataset, active, registered = false, view = false, verifyAccess }: {
+  verifyAccess?: (signal: AbortSignal) => Promise<unknown>;
   dataset: string; active: boolean; registered?: boolean; view?: boolean;
 }) {
   const [started] = useState(() => Date.now());
@@ -73,6 +74,7 @@ export default function TelemetryPreview({ dataset, active, registered = false, 
     setPending(action === 'trace' ? 'Loading the sample trace…'
       : action === 'coverage' ? 'Checking view timestamps and span fields…' : 'Checking recent spans…');
     try {
+      if (verifyAccess) await verifyAccess(AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]));
       if (action === 'coverage') {
         const end = Math.floor(Date.now() / 60_000) * 60 - 120;
         const result = await measureView(dataset, { start: end - 600, end }, (query, range) => {

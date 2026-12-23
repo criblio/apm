@@ -217,3 +217,12 @@
   color: var(--cds-color-fg-muted);
   font-size: var(--cds-font-size-sm);
 }
+
+/* Leave room for the message in narrow investigation and mapping panels. */
+.wrap { container-type: inline-size; }
+@container (max-width: 590px) {
+  .filterBar, .header { flex-wrap: wrap; }
+  .row { grid-template-columns: auto auto minmax(0, 1fr); gap: var(--cds-space-sm); }
+  .body, .details { grid-column: 1 / -1; }
+  .detailsRow { grid-template-columns: 1fr; }
+}

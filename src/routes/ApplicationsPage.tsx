@@ -19,6 +19,9 @@ import { TelemetrySource } from './TelemetrySource';
 import TelemetryPreview from './TelemetryPreview';
 import { useSetupInventory } from './useSetupInventory';
 import s from './ApplicationsPage.module.css';
+import MapTelemetry from './MapTelemetry';
+import { MappedSignals } from './SignalResults';
+import { readSignals, type SignalLink } from '../api/mappedSignals';
 
 type Edit = { current?: Application };
 type Change = ReturnType<typeof registration>;
@@ -137,16 +140,23 @@ function ApplicationPreview({ app }: { app: Application }) {
   const [source, setSource] = useState<Awaited<ReturnType<typeof verifySource>>>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [links, setLinks] = useState<SignalLink[]>([]);
   useEffect(() => {
     const controller = new AbortController();
-    void verifySource(app, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])).then(metadata => {
-      if (!controller.signal.aborted) setSource(metadata);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+    void Promise.all([verifySource(app, signal), app.kind === 'view' ? readSignals(app, signal) : []]).then(([metadata, mapped]) => {
+      if (!controller.signal.aborted) { setLinks(mapped); setSource(metadata); }
     }).catch(e => {
       if (!controller.signal.aborted) setError(e instanceof Error && e.name === 'Error' ? e.message :
         'Could not verify source access. Check Search and retry.');
     });
     return () => controller.abort();
   }, [app, retry]);
+
+  if (source && links.some(link => link.view === app.dataset)) return <section className={s.mapper} aria-label="Application preview">
+    <div className={s.lead}><strong>Preview only</strong><CopyAppLink subject="application" path={applicationPath(app.id)} /></div>
+    <MappedSignals app={app} initial={links} />
+  </section>;
 
   return <section className={s.card} aria-label="Application preview">
     <div className={s.lead}>
@@ -168,6 +178,8 @@ function ApplicationPreview({ app }: { app: Application }) {
 function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }) {
   const { registry, setRegistry, failed, refresh } = useApplicationRegistry();
   const [edit, setEdit] = useState<Edit>();
+  const [mapping, setMapping] = useState(false);
+  const [signals, setSignals] = useState<Application>();
   const [notice, setNotice] = useState('');
   useEffect(() => { newQueryGeneration(); }, []);
 
@@ -187,20 +199,36 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
     return <ApplicationPreview app={app} />;
   }
 
+  if (mapping) return <MapTelemetry binding={binding} registry={registry} close={() => setMapping(false)}
+    saved={(next, app) => {
+      setRegistry(next); setMapping(false); setSignals(app); setNotice('Linked the verified view to ' + app.name + '.');
+    }} />;
+  if (signals) return <section className={s.mapper} aria-label="Application signals">
+    <div><Button variant="secondary" onClick={() => { setSignals(undefined); setNotice(''); }}>Back to applications</Button></div>
+    {notice && <p role="status">{notice}</p>}
+    <MappedSignals key={signals.id} app={signals} />
+  </section>;
+
   const columns = defineColumns<Application>([
     { id: 'name', label: 'Application', render: (name, app) => <Button size="sm" variant="tertiary"
       onClick={() => { setNotice(''); setEdit({ current: app }); }}>{name}</Button> },
     { id: 'dataset', label: 'Source', render: (dataset, app) => <>{dataset}{app.kind === 'view' ? ' · View' : ''}</> },
     { id: 'kind', label: 'Mode', render: (_, app) => app.id === primary.id ? 'Installed' : app.monitoring ? 'Monitoring' : 'Preview' },
-    { id: 'id', label: 'Actions', render: (_, app) => app.monitoring
+    { id: 'id', label: 'Actions', render: (_, app) => <div className={s.actions}>
+      <Button size="sm" variant="tertiary" aria-label={'Mapped signals for ' + app.name}
+        onClick={() => { setNotice(''); setSignals(app); }}>Mapped signals</Button>
+      {app.monitoring
       ? <a href={installationLink(monitoringPath(app.id) + '/')} target="_top" aria-label={'Open ' + app.name}>Open</a>
       : <Link to={applicationPath(app.id)}
-      aria-label={'Open ' + app.name}>{app.id === primary.id ? 'Open' : 'Open preview'}</Link> },
+      aria-label={'Open ' + app.name}>{app.id === primary.id ? 'Open' : 'Open preview'}</Link>}</div> },
   ]);
   return <>
     <div className={s.lead}>
       {!edit && <p>Select an application name to edit its settings. Use Open to switch this tab.</p>}
-      {!edit && <Button variant="primary" onClick={() => { setEdit({}); setNotice(''); }}>Add application</Button>}
+      {!edit && <div className={s.actions}>
+        <Button variant="secondary" onClick={() => { setMapping(true); setNotice(''); }}>Map telemetry</Button>
+        <Button variant="primary" onClick={() => { setEdit({}); setNotice(''); }}>Add application</Button>
+      </div>}
     </div>
     {notice && <p role="status">{notice}</p>}
     {edit ? <ApplicationForm registry={registry} binding={binding} current={edit.current}
