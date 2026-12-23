@@ -701,7 +701,12 @@ for (const mode of ['existing', 'reinstall', 'already saved', 'settings only', '
 test('Manage applications opens settings and uses the same irreversible installed reset', async ({ page }) => {
   const { plan, settings, writes } = await existingWorkspace(page);
   await page.goto('/applications');
-  await page.getByRole('button', { name: 'warehouse', exact: true }).press('Enter');
+  // Enter the Capra grid through its roving tab stop before activating the name.
+  await page.getByRole('button', { name: 'Add application' }).press('Tab');
+  await expect(page.getByRole('row', { name: /Installed/ })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('button', { name: 'warehouse', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('link', { name: 'Monitoring settings' })).toHaveAttribute('href', '/configuration');
   await page.locator('#dataset-input').fill('new_lake');
   await page.getByRole('button', { name: 'Review changes' }).click();
