@@ -222,13 +222,20 @@ the result in two windows before offering **Review link** and **Confirm
 link**. Choose an existing application or create a preview application.
 The link is shared in APM. Sharing the private view is separate.
 
-Open a mapped log application from **Applications**, or choose **Mapped
-signals** beside an existing application and select its log view. **Overview**
-shows log volume, warnings and errors for the selected range. In **Services**,
-choose a service name to see its logs or an error count to see only its errors
-and fatal events. **Logs** and **Errors** support service and text filters.
-These pages query the view on demand. Log counts include background activity
-and cannot establish a request failure rate.
+Open a mapped application from **Applications**, or choose **Mapped signals**
+beside an existing application. **Services** groups logs, metric events and
+spans by exact mapped service name within this application. Any combination
+works. Use **Add telemetry** from a service to attach another source.
+If names differ, filter the source to one service and assign its canonical
+name. Scope overlapping names by environment or namespace before linking.
+
+For structured logs, review the suggested duration, reported rate, units
+and host fields. **Overview** shows log volume, warnings and errors.
+**Services** compares each source with the previous interval. Log errors
+alone cannot establish a request failure rate. **Check host metrics** uses
+a stable machine ID and the observed placement window for CPU and memory.
+Existing views keep their original fields. A new reviewed view can supply
+missing measurements.
 
 Linked views require permission to read their definitions. Native Metrics
 Datasets still use PromQL. Links leave existing dashboards, sources, alerts

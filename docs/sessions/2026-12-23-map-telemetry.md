@@ -1,6 +1,6 @@
 # Map telemetry to an application
 
-December 23, 2026 · 0.24.2 candidate · [ADR 0002](../decisions/0002-telemetry-mapping.md)
+December 23, 2026 · 0.24.3 candidate · [ADR 0002](../decisions/0002-telemetry-mapping.md)
 · [Leader tests](2026-12-23-mapping-feasibility.md)
 
 ## Operator walkthrough
@@ -45,13 +45,52 @@ December 23, 2026 · 0.24.2 candidate · [ADR 0002](../decisions/0002-telemetry-
    query fingerprint and unrestricted time bounds. Ordinary pre-existing
    view previews remain available to readers with hidden definitions.
 7. Open **Mapped signals** in the application directory. A standalone
-   preview opens its linked view directly. With multiple links, select the
-   Dataset View in the header. Numeric event samples use a single unit,
+   preview opens its linked view directly. With multiple links, open
+   **Services** and select a name. Use the sidebar to explore each signal. Numeric event samples use a single unit,
    multiplier and gauge or cumulative counter type per view. Inspect a
    service's one-minute min/max ranges. Spans use real IDs, nanosecond
    times, OTel kind and status codes and optional parent IDs. Check a trace
    with the existing preview. No rates, RED metrics or topology are inferred
    from logs or metric events.
+
+## One service with multiple sources
+
+[Service detail](screenshots/2026-12-23-map-telemetry/service.png)
+uses synthetic data. Start with any available source. In **Services** open
+one name and choose **Add telemetry**. Keep the application selected.
+Map another dataset’s canonical service field, or select **Limit to field**,
+enter the exact alias and choose **Assign to** for the current service.
+Review the proposed service names before publishing. A name mismatch
+produces a different service. Never merge colliding namespaces.
+
+The directory reads up to eight verified views sequentially, with up to
+500 service names per view. Select a different view to include it when
+there are more than eight. The detail page filters each view by exact name
+and compares two equal intervals, showing up to 40 groups per source.
+Unavailable views and partial results are labeled. Multiple views of one
+signal retain their own counts. Metric ranges show measured values.
+APM never treats a cumulative counter as a rate.
+
+The mapper inspects structured scalar fields for likely durations, rates,
+host IDs and names. Choose units explicitly if ambiguous and skip fields
+that mix units or contain totals. Valid durations become milliseconds
+and reported rates become values per second. The display distinguishes
+log throughput from the mean reported rate. Free text is not parsed.
+Older views without these fields remain readable. Publish a new reviewed
+projection to retain additional evidence. Do not overwrite the original.
+
+A source with machine identity gets a grouped placement check for up to
+20 recent hosts. **Check host metrics** uses the member’s native metrics
+access to read CPU idle and memory used ratios for that stable ID. CPU busy
+averages simultaneous core readings and subtracts idle from one. Require
+an unambiguous identity and samples inside the first and last observations.
+A hostname alone can be displayed. It cannot authorize a metrics lookup.
+
+A 200-event staging source sample had host fields and no detected timing
+or rate markers. A separate 15-minute check found no matching hostname
+among ten candidate values and the active host utilization series. A known
+metrics host ID returned both readings. Synthetic Search jobs verified
+enriched and legacy logs, metric events, spans and host grouping separately.
 
 ## Browsing an existing log mapping
 
@@ -63,7 +102,7 @@ without recreating the Dataset View. The sidebar changes with the signal.
   lists up to eight services ranked by errors. Warnings use OpenTelemetry
   severity 13–16. Errors include fatal events at severity 17 and above.
 - **Services** lists up to 500 services and flags a truncated list. Filter
-  by name. Choose the name to inspect logs or the error count to inspect
+  by name. Choose the name for service detail or the error count to inspect
   errors for that service. Both links keep the selected time range.
 - **Logs** shows the newest 200 records by default. Filter by service,
   severity or message text and choose up to 1,000 records. **Errors** keeps
@@ -93,7 +132,7 @@ or sharing of Search views. Closing after creation keeps the view.
 
 ## Verification and scope
 
-Run `npm run verify`, package and inspect 0.24.2, and run
+Run `npm run verify`, package and inspect 0.24.3, and run
 `npx playwright test --config playwright.local.config.ts tests/local/applications.spec.ts tests/local/server-investigator.spec.ts`.
 The browser fixtures cover both themes, existing and new applications,
 operator-selected service identity, lost receipts, changed counts,

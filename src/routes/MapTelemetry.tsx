@@ -5,9 +5,12 @@ import { forSignal, roles, signals, suggest, type Mapping, type Profile, type Si
 import { askMapper } from '../api/mapperAgent';
 import { discoverServices, inspectFields, previewMapping, type MappingPreview } from '../api/mappingPreview';
 import {
-  attachSignal, publishView, reviewLink, signalKey, verifyPublication,
+  attachSignal, readSignals, publishView, reviewLink, signalKey, verifyPublication,
   type LinkReview, type Publication, type SignalLink,
 } from '../api/mappedSignals';
+import { directory, directoryQuery, observations } from '../api/mappedServices';
+import { readViews } from '../api/mappedServiceReads';
+import { runQuery } from '../api/cribl';
 import { TelemetrySource } from './TelemetrySource';
 import { SignalGroups } from './SignalResults';
 import { labels, useMappingTask } from './useMappingTask';
@@ -15,6 +18,7 @@ import s from './ApplicationsPage.module.css';
 
 type Props = {
   binding: Binding; registry: Registry; close: () => void;
+  destination?: { id: string; name: string; service?: string };
   saved: (app: LinkReview['app'], link: SignalLink) => void;
 };
 
@@ -24,6 +28,11 @@ function MappingFields({ profile, plan, update }: {
   const fields = profile.fields.map((f, i) => <option key={i} value={i}>
     {f.path.map(k => k.includes('.') ? '[' + k + ']' : k).join('.')} · {f.type} · {f.count}/{profile.rows}
   </option>);
+  const optional = (label: string, key: 'hostId' | 'hostName' | 'duration' | 'rate') =>
+    <label>{label}<select value={plan[key] ?? ''} onChange={e =>
+      update({ [key]: e.target.value ? Number(e.target.value) : undefined,
+        ...(key === 'duration' ? {durationUnit:undefined} : key === 'rate' ? {rateUnit:undefined} : {}) })}>
+      <option value="">Skip field</option>{fields}</select></label>;
   return <>
     <div className={s.fields}>
       <label>Limit to field<select value={plan.filter ?? ''} onChange={e => update({
@@ -53,6 +62,28 @@ function MappingFields({ profile, plan, update }: {
         <TextField label="Output unit" placeholder="ms, By or 1" value={plan.unit} maxLength={30} onChange={unit => update({ unit })} />
       </>}
     </div>
+    <div>
+      <h2>Optional service context</h2>
+      <p>Review detected fields before sharing them. Use a stable machine ID for host metrics.
+        A hostname alone is a display label.</p>
+    </div>
+    <div className={s.fields}>
+      {optional('Host ID', 'hostId')}{optional('Host name', 'hostName')}
+      {plan.type === 'logs' && <>
+        {optional('Recorded duration', 'duration')}
+        {plan.duration !== undefined && <label>Duration unit<select value={plan.durationUnit ?? ''}
+          onChange={e => update({durationUnit: e.target.value as Mapping['durationUnit']})}>
+          <option value="">Choose unit</option>{['s','ms','us','ns'].map(u => <option key={u}>{u}</option>)}
+        </select></label>}
+        {optional('Reported rate', 'rate')}
+        {plan.rate !== undefined && <label>Rate unit<select value={plan.rateUnit ?? ''}
+          onChange={e => update({rateUnit: e.target.value as Mapping['rateUnit']})}>
+          <option value="">Choose unit</option><option value="s">Per second</option><option value="min">Per minute</option>
+        </select></label>}
+      </>}
+    </div>
+    {plan.type === 'logs' && <p>Only choose a measured duration or rate with consistent units.
+      Skip counters and totals. Missing readings stay unmeasured.</p>}
   </>;
 }
 
@@ -73,7 +104,7 @@ function Summary({ preview }: { preview: MappingPreview }) {
 
 const makeId = (type: Signal) => 'apm_' + type + '_' + crypto.randomUUID().slice(0, 12).replace('-', '');
 
-export default function MapTelemetry({ binding, registry, saved, close }: Props) {
+export default function MapTelemetry({ binding, registry, saved, close, destination }: Props) {
   const [dataset, setDataset] = useState('');
   const [minutes, setMinutes] = useState(10);
   const [type, setType] = useState<Signal>('logs');
@@ -84,7 +115,7 @@ export default function MapTelemetry({ binding, registry, saved, close }: Props)
   const [view, setView] = useState('');
   const [sent, setSent] = useState<Publication>();
   const [link, setLink] = useState<SignalLink>();
-  const [target, setTarget] = useState('');
+  const [target, setTarget] = useState(destination?.id ?? '');
   const [names, setNames] = useState<string[]>([]);
   const [name, setName] = useState('');
   const [review, setReview] = useState<LinkReview>();
@@ -116,6 +147,8 @@ export default function MapTelemetry({ binding, registry, saved, close }: Props)
       {' – '}{new Date(sample.range.end * 1000).toLocaleTimeString()} (local)</p>}
     <fieldset className={s.controls} disabled={busy}>
       {!plan && <>
+        {destination && <p>Adding telemetry to <strong>{destination.name}</strong>{destination.service && <> for <strong>{destination.service}</strong></>}.
+          Select any available signal. Each service can have logs, metrics and traces.</p>}
         <p>Project existing Search events into a new Dataset View. Your original dataset, monitoring and history stay in place.</p>
         <ToggleButtonGroup aria-label="Signal" selectionMode="single" disallowEmptySelection disabled={busy}
           selectedKeys={new Set([type])} onSelectionChange={keys => setType([...keys][0] as Signal)}
@@ -148,20 +181,34 @@ export default function MapTelemetry({ binding, registry, saved, close }: Props)
         </details>
         {hint && <p role="status">{hint}</p>}
         <MappingFields plan={plan} profile={sample.profile} update={patch => { clear(); setPlan({ ...plan, ...patch }); }} />
+        {destination?.service && <p>Map the service identity field directly if it already uses <strong>{destination.service}</strong>.
+          Otherwise limit the view to this service’s exact source value, then assign it here.
+          {plan.filter !== undefined && <Button variant="secondary" onClick={() => setPlan({ ...plan, fixedService: destination.service! })}>
+            {'Assign to '+destination.service}</Button>}</p>}
         {plan.filter !== undefined && <details>
           <summary>Assign this filter to a service from an existing application</summary>
-          <p>Find up to 100 service names on spans in the sample interval. Choose a name only if it uniquely identifies the service.</p>
+          <p>Find up to 100 service names on spans or linked views in the sample interval. Choose a name only if it uniquely identifies the service.</p>
           <div className={s.fields}>
             <label>Application to search<select value={target} onChange={e => {
               setTarget(e.target.value); setNames([]); setPlan({ ...plan, fixedService: '' });
             }}>
               <option value="">Choose an application</option>
-              {apps.filter(a => a.kind === 'dataset').map(a => <option value={a.id} key={a.id}>{a.name} · {a.dataset}</option>)}
+              {apps.map(a => <option value={a.id} key={a.id}>{a.name} · {a.dataset}</option>)}
             </select></label>
             <div className={s.actions}><Button variant="secondary" disabled={busy || !target}
               onClick={() => void run('Finding service names', async signal => {
                 const app = apps.find(a => a.id === target);
-                if (app) setNames(await discoverServices(app, sample.range, signal));
+                if (!app) return;
+                if (app.kind === 'dataset') return setNames(await discoverServices(app, sample.range, signal));
+                const links = await readSignals(app, signal);
+                if (!links.length) throw Error('No mapped views in this application. Enter a service name manually.');
+                const results = await readViews(links,signal,async link => ({
+                  rows: observations(link, await runQuery(directoryQuery(link), String(sample.range.start),
+                    String(sample.range.end), 100, signal))
+                }));
+                const candidates = directory(results).map(r => r.service).slice(0,100);
+                if (!candidates.length) throw Error('No names in the available views. Enter a service name manually.');
+                setNames(candidates);
               })}>Find services</Button></div>
           </div>
           {names.length > 0 && <label>Observed service<select value={plan.fixedService}
@@ -200,8 +247,12 @@ export default function MapTelemetry({ binding, registry, saved, close }: Props)
             onClick={() => void run('Checking application links', async signal => setReview(await reviewLink(registry, binding, target, name, link, signal)))}>
             Review link</Button></div>
         </> : <>
+          {destination?.service && <p>Check that the new view reports the exact service name <strong>{destination.service}</strong>.
+            Different names appear as separate services.</p>}
           <p>Link <strong>{link.view}</strong> to <strong>{review.app.name}</strong> in <code>{signalKey(review.app)}</code>
             {review.change && <> and add a preview to <code>{REGISTRY_KEY}</code></>} for everyone using APM?
+            Only confirm if the mapped names uniquely identify services in this application. Equal names across linked views
+            will appear on the same service page. Use a scope filter for overlapping environments or namespaces.
             Members need access to the view definition in Search. This enables on-demand reads only. Existing links, history and alerts stay in place.</p>
           <div className={s.actions}><Button variant="secondary" onClick={back} disabled={busy}>Change destination</Button>
             <Button variant="primary" disabled={busy} onClick={() => void run('Saving link',

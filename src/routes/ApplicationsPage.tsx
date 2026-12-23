@@ -12,7 +12,7 @@ import { hasSavedSource } from '../api/appSettings';
 import { useApplicationRegistry } from '../hooks/useApplicationRegistry';
 import CopyAppLink from '../components/CopyAppLink';
 import { newQueryGeneration } from '../api/queryGeneration';
-import { APPLICATIONS_PATH, MAPPED_PATH, applicationPath, signalPath, CONFIGURATION_PATH, SETUP_PATH, installationLink } from './paths';
+import { APPLICATIONS_PATH, MAPPED_PATH, applicationPath, mappedPath, signalPath, CONFIGURATION_PATH, SETUP_PATH, installationLink } from './paths';
 import { monitoringPath } from '../api/applicationScope';
 import StartOver from './StartOver';
 import { TelemetrySource } from './TelemetrySource';
@@ -154,7 +154,8 @@ function ApplicationPreview({ app }: { app: Application }) {
   }, [app, retry]);
 
   const primaryLink = links.find(link => link.view === app.dataset);
-  if (source && primaryLink) return <Navigate replace to={signalPath(app.id, primaryLink)} />;
+  if (source && primaryLink) return <Navigate replace to={links.length > 1
+    ? mappedPath(app.id, primaryLink.view, 'services') : signalPath(app.id, primaryLink)} />;
 
   return <section className={s.card} aria-label="Application preview">
     <div className={s.lead}>
@@ -177,7 +178,7 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
   const { registry, setRegistry, failed, refresh } = useApplicationRegistry();
   const apps = useMemo(() => registry ? applicationList(registry, binding) : [], [registry, binding]);
   const [edit, setEdit] = useState<Edit>();
-  const [mapping, setMapping] = useState(false);
+  const [mapping, setMapping] = useState<{service?: string}>();
   const navigate = useNavigate();
   const mapped = useMatch(MAPPED_PATH);
   const { '*': extra } = useParams();
@@ -195,7 +196,15 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
       if (app !== primary && (app.dataset === binding.dataset || app.dataset === binding.eventDataset)) {
         return <p role="alert">This source conflicts with the installed application. Check Configuration.</p>;
       }
-      return <MappedSignals app={app} />;
+      return mapping ? <MapTelemetry binding={binding} registry={registry}
+        destination={{ id: app.id, name: app.name, service: mapping.service }}
+        close={() => setMapping(undefined)}
+        saved={(target, link) => {
+          setMapping(undefined);
+          const params = target.id === app.id && mapping.service ? '?' + new URLSearchParams({ service:mapping.service }) : '';
+          navigate(mappedPath(target.id,link.view,'services') + params, { state: { linked: true } });
+        }} />
+        : <MappedSignals app={app} add={service => setMapping({service})} />;
     }
     if (app === primary) return <Navigate to="/" replace />;
     if (app.monitoring) return <a href={installationLink(monitoringPath(app.id) + '/')} target="_top">Open monitoring for {app.name}</a>;
@@ -205,7 +214,7 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
     return <ApplicationPreview app={app} />;
   }
 
-  if (mapping) return <MapTelemetry binding={binding} registry={registry} close={() => setMapping(false)}
+  if (mapping) return <MapTelemetry binding={binding} registry={registry} close={() => setMapping(undefined)}
     saved={(app, link) => navigate(signalPath(app.id, link), { state: { linked: true } })} />;
 
   const columns = defineColumns<Application>([
@@ -225,7 +234,7 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
     <div className={s.lead}>
       {!edit && <p>Select an application name to edit its settings. Use Open to switch this tab.</p>}
       {!edit && <div className={s.actions}>
-        <Button variant="secondary" onClick={() => { setMapping(true); setNotice(''); }}>Map telemetry</Button>
+        <Button variant="secondary" onClick={() => { setMapping({}); setNotice(''); }}>Map telemetry</Button>
         <Button variant="primary" onClick={() => { setEdit({}); setNotice(''); }}>Add application</Button>
       </div>}
     </div>

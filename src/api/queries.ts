@@ -408,9 +408,9 @@ const waterfallFields = (opts?: QueryOpts) => `trace_id, span_id, parent_span_id
 // or project arbitrary resource attributes into the preview.
 export const previewLimit = 100;
 const previewFields = () => waterfallFields() + ", scope_ns=tostring(resource.attributes['service.namespace'])";
-export function previewSpans(dataset: string) {
+export function previewSpans(dataset: string, service?: string) {
   return `dataset="${kqlDatasetId(dataset)}"
-    | where isnotnull(start_time_unix_nano) or isnotnull(end_time_unix_nano)
+    | where isnotnull(start_time_unix_nano) or isnotnull(end_time_unix_nano)${service ? "\n    | where tostring(resource.attributes['service.name'])==" + kqlStringLiteral(service) : ''}
     | project _time, ${previewFields()}
     | sort by _time desc | limit ${previewLimit}`;
 }

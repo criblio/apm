@@ -16,6 +16,8 @@ export const forSignal: Record<Signal, Role[]> = {
 export type Picks = Partial<Record<Role, number>>;
 export type Mapping = {
   type: Signal; fields: Picks; filter?: number; equals: string; fixedService: string;
+  hostId?: number; hostName?: number; duration?: number; rate?: number;
+  durationUnit?: 's' | 'ms' | 'us' | 'ns'; rateUnit?: 's' | 'min';
   severity: 'syslog' | 'otel' | 'text'; unit: string; scale: string; metricType: 'gauge' | 'counter';
 };
 export type Field = { path: string[]; type: string; count: number };
@@ -60,6 +62,29 @@ const aliases: Record<Role, string[]> = {
   end: ['end_time_unix_nano', 'end_ns'], kind: ['kind', 'span_kind'], status: ['status.code', 'status_code', 'otel_status'],
 };
 
+// Optional measurements are proposals. Never infer a unit from the magnitude
+// of a value, and leave competing candidates for explicit selection.
+export function enrichment(profile: Profile, type: Signal) {
+  const find = (pattern: RegExp) => {
+    const candidates = profile.fields.flatMap((f,i) =>
+      pattern.test(f.path.join('.')) && ['number','string'].includes(f.type) ? [i] : []);
+    return candidates.length === 1 ? candidates[0] : undefined;
+  };
+  const hostId = find(/^(?:resource\.attributes\.)?host[._]id$/i);
+  const hostName = find(/^(?:resource\.attributes\.)?host[._]?name$/i);
+  if (type !== 'logs') return { hostId, hostName };
+  const duration = find(/(?:^|[._])(?:duration|latency|elapsed|response[._]?time)(?:[._]?(?:ms|us|ns|s|seconds|milliseconds|microseconds|nanoseconds))?$/i);
+  const rate = find(/(?:^|[._])(?:rate|rps|qps|(?:request|operation|event)s?[._]?(?:rate|per[._]?(?:second|minute|sec|min)))$/i);
+  const name = (i?: number) => profile.fields[i ?? -1]?.path.at(-1)?.toLowerCase() ?? '';
+  const durationUnit: Mapping['durationUnit'] = /(?:ms|milliseconds)$/.test(name(duration)) ? 'ms'
+    : /(?:us|microseconds)$/.test(name(duration)) ? 'us'
+    : /(?:ns|nanoseconds)$/.test(name(duration)) ? 'ns'
+    : /(?:[._]s|seconds)$/.test(name(duration)) ? 's' : undefined;
+  const rateUnit: Mapping['rateUnit'] = /(?:rps|qps|second|sec)$/.test(name(rate)) ? 's' :
+    /(?:min|minute)$/.test(name(rate)) ? 'min' : undefined;
+  return { hostId, hostName, duration, durationUnit, rate, rateUnit };
+}
+
 export function suggest(profile: Profile, type: Signal): Mapping {
   const fields: Picks = {};
   const names = profile.fields.map(field => field.path.join('.').toLowerCase());
@@ -70,7 +95,7 @@ export function suggest(profile: Profile, type: Signal): Mapping {
     }
   }
   const severity = names[fields.severity ?? -1];
-  return { type, fields, fixedService: '', equals: '', unit: '', scale: '1', metricType: 'gauge',
+  return { ...enrichment(profile, type), type, fields, fixedService: '', equals: '', unit: '', scale: '1', metricType: 'gauge',
     severity: severity === 'severity_number' ? 'otel' : severity === 'severity' && names.includes('facility') ? 'syslog' : 'text' };
 }
 
@@ -97,7 +122,10 @@ export function compileMapping(dataset: string, profile: Profile, plan: Mapping)
     throw Error('A fixed service needs an exact scope filter and a valid service name.');
   }
   const service = fixed ? kqlStringLiteral(fixed) : text('service');
-  const resource = 'resource=bag_pack("attributes",bag_pack("service.name",' + service + '))';
+  const host = (key: string, index?: number) => index === undefined ? '' :
+    ',' + kqlStringLiteral(key) + ',tostring(' + fieldExpression(profile, index) + ')';
+  const resource = 'resource=bag_pack("attributes",bag_pack("service.name",' + service +
+    host('host.id', plan.hostId) + host('host.name', plan.hostName) + '))';
   const predicates = ['isnotnull(_time)', 'isnotempty(' + service + ')', service + '!="-"' ];
   let columns: string[];
   if (plan.type === 'logs') {
@@ -116,6 +144,17 @@ export function compileMapping(dataset: string, profile: Profile, plan: Mapping)
     }
     predicates.push('isnotempty(' + text('body') + ')');
     columns = [resource, 'body=' + text('body'), 'severity_text=' + level, 'severity_number=' + number];
+    // Preserve missing and invalid measurements as absent. They should never
+    // become zeros or exclude otherwise usable logs.
+    const measurement = (name: string, index: number, factor?: number) => {
+      if (!factor || !Number.isFinite(factor)) throw Error('Choose the units for the selected log measurements.');
+      const v = 'tostring(' + fieldExpression(profile, index) + ')';
+      columns.push(name + '=iff(' + v + ' matches regex "^[0-9]+([.][0-9]+)?$",toreal(' + v + ')*' + factor + ',real(null))');
+    };
+    if (plan.duration !== undefined) measurement('apm_duration_ms', plan.duration,
+      plan.durationUnit && { s: 1000, ms: 1, us: 0.001, ns: 0.000001 }[plan.durationUnit]);
+    if (plan.rate !== undefined) measurement('apm_rate_per_s', plan.rate,
+      plan.rateUnit && { s: 1, min: 1 / 60 }[plan.rateUnit]);
   } else if (plan.type === 'metrics') {
     const scale = Number(plan.scale);
     if (!Number.isFinite(scale) || scale <= 0 || !/^[a-zA-Z0-9%{}/._-]{1,30}$/.test(plan.unit)) throw Error('Enter a positive multiplier and an output unit such as ms or 1.');
@@ -162,10 +201,10 @@ export function groupsQuery(query: string, type: Signal, service = '') {
 export const datasetQuery = (id: string) => 'dataset=' + kqlStringLiteral(kqlDatasetId(id));
 export const serviceKey = "tostring(resource.attributes['service.name'])";
 
-export function metricTrend(view: string, service: string, name: string, unit: string, kind: string) {
+export function metricTrend(view: string, service: string, name: string, unit: string, kind: string, step: 60 | 300 = 60) {
   if (!service || !name || !unit || !['gauge', 'counter'].includes(kind)) throw Error('Incomplete metric identity.');
   return datasetQuery(view) + ' | where ' + serviceKey + '==' + kqlStringLiteral(service) +
     ' and metric_name==' + kqlStringLiteral(name) + ' and metric_unit==' + kqlStringLiteral(unit) +
     ' and metric_kind==' + kqlStringLiteral(kind) +
-    ' | summarize low=min(metric_value), high=max(metric_value) by bucket=bin(_time, 60s) | sort by bucket asc | limit 361';
+    ' | summarize low=min(metric_value), high=max(metric_value) by bucket=bin(_time, ' + kqlInteger(step,{min:60,max:300}) + 's) | sort by bucket asc | limit 361';
 }

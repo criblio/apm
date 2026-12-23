@@ -80,6 +80,29 @@ and unrestricted time bounds before reads. This requires definition access
 for mapped links. Ordinary registered view previews still allow hidden
 definitions. Never silently replace a view.
 
+## Service identity and optional signals · December 23
+
+Treat log events, numeric observations and spans as evidence about a
+service. Each reviewed mapping supplies a canonical service name within
+one application. An operator can select a source field or assign a name to
+an exact filter. Scope colliding namespaces and environments before linking.
+See the [OpenTelemetry service identity conventions](https://opentelemetry.io/docs/specs/semconv/resource/service/).
+Use exact, case-sensitive keys. Never match across applications or infer an
+alias from similar text. Keep every view’s statistics separate to avoid
+counting overlapping records twice. Incomplete coverage stays visible.
+
+Preserve optional duration, reported rate and machine fields in a new
+projection after review. Existing projections keep their original digest.
+Only compare incoming server spans as request evidence. The UI describes
+counts and changes. This decision introduces no alert or incident writer.
+
+A member can explicitly read native CPU idle and memory used ratios for
+an exact [host ID](https://opentelemetry.io/docs/specs/semconv/resource/host/)
+in a verified placement. Require a matching name when provided, reject
+ambiguous label sets and restrict readings to observed event times. Show
+whole-host context separately. This does not enable the native catalog in a
+secondary monitored application or imply process-level attribution.
+
 ## Consequences
 
 One mapping can be reused across dashboards and alerting, but the view's

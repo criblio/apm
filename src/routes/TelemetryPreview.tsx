@@ -51,7 +51,8 @@ function ViewResult({ result }: { result: Measurement }) {
 
 // Remount on a source change. A previous sample must never become the
 // evidence for another dataset or link into the wrong active workspace.
-export default function TelemetryPreview({ dataset, active, registered = false, view = false, verifyAccess }: {
+export default function TelemetryPreview({ dataset, active, registered = false, view = false, verifyAccess, service, range }: {
+  service?: string; range?: string;
   verifyAccess?: (signal: AbortSignal) => Promise<unknown>;
   dataset: string; active: boolean; registered?: boolean; view?: boolean;
 }) {
@@ -66,7 +67,7 @@ export default function TelemetryPreview({ dataset, active, registered = false, 
   const [measurement, setMeasurement] = useState<{ end: number; result: Measurement }>();
   useEffect(() => () => current.current?.abort(), []);
 
-  async function check(action: 15 | 60 | 'trace' | 'coverage') {
+  async function check(action: 15 | 60 | 360 | 1440 | 'trace' | 'coverage') {
     if (!dataset || current.current) return;
     const controller = new AbortController();
     current.current = controller;
@@ -96,7 +97,7 @@ export default function TelemetryPreview({ dataset, active, registered = false, 
         setElapsed(Math.max(1, Math.ceil((Date.now() - started) / 1000)));
         setPath(result);
       } else {
-        const result = await previewSource(dataset, action, controller.signal);
+        const result = await previewSource(dataset, action, controller.signal, service);
         if (controller.signal.aborted) return;
         setSample(result);
         setPath(undefined);
@@ -115,9 +116,13 @@ export default function TelemetryPreview({ dataset, active, registered = false, 
     <div className={s.actions}>
       <Button variant="secondary" size="sm" disabled={!dataset || !!pending} onClick={() => void check(15)}>Check last 15 minutes</Button>
       <Button variant="secondary" size="sm" disabled={!dataset || !!pending} onClick={() => void check(60)}>Check last hour</Button>
+      {service && (range === '-6h' || range === '-24h') &&
+        <Button variant="secondary" size="sm" disabled={!!pending} onClick={() => void check(range === '-6h' ? 360 : 1440)}>
+          {'Check last '+range.slice(1)}</Button>}
       {view && <Button variant="secondary" size="sm" disabled={!dataset || !!pending}
         onClick={() => void check('coverage')}>Check view coverage</Button>}
     </div>
+    {service && <p>Sampling spans from <strong>{service}</strong>. Opening a trace includes related services in this view.</p>}
     <p>Check up to 100 spans{!registered && ' before saving'}. Look for your service and preview a trace. These checks use Search capacity.</p>
     {pending && <p role="status">{pending}</p>}
     {view && <p>Coverage compares two overlapping searches of this view. It checks timestamps and span fields without reading the underlying dataset directly.</p>}
@@ -128,7 +133,7 @@ export default function TelemetryPreview({ dataset, active, registered = false, 
     </div>}
     {sample && <div role="status" className={s.result}>
       <strong>{dataset} · {sample.minutes} min ending {new Date(sample.end * 1000).toLocaleTimeString(undefined, { timeZoneName: 'short' })}</strong>
-      {!sample.total && !sample.issues.length && <p>No events returned. Check ingestion, the dataset and the time window.</p>}
+      {!sample.total && !sample.issues.length && <p>No {service ? 'matching spans' : 'events'} returned. Check ingestion, the dataset and the time window.</p>}
       {!!sample.issues.length && <p>Check the OpenTelemetry fields for {sample.issues.join(', ')}.
         {sample.total === 0 ? ' Events arrived without span timestamps.' : ' Incomplete spans are excluded.'}</p>}
       {!!focus && <>

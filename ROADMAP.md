@@ -60,8 +60,9 @@ does not establish live compatibility.
 
 The [mapping workflow](docs/sessions/2026-12-23-map-telemetry.md) supports
 manually reviewed fields, optional ARE suggestions, two-window checks,
-new private views and explicit signal links. Keep monitored sources
-unchanged. In the [December 23 test](docs/sessions/2026-12-23-mapping-feasibility.md)
+new private views and explicit signal links. The service directory groups
+available signals within an application and supports structured log measurements
+and host utilization by confirmed identity. Keep monitored sources unchanged. In the [December 23 test](docs/sessions/2026-12-23-mapping-feasibility.md)
 the engine log view worked and the v1 OTel dataset was rejected. Only 230
 of 2,520 events had program candidates. None identified an instrumented
 service by name alone.
