@@ -14,13 +14,16 @@ import ResilienceBoundary from '../components/ResilienceBoundary';
 import { metricMatches } from '../api/telemetry';
 import { METRIC_REQUESTS_TOTAL } from '../api/metricNames';
 import { stepForRange } from '../api/metrics';
-import { formatMetric, aggregations, nativeCatalog, nativeDimensions, promAggQuery, type ExplorerMetric } from '../api/metricExplorer';
-import { getMetricInfo, getMetricSeries, listDatasetMetrics, listMetricServices } from '../api/search';
+import { formatMetric, aggregations, promAggQuery, type ExplorerMetric } from '../api/metricExplorer';
+import { applicationMetrics, mappedAggregations, type MetricSource } from '../api/applicationMetrics';
+import type { SignalLink } from '../api/mappedSignals';
+import { mappedPath } from './paths';
+import { TIME_RANGES } from '@criblio/app-utils/time';
 import type { MetricAgg } from '../api/types';
 import s from './MetricsPage.module.css';
 
 const sources = { native: 'Cribl Metrics', dataset: 'Search dataset' };
-type Source = keyof typeof sources;
+type MappingTarget = {id:string; link:SignalLink};
 const topN = 8;
 function seriesColor(groupBy: string, key: string) {
   if (!groupBy || (groupBy === 'outcome' && key === 'ok')) return 'var(--cds-color-accent)';
@@ -37,37 +40,33 @@ function rank(name: string, query: string) {
   return metricMatches(lower, query) ? 1 : -1;
 }
 
-function MetricView({ metric, source, range, revision, service, groupBy, aggregation, change, retry }: {
-  metric: ExplorerMetric; source: Source; range: string; revision: number; service: string;
+function MetricView({ metric, source, reader, mapped, range, revision, service, groupBy, aggregation, change, retry }: {
+  metric: ExplorerMetric; source: MetricSource; reader:ReturnType<typeof applicationMetrics>; mapped?:MappingTarget; range: string; revision: number; service: string;
   groupBy: string; aggregation: string | null;
   change: (fields: Record<string, string>) => void; retry: () => void;
 }) {
   const native = source === 'native';
-  const { name } = metric;
-  const describe = useCallback(async (signal: AbortSignal) => {
-    if (native) return { ...await nativeDimensions(name, signal), type: metric.type };
-    const [info, services] = await Promise.all([
-      getMetricInfo(name, range, 'now', signal), listMetricServices(name, range, 'now', signal),
-    ]);
-    return { ...info, services, serviceLabel: 'service.name' };
-  }, [native, name, metric.type, range]);
+  // Catalog refreshes replace objects even when the selected series has not changed.
+  const { name, type: metricType, unit } = metric;
+  const identity=useMemo(()=>({name,type:metricType,unit}),[name,metricType,unit]);
+  const describe = useCallback((signal:AbortSignal)=>reader.describe(identity,signal),[reader,identity]);
   const context = usePanelRead(describe, revision);
   const { services = [], dimensions = [], serviceLabel } = context.data ?? {};
   const type = context.data?.type === 'unknown' ? metric.type : context.data?.type ?? metric.type;
-  const options = aggregations(type);
+  const options = mapped ? mappedAggregations(metric) : aggregations(type);
   const chosen = aggregation as MetricAgg;
-  const agg = options.includes(chosen) ? chosen : type === 'counter' ? 'rate' : type === 'histogram' ? 'p95' : 'avg';
+  const agg = options.includes(chosen) ? chosen : mapped ? (type === 'counter' ? 'min' : 'avg') : type === 'counter' ? 'rate' : type === 'histogram' ? 'p95' : 'avg';
   const invalidService = !!service && !!context.data && !services.includes(service);
   const invalidGroup = !!groupBy && !!context.data && !dimensions.includes(groupBy);
-  const blocked = invalidService || invalidGroup || (!context.data && !!(service || groupBy || (!native && context.loading)));
+  const blocked = (!!mapped && !context.data) || invalidService || invalidGroup || (!context.data && !!(service || groupBy || (!native && context.loading)));
   const query = useMemo(() => ({
     metric: name, agg, groupBy: groupBy || undefined, service: service || undefined,
     binSeconds: Math.max(60, stepForRange(range, 100)),
   }), [name, agg, groupBy, service, range]);
   const label = service ? serviceLabel : undefined;
   const load = useCallback((signal: AbortSignal) =>
-    getMetricSeries(query, range, 'now', { signal, nativeType: native ? type : undefined, serviceLabel: label }),
-  [query, range, native, type, label]);
+    reader.series(identity,query,label,signal),
+    [reader,identity,query,label]);
   const chart = usePanelRead(blocked ? null : load, revision);
   const groups = useMemo(() => [...(chart.data?.groups ?? [])].filter(g => g.points.length)
     .sort((a,b) => b.points.at(-1)!.v - a.points.at(-1)!.v), [chart.data]);
@@ -133,7 +132,7 @@ function MetricView({ metric, source, range, revision, service, groupBy, aggrega
         <div className={s.row}>
           <h3>{groupBy || 'Series'}</h3>
           {groups.length > topN && <span>Top {topN} of {groups.length} by latest value</span>}
-          {service && <Link to={'/service/' + encodeURIComponent(service) + '?range=' + range}>View service</Link>}
+          {service && <Link to={mapped ? mappedPath(mapped.id,mapped.link.view,'services')+'?'+new URLSearchParams({range,service}) : '/service/' + encodeURIComponent(service) + '?range=' + range}>View service</Link>}
         </div>
         <table>
           <thead><tr><th>Series</th><th>Latest</th><th>Min</th><th>Mean</th><th>Max</th></tr></thead>
@@ -153,9 +152,10 @@ function MetricView({ metric, source, range, revision, service, groupBy, aggrega
   );
 }
 
-export default function MetricsPage() {
+export default function MetricsPage({mapped}:{mapped?:MappingTarget}) {
   useEffect(() => { newQueryGeneration(); }, []);
-  const [range, setRange] = useRangeParam('-1h');
+  const [requested, setRange] = useRangeParam('-1h');
+  const range = mapped && !TIME_RANGES.some(r=>r.value===requested) ? '-1h' : requested;
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState('');
   const [revision, setRevision] = useState(0);
@@ -167,11 +167,11 @@ export default function MetricsPage() {
     }
     setParams(next, { replace: true });
   };
-  const source: Source = params.get('source') === 'dataset' ? 'dataset' : 'native';
+  const source: MetricSource = mapped?.link ?? (params.get('source') === 'dataset' ? 'dataset' : 'native');
+  const sourceName = typeof source === 'string' ? sources[source] : source.view;
   const [limit, setLimit] = useState(80);
-  const dataset = useCallback(async (signal: AbortSignal): Promise<ExplorerMetric[]> =>
-    (await listDatasetMetrics(range, 'now', signal)).map(m => ({ ...m, type: m.type ?? 'unknown' })), [range]);
-  const catalog = usePanelRead(source === 'native' ? nativeCatalog : dataset, revision);
+  const reader = useMemo(()=>applicationMetrics(source,range),[source,range]);
+  const catalog = usePanelRead(reader.catalog,revision);
   const selection = params.get('metric');
   const metrics = useMemo(() => [...(catalog.data ?? [])].sort((a,b) =>
     Number(!a.activeSeries) - Number(!b.activeSeries) ||
@@ -187,7 +187,7 @@ export default function MetricsPage() {
   return <div className={s.page}>
     <div className={s.row}>
       <h1>Metrics</h1>
-      {activeId && <p>Showing this application’s derived metrics and dataset. Shared engine metrics have no application mapping.</p>}
+      {!mapped && activeId && <p>Showing this application’s derived metrics and dataset. Shared engine metrics have no application mapping.</p>}
       <div className={s.row}>
         <TimeRangePicker value={range} onChange={setRange} />
         <Button size="sm" variant="secondary" onClick={retry}>Refresh now</Button>
@@ -195,14 +195,14 @@ export default function MetricsPage() {
     </div>
     <div className={s.layout}>
       <aside className={s.catalog} aria-label="Metric catalog">
-        <div className={s.switcher}>
-          {(Object.keys(sources) as Source[]).map(key => <button key={key} aria-pressed={key === source}
+        {!mapped && <div className={s.switcher}>
+          {(Object.keys(sources) as (keyof typeof sources)[]).map(key => <button key={key} aria-pressed={key === source}
             onClick={() => {
               if (source === key) return;
               change({ source: key, metric: '', group: '', agg: '' });
               setFilter(''); setLimit(80);
             }}>{sources[key]}</button>)}
-        </div>
+        </div>}
         <input type="search" value={filter} aria-label="Filter metric names" placeholder="Filter metric names…"
           onChange={e => { setFilter(e.target.value); setLimit(80); }}
           onKeyDown={e => { if (e.key === 'Enter' && filtered.length) pick(filtered[0].name); }} />
@@ -218,13 +218,13 @@ export default function MetricsPage() {
         </div>
       </aside>
       <div className={s.main}>
-        {catalog.error && <StatusBanner kind="error">{catalog.data && 'Showing the previous catalog. '}Could not load {sources[source]}. {catalog.error} <button onClick={retry}>Retry</button></StatusBanner>}
-        {selected ? <MetricView metric={selected} source={source} range={range} revision={revision}
+        {catalog.error && <StatusBanner kind="error">{catalog.data && 'Showing the previous catalog. '}Could not load {sourceName}. {catalog.error} <button onClick={retry}>Retry</button></StatusBanner>}
+        {selected ? <MetricView reader={reader} mapped={mapped} metric={selected} source={source} range={range} revision={revision}
           aggregation={params.get('agg')} groupBy={params.get('group') || ''}
           service={params.get('service') || ''} change={change} retry={retry} /> :
           catalog.loading ? <div className={s.loading} role="status">Discovering metrics…</div> :
           !catalog.error && <StatusBanner kind="info">{metrics.length && selection ? <>
-            This metric is missing from {sources[source]}. Choose another metric or{' '}
+            This metric is missing from {sourceName}. Choose another metric or{' '}
             <button onClick={() => pick('')}>show the default metric</button>.
           </> :
             'No metrics found. Check the time range and dataset access or switch sources.'}</StatusBanner>}

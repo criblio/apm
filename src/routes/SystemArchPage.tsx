@@ -1,3 +1,5 @@
+import { useViewScope } from '../hooks/useViewScope';
+import { applicationSpans } from '../api/applicationSpans';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, Menu } from '@capra/core';
@@ -53,6 +55,7 @@ const SPATIAL_LEGEND = [
 const LEGACY_RANGE_KEYS = { legacy: ['lookback'] } as const;
 
 export default function SystemArchPage() {
+  const link=useViewScope()?.link;
   const [searchParams, setSearchParams] = useSearchParams();
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -91,7 +94,21 @@ export default function SystemArchPage() {
   // run's reads), superseded results dropped, aborts never reported, and
   // the previous run's panel failures kept until this run settles instead
   // of blinking off at its start. The load settles when all four reads have.
-  const { failures: partialFailures, retry, phase } = usePageLoad(async ({ isCurrent, fail }) => {
+  const { failures: partialFailures, retry, phase } = usePageLoad(async ({ signal, isCurrent, fail }) => {
+    if (link) {
+      const reader=applicationSpans(link,lookback,signal);
+      const [summary,edges,trends]=await Promise.allSettled([reader.summaries(),reader.edges(),reader.buckets()]);
+      if (!isCurrent()) return;
+      if(summary.status==='fulfilled'){
+        setSummaries(summary.value.current);
+        setPrevSummaries(summary.value.previous);
+      }else fail('Service health summaries',summary.reason);
+      if(edges.status==='fulfilled')setEdges(edges.value);
+      else fail('Dependency edges',edges.reason);
+      if(trends.status==='fulfilled')setBuckets(trends.value);
+      else fail('Service trends',trends.reason);
+      return;
+    }
     const binSeconds = binSecondsFor(lookback);
 
     // Fetch both periods in parallel. Commit them together so a quick
@@ -136,7 +153,7 @@ export default function SystemArchPage() {
       .catch((err: unknown) => fail('Service time series', err));
 
     await Promise.allSettled([pDeps, pSummaries, pBuckets, pPeers]);
-  }, [lookback, streamFilterEnabled]);
+  }, [lookback, streamFilterEnabled,link]);
 
   function setView(value: ViewMode) {
     const next = new URLSearchParams(searchParams);
@@ -318,7 +335,7 @@ export default function SystemArchPage() {
               bucketsByService={bucketsByService}
               width={dims.w}
               height={dims.h}
-              loadOperations={loadOperations}
+              loadOperations={link?undefined:loadOperations}
               lookback={lookback}
             />
           </ResilienceBoundary>
@@ -332,7 +349,7 @@ export default function SystemArchPage() {
               bucketsByService={bucketsByService}
               width={dims.w}
               height={dims.h}
-              loadOperations={loadOperations}
+              loadOperations={link?undefined:loadOperations}
               lookback={lookback}
             />
           </ResilienceBoundary>

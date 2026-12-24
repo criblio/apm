@@ -438,7 +438,7 @@ async function mappingFixture(page: Page) {
   const now = Math.floor(1790000012 / 60) * 60 - 240;
   const saved = new Map<string, unknown>();
   const state = { empty: false, mismatch: false, denied: false, hidden: false, message: '', saved, requests, ...setupState };
-  let view: Record<string, string> | undefined;
+  const views = new Map<string, Record<string,string>>();
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname.split('/api/v1/')[1];
@@ -446,14 +446,16 @@ async function mappingFixture(page: Page) {
     const list = (items: unknown[], status = 200) => route.fulfill({ status, json: { count: items.length, items } });
     const absent = () => route.fulfill({ status: 404, json: { status: 'error', message: "Item '" + path.split('/').at(-1) + "' not found" } });
     if (path.endsWith('/datasets/input')) return list([{ id: 'input', type: 'cribl_search' }]);
-    if (path.endsWith('/datasets/mapped_logs')) return absent();
-    if (path.endsWith('/dataset/views/mapped_logs')) {
+    if (/\/datasets\/mapped_logs(?:_v2)?$/.test(path)) return absent();
+    if (/\/dataset\/views\/mapped_logs(?:_v2)?$/.test(path)) {
+      const view = views.get(path.split('/').at(-1)!);
       if (state.denied) return route.fulfill({status: 403});
       return view ? list([state.hidden ? { ...view, query: '' } : view]) : absent();
     }
     if (path.endsWith('/dataset/views') && method === 'POST') {
       requests.push(method + ' ' + path);
-      view = request.postDataJSON();
+      const view = request.postDataJSON();
+      views.set(view.id,view);
       return route.fulfill({ status: 504 });
     }
     if (path.endsWith('/signals')) {
@@ -491,7 +493,7 @@ async function mappingFixture(page: Page) {
         : query.includes('summarize mapped') ? [{ mapped:narrow?10:30, valid_rows:narrow?10:30,
             issues: fromView && state.mismatch ? 2 : 1, first_seen:first,last_seen:now-30,recent:10 }]
         : query.includes('summarize by svc') ? [{svc:'orders'}]
-        : query.includes('by bucket=bin') ? [{bucket:now-120,low:1,high:2},{bucket:now-60,low:2,high:3}]
+        : query.includes('by bucket=bin') ? [{bucket:now-120,reading:1},{bucket:now-60,reading:2}]
         : query.includes('summarize samples') ? [{ svc:'checkout', samples:30, errors:1,
             name:'call', metric_name:'cpu', metric_kind:'gauge', metric_unit:'1', low:0, high:0.2 }]
         : [{ _time:now-30, service_name:'checkout', body:'Verified log result',
@@ -551,7 +553,8 @@ for (const theme of ['light', 'dark'] as const) {
     await button('Back to applications').click();
     if (theme === 'light') {
       expect(state.writes).toEqual([]);
-      await button('Mapped signals for warehouse').click();
+      await button('Data sources for warehouse').click();
+      await page.getByRole('link',{name:'Explore',exact:true}).click();
     } else {
       await page.getByRole('link',{name:'Open Log preview'}).click();
     }
@@ -644,9 +647,11 @@ test('select a known service for a filtered metric stream and chart only the lin
   await expect(page.getByLabel('Destination')).toHaveValue(shop.id);
   await button('Review link').click();
   await button('Confirm link').click();
-  await button('Show metric samples').click();
-  await button('Chart range').click();
-  await expect(page.getByText(/one-minute ranges/)).toBeVisible();
+  await expect(page.getByRole('heading',{name:'cpu',exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Metric details'}).getByRole('table')).toContainText('avg');
+  await expect(button('Cribl Metrics')).toHaveCount(0);
+  await page.getByLabel('Aggregation').selectOption('max');
+  await expect.poll(()=>state.jobs.at(-1)).toContain('reading=max(metric_value)');
   expect(state.jobs.at(-1)).toContain('dataset="mapped_logs"');
   expect(state.jobs.at(-1)).toContain('metric_name=="cpu"');
   expect(state.unexpected).toEqual([]);
@@ -701,7 +706,10 @@ for (const theme of ['light','dark'] as const) test('combine mapped signals into
     if(!path.endsWith('/results'))return route.fallback();
     const q=jobs[Number(path.split('/').at(-2))-1];
     const logs=q.includes('app_logs'), spans=q.includes('app_spans');
-    const rows=q.includes('=="worker"') && (spans||logs) ? [] : q.includes('by machine, label') ? [{...point,machine:'worker-42',label:'node-a'}]
+    const rows=q.includes('summarize samples=count() by metric_name') ? [{metric_name:'cpu',metric_unit:'%',metric_kind:'gauge',samples:9}]
+      : q.includes('summarize by svc') ? [{svc:'checkout'}]
+      : q.includes('by bucket=bin') ? [{bucket:point.last_seen,reading:33}]
+      : q.includes('=="worker"') && (spans||logs) ? [] : q.includes('by machine, label') ? [{...point,machine:'worker-42',label:'node-a'}]
       : q.includes('window_id') ? logs ? [
         {...point,errors:7,warnings:8,durations:120,rates:120,p95:380,reported:12},
         {...point,window_id:0,errors:1,warnings:3,durations:88,rates:99,p95:102,reported:8}]
@@ -738,7 +746,8 @@ for (const theme of ['light','dark'] as const) test('combine mapped signals into
   expect(metrics.every(q=>q.includes('host_id="worker-42"'))).toBe(true);
   if(process.env.APM_GUIDE_SHOTS)await page.screenshot({path:process.env.APM_GUIDE_SHOTS+'/unified-'+theme+'.png',fullPage:true});
   await page.getByRole('link',{name:'Chart metrics'}).click();
-  await expect(page.getByLabel('Exact service name')).toHaveValue('checkout');
+  await expect(page.getByRole('combobox',{name:'Service',exact:true})).toHaveValue('checkout');
+  await expect(page.getByRole('link',{name:'View service'})).toHaveAttribute('href',/signals\/app_metrics\/services\?.*checkout/);
   await page.goBack();
   await page.getByRole('link',{name:'Inspect trace'}).click();
   await expect(page.getByText(/Sampling spans from checkout/)).toBeVisible();
@@ -801,4 +810,121 @@ test('connect a second shape with a different alias from a mapped service withou
   expect(state.saved.get(key)).toMatchObject({links:[old,{type:'metrics',view:'mapped_logs'}]});
   expect(state.requests).toEqual(['POST m/default_search/search/dataset/views','PUT '+key]);
   expect(state.writes).toEqual([]);
+});
+
+for (const theme of ['light', 'dark'] as const) test('edit an existing private mapping, restore and unlink in '+theme, async ({page})=>{
+  const state=await mappingFixture(page);
+  await page.emulateMedia({colorScheme:theme});
+  const btn=(name:string)=>page.getByRole('button',{name,exact:true});
+  await page.goto('/applications');
+  if(theme==='dark') await page.evaluate(()=>document.body.classList.add('dark'));
+  await btn('Storefront').click();
+  await page.getByRole('link',{name:'Data sources',exact:true}).click();
+  await btn('Add source').click();
+  await page.locator('#dataset-input').fill('input');
+  await btn('Inspect fields').click();
+  await page.getByLabel('Limit to field').selectOption('0');
+  await page.getByLabel('Equals exactly').fill('private-filter');
+  await page.getByLabel('Assign one service').fill('checkout');
+  await btn('Preview mapping').click();
+  await page.getByLabel('New Dataset View ID').fill('mapped_logs');
+  await btn('Create private view').click();
+  await btn('Review link').click();
+  await btn('Confirm link').click();
+  await expect(page.getByText('Saved mapped_logs for Storefront.')).toBeVisible();
+  await page.setViewportSize({width:1280,height:940});
+  await page.reload();
+  if (theme==='dark') await page.evaluate(()=>document.body.classList.add('dark'));
+  await expect(page.locator('body')).toHaveClass(theme==='dark'?/\bdark\b/:/^(?!.*\bdark\b)/);
+  await btn('Manage mapped_logs').press('Enter');
+  await expect(page.getByText('private-filter',{exact:true})).toBeVisible();
+  const checks = state.jobs.length;
+  await btn('Test mapping').click();
+  await expect(page.getByText(/last five minutes matched/)).toBeVisible();
+  expect(state.jobs.slice(checks).map(q=>q.split(' |')[0])).toEqual(['dataset="mapped_logs"','dataset="mapped_logs"']);
+  await expect(page.getByText('checkout',{exact:true})).toBeVisible();
+  if (process.env.APM_GUIDE_SHOTS) await page.screenshot({path:process.env.APM_GUIDE_SHOTS + '/sources-'+theme+'.png',fullPage:true});
+  await page.getByText('Generated KQL').click();
+  await expect(page.locator('pre')).toContainText('dataset="input"');
+  await btn('Edit mapping').click();
+  await expect(page.locator('#dataset-input')).toHaveValue('input');
+  await btn('Inspect fields').click();
+  await expect(page.getByLabel('Equals exactly')).toHaveValue('private-filter');
+  await expect(page.getByLabel('Rate unit')).toHaveValue('min');
+  await page.getByLabel('Rate unit').selectOption('s');
+  await btn('Preview mapping').click();
+  await page.getByLabel('New Dataset View ID').fill('mapped_logs_v2');
+  await btn('Create private view').click();
+  await expect(page.getByLabel('Destination')).toBeDisabled();
+  await btn('Review link').click();
+  await btn('Confirm replacement').click();
+  await btn('Manage mapped_logs_v2').click();
+  await expect(page.getByText('Rate (per s)')).toBeVisible();
+  await page.getByRole('combobox',{name:'Revision',exact:true}).selectOption('0');
+  await btn('Restore revision').click();
+  await btn('Confirm restore').click();
+  await expect(page.getByText('Restored mapped_logs for Storefront.')).toBeVisible();
+  await btn('Manage mapped_logs').click();
+  await btn('Unlink source').click();
+  await btn('Cancel').click();
+  await btn('Unlink source').click();
+  await btn('Confirm unlink').click();
+  await expect(page.getByText('Unlinked mapped_logs for Storefront.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('link',{name:'Explore services'})).toHaveCount(0);
+  state.hidden=true;
+  await btn('Manage mapped_logs_v2').click();
+  await expect(page.getByRole('alert')).toContainText('hidden');
+  await expect(btn('Edit mapping')).toHaveCount(0);
+  await btn('Restore revision').click();
+  await btn('Confirm restore').click();
+  await expect(page.getByRole('alert')).toContainText('hidden');
+  expect(JSON.stringify([...state.saved.values()])).not.toMatch(/private-filter|checkout|input/);
+  expect(state.requests.filter(r=>r.startsWith('PUT'))).toHaveLength(4);
+  expect(state.requests.filter(r=>r.startsWith('POST'))).toHaveLength(2);
+  expect(state.writes).toEqual([]);
+});
+
+test('the regular request catalog, overview and map use only the chosen span view', async ({page})=>{
+  const {createHash}=await import('node:crypto');
+  const {jobs,writes}=await setup(page,existing());
+  const path=link(orders.id)+'/signals/'+orders.dataset;
+  const query='span projection';
+  const digest=createHash('sha256').update(query).digest('hex');
+  const calls:string[]=[];
+  let drift=false;
+  await page.route('**/api/v1/**',async route=>{
+    const p=new URL(route.request().url()).pathname;
+    if(p.endsWith('/signals'))return route.fulfill({json:{version:1,applicationId:orders.id,dataset:orders.dataset,
+      links:[{type:'spans',view:orders.dataset,digest}]}});
+    if(p.includes('/dataset/views/'))return route.fulfill({json:{items:[{id:orders.dataset,query:drift?'changed':query}]}});
+    if(p.endsWith('/search/query')||p.includes('/agents/'))calls.push(p);
+    if(!p.endsWith('/results'))return route.fallback();
+    const q=jobs[Number(p.split('/').at(-2))-1];
+    const row={svc:'payments',requests:208,errors:9,p50_us:140,p95_us:60000,p99_us:90000,last_seen:1790000000};
+    const rows=q.includes('join kind=inner')?[{parent:'checkout',child:'payments',callCount:200,errorCount:9,p95DurUs:60000}]:
+      q.includes('bucket=bin')?[{...row,bucket:1789999800}]:[{...row,window_id:1},{...row,requests:202,errors:0,window_id:0}];
+    return route.fulfill({body:[{isFinished:true},...rows].map(r=>JSON.stringify(r)).join('\n')+'\n'});
+  });
+  await page.goto(path+'/health?range=-1h');
+  const table=page.getByRole('table',{name:'Service health'});
+  await expect(table.getByRole('link',{name:'payments'})).toHaveAttribute('href',/orders_filtered\/services\?service=payments&range=-1h/);
+  await expect(table).toContainText('60');
+  await expect(page.getByRole('button',{name:'Investigate'})).toHaveCount(0);
+  await page.getByRole('navigation').getByRole('button',{name:'Overview'}).click();
+  await expect(page.getByText('Request Rate',{exact:true})).toBeVisible();
+  await expect(page.getByText('Recent alert history')).toHaveCount(0);
+  await page.getByRole('navigation').getByRole('button',{name:'Service Map'}).click();
+  await page.getByRole('tab',{name:'Graph',exact:true}).click();
+  await expect(page.getByRole('tabpanel')).toContainText('payments');
+  await expect(page.getByRole('tabpanel')).toHaveAttribute('aria-busy','false');
+  expect(jobs.some(q=>q.includes('join kind=inner')&&q.split('dataset="orders_filtered"').length===3)).toBe(true);
+  expect(jobs.every(q=>q.includes('dataset="orders_filtered"')&&!/warehouse|vt_results/.test(q))).toBe(true);
+  expect(calls).toEqual([]);
+  expect(writes.filter(w=>!w.startsWith('DELETE '))).toEqual([]);
+  const count=jobs.length;
+  drift=true;
+  await page.goto(path+'/health?range=-1h');
+  await expect(page.getByText(/Service data failed to load/)).toBeVisible();
+  expect(jobs).toHaveLength(count);
 });

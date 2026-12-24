@@ -13,7 +13,7 @@ import { useSearchCadence } from './useSearchCadence';
  * Only an explicit selection beyond the rollup window needs a live scan.
  * Keep its signal separate from the active-alert poll's query generation.
  */
-export function useAlertHistory(range: string, limit = ALERT_HISTORY_ROLLUP_LIMIT, service?: string, revision = 0) {
+export function useAlertHistory(range: string, limit = ALERT_HISTORY_ROLLUP_LIMIT, service?: string, revision = 0, enabled = true) {
   const cadence = useSearchCadence();
   const live = range === '-30d';
   const interval = live ? 0 : relativeTimeMs('-' + cadence)!;
@@ -43,7 +43,7 @@ export function useAlertHistory(range: string, limit = ALERT_HISTORY_ROLLUP_LIMI
       .map(row => ({ ...mapHistoryRow(row), hasRate: row.curr_error_rate != null }));
     return { events, notice: notices.join(' ') };
   }, [interval, limit, live, range, service]);
-  const result = usePanelRead(load, epoch + revision);
+  const result = usePanelRead(enabled ? load : null, epoch + revision);
   const refresh = useCallback(() => {
     if (!result.loading) setEpoch(n => n + 1);
   }, [result.loading]);
@@ -51,12 +51,12 @@ export function useAlertHistory(range: string, limit = ALERT_HISTORY_ROLLUP_LIMI
   // Schedule from completion. A slow request must never overlap the next
   // automatic refresh, and explicit wide searches must never repeat.
   useEffect(() => {
-    if (live || result.loading) return;
+    if (!enabled || live || result.loading) return;
     const poll = window.setInterval(() => {
       if (!document.hidden) refresh();
     }, interval);
     return () => window.clearInterval(poll);
-  }, [interval, live, refresh, result.loading]);
+  }, [enabled, interval, live, refresh, result.loading]);
 
   return {
     events: result.data?.events,

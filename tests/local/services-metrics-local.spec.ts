@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { installPreviewBase } from '../helpers/apmApp';
 import { activeAlertFor, incidentFor, issueFor, serviceCell } from '../../eval/serviceCells';
@@ -553,6 +554,43 @@ async function serverFixture(page: Page, incomplete = false) {
   });
   return { posts, history, jobs, queries };
 }
+
+test('linked evidence stays on demand and the service investigation stays on its monitored dataset', async ({page})=>{
+  const { posts, jobs } = await serverFixture(page, false);
+  const query='dataset="private_input" | project body';
+  const view='checkout_events';
+  const digest=createHash('sha256').update(query).digest('hex');
+  await page.route('**/kvstore/applications/primary/signals',route=>route.fulfill({json:{
+    version:1,applicationId:'primary',dataset:'otel',links:[{type:'logs',view,digest}],
+  }}));
+  await page.route('**/search/dataset/views/'+view,route=>route.fulfill({json:{items:[{id:view,query}]}}));
+  await page.route('**/search/jobs/*/results**',async route=>{
+    const id=new URL(route.request().url()).pathname.split('/').at(-2)!;
+    if(!jobs.get(id)?.startsWith('dataset="checkout_events"'))return route.fallback();
+    const now=Math.floor(Date.now()/1000);
+    const result={window_id:1,first_seen:now-40,last_seen:now-20,samples:22,errors:3,warnings:2,rates:0,durations:0,body:'never send'};
+    return route.fulfill({contentType:'application/x-ndjson',
+      body:JSON.stringify({isFinished:true,totalEventCount:1})+'\n'+JSON.stringify(result)+'\n'});
+  });
+  await page.goto('/services?range=-6h');
+  await openService(page,'checkout');
+  const section=page.getByRole('region',{name:'Additional telemetry'});
+  const reads=()=>[...jobs.values()].filter(q=>q.startsWith('dataset="checkout_events"'));
+  await expect(section.getByRole('link',{name:/checkout_events/})).toHaveAttribute('href',/logs\?service=checkout&range=-6h/);
+  expect(reads()).toHaveLength(0);
+  await section.getByRole('button',{name:'Compare linked evidence'}).click();
+  await expect(section.getByText('Investigate with linked evidence')).toBeVisible();
+  expect(reads()).toHaveLength(1);
+  expect(reads()[0]).toContain('"checkout"');
+  expect(posts).toHaveLength(0);
+  await section.getByText('Investigate with linked evidence').click();
+  await expect.poll(()=>posts.length).toBe(1);
+  const seed=JSON.parse(posts[0]);
+  expect(seed).toMatchObject({datasetId:'otel',service:'checkout',earliest:'-6h'});
+  expect(seed.knownSignals.join(' ')).toContain('log records (not requests) 22, errors 3');
+  expect(seed.serviceReview).toBeTruthy();
+  expect(posts[0]).not.toMatch(/never send|checkout_events|private_input/);
+});
 
 test('the unedited six-hour Service Detail action requires metrics and an application waterfall', async ({ page }) => {
   const { posts, jobs, queries } = await serverFixture(page, true);

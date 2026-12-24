@@ -1,3 +1,4 @@
+import { useViewScope, viewService } from '../hooks/useViewScope';
 /**
  * Floating stat card rendered on top of the dependency graph when the
  * user hovers or pins a service node. Shares layout with the Home
@@ -120,7 +121,8 @@ export default function NodeTooltip({
   // Lazy-loaded operations breakdown. Cached at the module level so
   // re-hovering the same node is instant; debounced with a small
   // delay so quick mouse sweeps across the graph don't fire.
-  const key = cacheKey(service, lookback);
+  const scope=useViewScope();
+  const key = scope ? 'mapped:'+scope.id+':'+scope.link.view : cacheKey(service,lookback);
   const [ops, setOps] = useState<OperationSummary[] | null>(
     () => opsCache.get(key)?.ops ?? null,
   );
@@ -339,13 +341,13 @@ export default function NodeTooltip({
       )}
 
       <div className={s.tooltipActions}>
-        <Link to={`/service/${encodeURIComponent(service)}`} className={s.openLink}>
+        <Link to={scope ? viewService(scope,service,lookback??'-1h') : `/service/${encodeURIComponent(service)}`} className={s.openLink}>
           View service detail →
         </Link>
-        <InvestigateButton
+        {!scope && <InvestigateButton
           seed={buildNodeSeed(service, summary, prevSummary, ops, lookback)}
           title={`Investigate ${service}`}
-        />
+        />}
       </div>
 
       {!pinned && <div className={s.pinHint}>Click the node to pin this card</div>}

@@ -1,3 +1,4 @@
+import { useViewScope } from '../hooks/useViewScope';
 import type { EdgeKind } from '../api/types';
 /**
  * Floating card rendered on edge hover in the System Architecture
@@ -48,6 +49,7 @@ export default function EdgeTooltip({
   containerWidth,
   containerHeight,
 }: Props) {
+  const scope=useViewScope();
   const errorRate = callCount > 0 ? errorCount / callCount : 0;
   const health = healthFromRate(errorRate, callCount);
 
@@ -120,9 +122,9 @@ export default function EdgeTooltip({
         <span className={s.statValue}>{formatDurationUs(p95DurUs)}</span>
       </div>
 
-      <div className={s.investigateHint}>
+      {!scope && <div className={s.investigateHint}>
         Click edge to investigate with Copilot →
-      </div>
+      </div>}
     </div>
   );
 }

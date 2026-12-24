@@ -200,11 +200,3 @@ export function groupsQuery(query: string, type: Signal, service = '') {
 
 export const datasetQuery = (id: string) => 'dataset=' + kqlStringLiteral(kqlDatasetId(id));
 export const serviceKey = "tostring(resource.attributes['service.name'])";
-
-export function metricTrend(view: string, service: string, name: string, unit: string, kind: string, step: 60 | 300 = 60) {
-  if (!service || !name || !unit || !['gauge', 'counter'].includes(kind)) throw Error('Incomplete metric identity.');
-  return datasetQuery(view) + ' | where ' + serviceKey + '==' + kqlStringLiteral(service) +
-    ' and metric_name==' + kqlStringLiteral(name) + ' and metric_unit==' + kqlStringLiteral(unit) +
-    ' and metric_kind==' + kqlStringLiteral(kind) +
-    ' | summarize low=min(metric_value), high=max(metric_value) by bucket=bin(_time, ' + kqlInteger(step,{min:60,max:300}) + 's) | sort by bucket asc | limit 361';
-}

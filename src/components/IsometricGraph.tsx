@@ -1,3 +1,4 @@
+import { useViewScope } from '../hooks/useViewScope';
 import type { EdgeKind } from '../api/types';
 /**
  * Isometric rendering of the service dependency graph.
@@ -95,6 +96,7 @@ export default function IsometricGraph({
   loadOperations,
   lookback,
 }: Props) {
+  const scope=useViewScope();
   const investigate = useInvestigate();
 
   // Use the same handoff as service buttons and preserve the caller and callee.
@@ -556,7 +558,7 @@ export default function IsometricGraph({
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    investigateEdge({
+                    if(!scope) investigateEdge({
                       parent: srcId,
                       child: tgtId,
                       kind: (l.kind ?? 'rpc'),

@@ -1,3 +1,7 @@
+import LinkedSources from './LinkedSources';
+import { useViewScope, viewService } from '../hooks/useViewScope';
+import { applicationSpans } from '../api/applicationSpans';
+import { mappedPath } from './paths';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Card, Tag, type TagColor } from '@capra/core';
@@ -63,12 +67,15 @@ function fmtRate(rpm: number): string {
 }
 
 export default function OverviewPage() {
+  const scope = useViewScope();
+  const link = scope?.link;
+
   const [range, setRange] = useRangeParam(DEFAULT_RANGE);
   const [summaries, setSummaries] = useState<ServiceSummary[]>([]);
   const [prevSummaries, setPrevSummaries] = useState<ServiceSummary[]>([]);
   const [edges, setEdges] = useState<DependencyEdge[]>([]);
   const [anomalies, setAnomalies] = useState<OperationAnomaly[]>([]);
-  const history = useAlertHistory('-24h', 5);
+  const history = useAlertHistory('-24h',5,undefined,0,!link);
   const recentAlerts = history.events ?? [];
   const [cachedIssues, setCachedIssues] = useState<import('../api/types').DetectedIssue[] | null>();
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +86,16 @@ export default function OverviewPage() {
   // The load settles when the primary counts read does — exactly when
   // the old code cleared `loading`/`refreshing` — and the secondary panels
   // keep filling (and reporting failures) around it.
-  const { phase, failures, retry } = usePageLoad(async ({ isCurrent, fail }) => {
+  const { phase, failures, retry } = usePageLoad(async ({ signal, isCurrent, fail }) => {
+    if (link) {
+      try {
+        const {current,previous}=await applicationSpans(link,range,signal).summaries();
+        if(isCurrent()){setError(null);setSummaries(current);setPrevSummaries(previous);}
+      } catch(err) {
+        if(isCurrent())setError(err instanceof Error?err.message:'Could not read the selected view.');
+      }
+      return;
+    }
     setError(null);
 
     // An unparseable ?range= has no defined prior window: compare
@@ -143,7 +159,7 @@ export default function OverviewPage() {
         setError(e instanceof Error ? e.message : String(e));
         // Keep the last successful pair visible alongside the error.
       });
-  }, [range, streamFilterEnabled]);
+  }, [range, streamFilterEnabled,link]);
   const refresh = () => { retry(); history.refresh(); };
   const loading = phase === 'initial';
   const refreshing = phase !== 'idle';
@@ -205,7 +221,7 @@ export default function OverviewPage() {
       <div className={s.header}>
         <div>
           <h1 className={s.title}>Overview</h1>
-          <p className={s.subtitle}>System health at a glance</p>
+          <p className={s.subtitle}>{scope?'Observed server spans in the selected view':'System health at a glance'}</p>
         </div>
         <div className={s.controls}>
           <TimeRangePicker value={range} onChange={setRange} />
@@ -217,18 +233,20 @@ export default function OverviewPage() {
 
       {refreshing && <div className={s.refreshBar} />}
       {error && <StatusBanner kind="error">{error}</StatusBanner>}
+      {!scope && <LinkedSources range={range} />}
       <PartialFailureBanner failures={history.error ? { ...failures, 'Recent alert history': history.error } : failures} onRetry={refresh} />
 
-      <ResilienceBoundary title="Detected Issues panel is unavailable">
+      {!scope && <ResilienceBoundary title="Detected Issues panel is unavailable">
         <DetectedIssuesPanel
           issues={detectedIssues}
           loading={loading || cachedIssues === undefined}
           lookback={range}
         />
-      </ResilienceBoundary>
+      </ResilienceBoundary>}
 
       {/* Key metrics */}
-      {!loading && (
+      {scope && !loading && !summaries.length && !error && <p role="status">No observed server spans. Request health is unknown.</p>}
+      {!loading && (!scope || !!summaries.length) && (
         <div className={s.metricsRow}>
           <div className={s.metricCard}>
             <span className={s.metricValue}>{totalServices}</span>
@@ -256,7 +274,7 @@ export default function OverviewPage() {
         <Card className={s.card}>
           <div className={s.cardHeader}>
             <span className={s.cardTitle}>Services Needing Attention ({issueServices.length})</span>
-            <Link to="/services" className={s.cardLink}>View all services →</Link>
+            <Link to={scope?mappedPath(scope.id,scope.link.view,'services')+'?'+new URLSearchParams({range}):'/services'} className={s.cardLink}>View all services →</Link>
           </div>
           <table className={s.table}>
             <thead>
@@ -272,7 +290,7 @@ export default function OverviewPage() {
               {issueServices.map(({ svc, health }) => (
                 <tr key={svc.service} style={{ background: healthRowBg(health.bucket) }}>
                   <td>
-                    <Link to={`/service/${encodeURIComponent(svc.service)}?range=${range}`} className={s.svcLink} style={{ color: entityColor(svc.service) }}>
+                    <Link to={scope?viewService(scope,svc.service,range):`/service/${encodeURIComponent(svc.service)}?range=${range}`} className={s.svcLink} style={{ color: entityColor(svc.service) }}>
                       {svc.service}
                     </Link>
                   </td>
@@ -284,7 +302,7 @@ export default function OverviewPage() {
                   <td className={s.num}>{(svc.errorRate * 100).toFixed(2)}%</td>
                   <td className={s.num}>{svc.requests.toLocaleString()}</td>
                   <td>
-                    <InvestigateButton
+                    {!scope && <InvestigateButton
                       seed={{
                         question: `The ${svc.service} service is ${health.bucket.replace('_', ' ')}. Investigate the root cause.`,
                         service: svc.service,
@@ -293,7 +311,7 @@ export default function OverviewPage() {
                         latest: 'now',
                       }}
                       title={`Investigate ${svc.service}`}
-                    />
+                    />}
                   </td>
                 </tr>
               ))}
@@ -344,22 +362,22 @@ export default function OverviewPage() {
       {/* Quick links */}
       {!loading && (
         <div className={s.quickLinks}>
-          <Link to="/services" className={s.quickLink}>
+          <Link to={scope?mappedPath(scope.id,scope.link.view,'services')+'?'+new URLSearchParams({range}):'/services'} className={s.quickLink}>
             <span className={s.quickLinkIcon}>📋</span>
             <span>Service Catalog</span>
           </Link>
-          <Link to="/map" className={s.quickLink}>
+          <Link to={scope?mappedPath(scope.id,scope.link.view,'map')+'?'+new URLSearchParams({range}):'/map'} className={s.quickLink}>
             <span className={s.quickLinkIcon}>🗺️</span>
             <span>Service Map</span>
           </Link>
-          <Link to="/traces" className={s.quickLink}>
+          <Link to={scope?mappedPath(scope.id,scope.link.view,'traces')+'?'+new URLSearchParams({range}):'/traces'} className={s.quickLink}>
             <span className={s.quickLinkIcon}>🔍</span>
             <span>Search Traces</span>
           </Link>
-          <Link to="/investigate" className={s.quickLink}>
+          {!scope && <Link to="/investigate" className={s.quickLink}>
             <span className={s.quickLinkIcon}>🤖</span>
             <span>Investigate</span>
-          </Link>
+          </Link>}
         </div>
       )}
     </div>

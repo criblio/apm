@@ -199,8 +199,9 @@ export default function Sidebar({ links }: { links?: SignalLink[] }) {
     const active = links?.find(link => link.view === view);
     if (!applicationId || !active) return [];
     const page = item.to === '/' ? 'overview' : item.to.slice(1);
-    if (!isLogPanel(page) && page !== 'metrics' && page !== 'traces') return [];
-    const type = page === 'services' ? active.type : page === 'metrics' ? 'metrics' : page === 'traces' ? 'spans' : 'logs';
+    if (!isLogPanel(page) && page !== 'metrics' && page !== 'traces' && page !== 'map') return [];
+    const type = page === 'services' ? active.type : page === 'metrics' ? 'metrics' : page === 'traces' || page === 'map' ||
+      (page === 'overview' && (active.type === 'spans' || !links?.some(l=>l.type==='logs'))) ? 'spans' : 'logs';
     const link = active.type === type ? active : links?.find(l => l.type === type);
     return link ? [{ ...item, to: mappedPath(applicationId, link.view, page), exact: true }] : [];
   }) : sections.flat();
