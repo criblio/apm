@@ -11,7 +11,7 @@ bounded trace previews. Allow a [manually reviewed mapping](../sessions/2026-12-
 to a new private view. Link it to an existing application or register a
 new preview. Keep all mapped reads explicit. View-backed monitoring and
 the mapping pilot remain outside the
-[0.30.0 release gate](../../ROADMAP.md). The existing Investigator is unaffected.
+[0.30.0 release gate](../../ROADMAP.md). Investigator grants stay unchanged.
 
 Separate mapping feasibility from publishing a view. The [December 23
 probe](../sessions/2026-12-23-mapping-feasibility.md) demonstrated a
@@ -103,10 +103,28 @@ ambiguous label sets and restrict readings to observed event times. Show
 whole-host context separately. This does not enable the native catalog in a
 secondary monitored application or imply process-level attribution.
 
+## Source revisions and shared panels · December 24
+
+Use immutable Search views for APM edits. Keep the registry stable and
+store only view references, signal types, query digests and the active
+revision per source in the application's shared links. Read legacy links
+as a single revision. On edit, recover the original assignments only from
+a verified definition that the compiler reproduces exactly. Bind fields
+by path in a fresh sample. A replacement or restore switches the active
+reference after confirmation. Unlink sets it to inactive. Keep earlier
+views for rollback. See [the operator workflow](../sessions/2026-12-24-application-sources.md).
+
+Reuse components where the underlying measurements are equivalent.
+A verified span view can supply requests, duration and dependency edges.
+A numeric view can supply samples to the Metrics explorer. Keep separate
+queries and labels for log records. Only send displayed aggregate evidence
+to an Investigator on an explicit request from a monitored service.
+The agent continues to query the monitored source.
+
 ## Consequences
 
-One mapping can be reused across dashboards and alerting, but the view's
-query adds work on every read. Benchmark cost and correctness before choosing
+Each panel that reads a view incurs the cost of its projection.
+Scheduled reads require separate validation. Benchmark cost and correctness before choosing
 materialization. A view permission alone cannot constrain the current
 app-wide grants. A name-only join or a second unrestricted general KQL
 agent would let unrelated sources contaminate an investigation.

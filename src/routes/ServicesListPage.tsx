@@ -1,3 +1,6 @@
+import LinkedSources from './LinkedSources';
+import { useViewScope, viewService } from '../hooks/useViewScope';
+import { applicationSpans } from '../api/applicationSpans';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Menu } from '@capra/core';
@@ -189,6 +192,8 @@ export default function ServicesListPage() {
 }
 
 function ServiceCatalog() {
+  const scope = useViewScope();
+  const link = scope?.link;
   const [range, setRange] = useRangeParam(DEFAULT_RANGE);
   const navigate = useNavigate();
   const location = useLocation();
@@ -202,12 +207,13 @@ function ServiceCatalog() {
   const [anomalies, setAnomalies] = useState<OperationAnomaly[]>([]);
   const [loadingSummaries, setLoadingSummaries] = useState(true);
   const [comparing, setComparing] = useState(true);
+  const [enriching, setEnriching] = useState(false);
   const [loadingSlow, setLoadingSlow] = useState(true);
   const [loadingErrors, setLoadingErrors] = useState(true);
   const [loadingAnomalies, setLoadingAnomalies] = useState(true);
   const [panelCacheUpdatedMs, setPanelCacheUpdatedMs] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [refreshMs, setRefreshMs] = useState<number>(DEFAULT_REFRESH_MS);
+  const [refreshMs, setRefreshMs] = useState<number>(link ? 0 : DEFAULT_REFRESH_MS);
   const [sort, setSort] = useState<SortState>({ key: 'health', dir: 'desc' });
   const [filter, setFilter] = useState<Filter>('all');
   const [term, setTerm] = useState('');
@@ -218,10 +224,32 @@ function ServiceCatalog() {
   // per-panel failures (kept on screen until the next load settles, so the
   // banner no longer blinks off at the start of every poll). This page has
   // its own per-panel loading flags, so `phase` is unused.
-  const { failures, refresh } = usePageLoad(async ({ isCurrent, fail: recordFailure }) => {
+  const { failures, refresh } = usePageLoad(async ({ signal, isCurrent, fail: recordFailure }) => {
+    if (link) {
+      setLoadingSummaries(true);
+      try {
+        const reader=applicationSpans(link,range,signal);
+        const {current,previous}=await reader.summaries();
+        if (!isCurrent()) return;
+        setError(null);
+        setCurrent(current);
+        setPrevSummaries(previous);
+        setLastRefresh(Date.now());
+        setLoadingSummaries(false);
+        setComparing(false);
+        if(!current.length){setBuckets([]);return;}
+        await reader.buckets().then(rows=>{if(isCurrent())setBuckets(rows);}).catch(err=>recordFailure('Service trends',err));
+      } catch(e) {
+        if (isCurrent()) setError(panelMessage(e));
+      } finally {
+        if (isCurrent()) { setLoadingSummaries(false);setComparing(false); }
+      }
+      return;
+    }
     const binSeconds = binSecondsFor(range);
     setLoadingSummaries(true);
     setComparing(true);
+    setEnriching(false);
     setLoadingSlow(true);
     setLoadingErrors(true);
     setLoadingAnomalies(true);
@@ -248,6 +276,7 @@ function ServiceCatalog() {
           });
         });
         setLastRefresh(Date.now());
+        setEnriching(true);
         void listServiceLatencies(range, 'now')
           .then((lat) => {
             if (!lat || !isCurrent()) return;
@@ -258,7 +287,8 @@ function ServiceCatalog() {
               }),
             );
           })
-          .catch(() => { /* latency enrichment is best-effort */ });
+          .catch(() => { /* latency enrichment is best-effort */ })
+          .finally(() => { if (isCurrent()) setEnriching(false); });
       })
       .catch((e: unknown) => {
         if (!isCurrent()) return;
@@ -337,7 +367,7 @@ function ServiceCatalog() {
     })();
 
     await Promise.allSettled([pPrev, pEdges, pAnomalies, pBuckets, pSlowErrors]);
-  }, [range, streamFilterEnabled]);
+  }, [range, streamFilterEnabled, link]);
 
   // Auto-refresh. Re-armed when the load's deps change (as before, when
   // the interval keyed on fetchAll's identity) so a poll doesn't fire
@@ -464,6 +494,7 @@ function ServiceCatalog() {
     return sort.dir === 'desc' ? '▼' : '▲';
   }
 
+  const servicePath=(service:string)=>scope?viewService(scope,service,range):'/service/'+encodeURIComponent(service)+drillSuffix;
   const lastRefreshText = new Date(lastRefresh).toLocaleTimeString();
 
   return (
@@ -472,12 +503,12 @@ function ServiceCatalog() {
         <div>
           <h1 className={s.heroTitle}>Services</h1>
           <div className={s.heroSubtitle}>
-            Changes compare the selected range with the prior window. Alerts use a separate 15-minute window.
+            Changes compare the selected range with the prior window. {scope?'Showing observed server spans.':'Alerts use a separate 15-minute window.'}
           </div>
         </div>
         <div className={s.heroControls}>
           <TimeRangePicker value={range} onChange={setRange} />
-          <div className={s.refreshPicker}>
+          {!scope && <div className={s.refreshPicker}>
             <span
               className={`${s.refreshStatusDot} ${refreshMs > 0 ? s.refreshStatusDotLive : ''}`}
               title={refreshMs > 0 ? `Auto-refresh every ${refreshMs / 1000}s — last: ${lastRefreshText}` : `Auto-refresh off — last: ${lastRefreshText}`}
@@ -494,20 +525,22 @@ function ServiceCatalog() {
                 <Menu.Item key={opt.ms} label={opt.label} onClick={() => setRefreshMs(opt.ms)} />
               ))}
             </Menu>
-          </div>
+          </div>}
           <Button variant="secondary" size="sm" onClick={() => {
             // A deliberate refresh should see a recovery immediately. The
             // framework still deduplicates in-flight reads and navigation.
-            if (getMetricsRead()) clearMetricsCache();
+            if (!scope && getMetricsRead()) clearMetricsCache();
             refresh();
           }}>Refresh now</Button>
         </div>
       </div>
 
       {error && <StatusBanner kind="error">Service data failed to load. {error} {summaries.length > 0 && 'Showing previous results.'}</StatusBanner>}
+      {!scope && <LinkedSources range={range} />}
       <PartialFailureBanner failures={failures} onRetry={() => refresh()} />
 
-      <div className={s.filters} role="group" aria-label="Filter by health">
+      <div className={s.filters} role="group" aria-label="Filter by health"
+        aria-busy={loadingSummaries || comparing || (!scope && (loadingAnomalies || enriching))}>
         {([['all', 'All services'], ['changes', 'Regressions'], ['watch', 'Other errors'], ['quiet', 'No errors']] as const).map(([key, label]) => (
           <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
             <span>{label}</span>
@@ -519,7 +552,7 @@ function ServiceCatalog() {
         <div className={s.catalogHeader}>
           <input type="search" value={term} aria-label="Find a service" placeholder="Find a service…" onChange={e => setTerm(e.target.value)} />
           <span className={s.catalogCount} role="status">
-            {sortedSummaries.length} of {summaries.length} · {getMetricsRead() ? 'Cribl Metrics' : 'Search spans'}
+            {sortedSummaries.length} of {summaries.length} · {scope ? 'Mapped server spans' : getMetricsRead() ? 'Cribl Metrics' : 'Search spans'}
             {loadingSummaries ? ' · Refreshing…' : comparing ? ' · Comparing…' : !error && ' · Updated ' + lastRefreshText}
           </span>
         </div>
@@ -561,9 +594,9 @@ function ServiceCatalog() {
                 const hint = group(health.bucket) === 'changes' ? rootCauseHints.get(svc.service) : null;
                 const prevReqPerMin = prev ? reqPerMin(prev.requests) : undefined;
                 return (
-                  <tr key={svc.service} onClick={() => navigate(`/service/${encodeURIComponent(svc.service)}${drillSuffix}`)}>
+                  <tr key={svc.service} onClick={() => navigate(servicePath(svc.service))}>
                     <td>
-                      <Link to={`/service/${encodeURIComponent(svc.service)}${drillSuffix}`} className={s.svcCell} onClick={(e) => e.stopPropagation()} style={{ textDecoration: 'none', color: 'inherit' }}>
+                      <Link to={servicePath(svc.service)} className={s.svcCell} onClick={(e) => e.stopPropagation()} style={{ textDecoration: 'none', color: 'inherit' }}>
                         <span className={s.svcDot} style={{ background: color }} />
                         <span className={s.svcName}>{svc.service}</span>
                         {(() => {
@@ -574,7 +607,7 @@ function ServiceCatalog() {
                       </Link>
                       {hint && hint.child !== svc.service &&
                         <Link className={s.rootCauseHint} onClick={e => e.stopPropagation()}
-                          to={`/service/${encodeURIComponent(hint.child)}${drillSuffix}`}>
+                          to={servicePath(hint.child)}>
                           {hint.child} · {(hint.errorRate * 100).toFixed(1)}% failed calls
                         </Link>}
                     </td>
@@ -591,7 +624,7 @@ function ServiceCatalog() {
                     <td className={s.sparkCell}><Sparkline data={reqSpark} width={110} height={24} color={color} fill ariaLabel={`Request rate sparkline for ${svc.service}`} /></td>
                     <td className={s.sparkCell}><Sparkline data={p95Spark} width={110} height={24} color={color} strokeWidth={1.5}
                       ariaLabel={p95Spark.length ? `p95 latency sparkline for ${svc.service}` : `No p95 samples for ${svc.service}`} /></td>
-                    <td className={s.actionCell}><InvestigateButton seed={buildHomeRowSeed(svc, health.bucket, prev, range)} title={`Investigate ${svc.service}`} /></td>
+                    <td className={s.actionCell}>{!scope && <InvestigateButton seed={buildHomeRowSeed(svc, health.bucket, prev, range)} title={`Investigate ${svc.service}`} />}</td>
                   </tr>
                 );
               })}
@@ -600,7 +633,7 @@ function ServiceCatalog() {
         )}
       </div>
 
-      <div className={s.panelsFull}>
+      {!scope && <><div className={s.panelsFull}>
         <OperationAnomalyList items={anomalies} loading={loadingAnomalies && !anomalies.length} lookback={range} />
       </div>
 
@@ -623,7 +656,7 @@ function ServiceCatalog() {
           emptyMessage="No errors in this range — all clear."
           staleCacheAgeMs={panelCacheStaleAgeMs}
         />
-      </div>
+      </div></>}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { SourceLink } from '../components/SourceLink';
 import { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, TextField } from '@capra/core';
@@ -5,7 +6,7 @@ import { useQueryParam, useRangeParam } from '@criblio/app-utils/url-state';
 import { TIME_RANGES, durationMs } from '@criblio/app-utils/time';
 import type { SignalLink } from '../api/mappedSignals';
 import { readDirectory, readService, viewLimit } from '../api/mappedServiceReads';
-import { directory, type Observation, type Evidence, type Reading } from '../api/mappedServices';
+import { directory, priorEvidence, type Observation, type Evidence, type Reading } from '../api/mappedServices';
 import { hostQuery, utilization, type Placement } from '../api/mappedHosts';
 import { queryRange, stepForRange } from '../api/metrics';
 import { usePanelRead } from '../hooks/usePanelRead';
@@ -120,7 +121,7 @@ function Comparison({ current, previous, seconds }: { current: Evidence; previou
   );
 }
 
-function Detail({
+export function Detail({
   readings,
   service,
   seconds,
@@ -177,13 +178,13 @@ function Detail({
               <div className={s.controls}>
                 {link.type === 'logs' ? (
                   <>
-                    <Link to={route(link, 'logs', service)}>Browse logs</Link>
-                    <Link to={route(link, 'errors', service)}>View errors</Link>
+                    <SourceLink to={route(link, 'logs', service)}>Browse logs</SourceLink>
+                    <SourceLink to={route(link, 'errors', service)}>View errors</SourceLink>
                   </>
                 ) : link.type === 'metrics' ? (
-                  <Link to={route(link, 'metrics', service)}>Chart metrics</Link>
+                  <SourceLink to={route(link, 'metrics', service)}>Chart metrics</SourceLink>
                 ) : (
-                  <Link to={route(link, 'traces', service)}>Inspect trace</Link>
+                  <SourceLink to={route(link, 'traces', service)}>Inspect trace</SourceLink>
                 )}
               </div>
             </div>
@@ -194,18 +195,7 @@ function Detail({
                 key={i}
                 current={row}
                 seconds={seconds}
-                previous={rows.find(
-                  (old) =>
-                    !old.current &&
-                    old.type === row.type &&
-                    (row.type === 'logs' ||
-                      (old.type === 'spans' && row.type === 'spans' && old.inbound === row.inbound) ||
-                      (row.type === 'metrics' &&
-                        old.type === 'metrics' &&
-                        old.metric === row.metric &&
-                        old.kind === row.kind &&
-                        old.unit === row.unit)),
-                )}
+                previous={priorEvidence(row, rows)}
               />
             ))}
             {hostError && <p role="alert">Host placement unavailable for this view.</p>}

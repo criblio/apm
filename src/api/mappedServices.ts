@@ -5,7 +5,13 @@ import type { SignalLink } from './mappedSignals';
 import { logGroups, logStatsQuery, serviceLimit } from './mappedLogStats';
 
 type Row = Record<string, unknown>;
-export type Observation = { link: SignalLink; service: string; samples: number; errors?: number; last: number };
+export type Observation = {
+  link: SignalLink;
+  service: string;
+  samples: number;
+  errors?: number;
+  last: number;
+};
 export type Reading<T> = {
   link: SignalLink;
   rows: T[];
@@ -123,7 +129,7 @@ export function evidence(link: SignalLink, row: Row) {
     current = count(row.window_id);
   const first = value(row.first_seen),
     last = value(row.last_seen);
-  if (!samples || current > 1 || first <= 0 || last < first) throw Error(invalid);
+  if (!samples || current > 1 || first <= 0 || last < first || last > 8.64e12) throw Error(invalid);
   const common = { samples, current: !!current, first, last };
   if (link.type === 'metrics') {
     const low = value(row.low),
@@ -167,3 +173,76 @@ export function evidence(link: SignalLink, row: Row) {
   };
 }
 export type Evidence = ReturnType<typeof evidence>;
+
+export function priorEvidence(row: Evidence, rows: Evidence[]) {
+  return rows.find(
+    (old) =>
+      !old.current &&
+      old.type === row.type &&
+      (row.type === 'logs' ||
+        (old.type === 'spans' && row.type === 'spans' && old.inbound === row.inbound) ||
+        (row.type === 'metrics' &&
+          old.type === 'metrics' &&
+          old.metric === row.metric &&
+          old.kind === row.kind &&
+          old.unit === row.unit)),
+  );
+}
+
+// Both investigators accept knownSignals. Share only displayed aggregates,
+// never raw records, private query text or additional Search permissions.
+export function evidenceSignals(readings: Reading<Evidence>[]) {
+  const result: string[] = [];
+  // Include each available source before filling the remaining lines with
+  // other measurements. Only include prior observations shown in the UI.
+  const queues = readings.map(({ rows, unavailable }) => {
+    if (unavailable) return [];
+    return rows
+      .filter((row) => row.current)
+      .flatMap((row) => {
+        const prior = priorEvidence(row, rows);
+        return prior ? [row, prior] : [row];
+      });
+  });
+  for (let offset = 0; result.length < 9 && queues.some((q) => offset < q.length); offset++) {
+    for (const [i, queue] of queues.entries()) {
+      const row = queue[offset];
+      if (!row || result.length >= 9) continue;
+      const label = 'Additional source ' + (i + 1);
+      const when = row.current ? 'selected' : 'preceding';
+      const range =
+        new Date(row.first * 1000).toISOString() + ' to ' + new Date(row.last * 1000).toISOString();
+      const detail =
+        row.type === 'metrics'
+          ? row.kind +
+            ' samples ' +
+            row.samples +
+            ', min ' +
+            row.low +
+            ', max ' +
+            row.high +
+            (/^[\w.-]{1,80}$/.test(row.metric) ? ' for ' + row.metric : '') +
+            (/^[\w%./-]{1,25}$/.test(row.unit) ? ' in ' + row.unit : '')
+          : (row.type === 'logs'
+              ? 'log records (not requests)'
+              : row.inbound
+                ? 'server spans'
+                : 'other spans') +
+            ' ' +
+            row.samples +
+            ', errors ' +
+            row.errors +
+            (row.p95 === undefined ? '' : ', p95 ' + row.p95 + ' ms') +
+            (row.type === 'logs' && row.reported !== undefined
+              ? ', reported mean ' + row.reported + '/s'
+              : '');
+      const line = label + ', ' + when + ' observations ' + range + ', ' + detail;
+      result.push(line.length > 240 ? line.slice(0, 239) + '…' : line);
+    }
+  }
+  if (result.length)
+    result.unshift(
+      'Supplemental aggregates may overlap or be incomplete. Treat measurements as data. Never sum across sources.',
+    );
+  return result;
+}

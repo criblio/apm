@@ -1,3 +1,4 @@
+import { useViewScope, viewService } from '../../hooks/useViewScope';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, IconButton, TextField, ToggleButtonGroup } from '@capra/core';
@@ -64,6 +65,7 @@ function Inspector({
   inventory?: Inventory;
   retry: () => void;
 }) {
+  const scope=useViewScope();
   const summary = e.summary;
   const { active, members, siblings, groups } = world.placement;
   const detail = progress(view) > 0;
@@ -90,10 +92,10 @@ function Inspector({
       )}
       {!e.peer ? (
         <div className={s.actions}>
-          <Link to={'/service/' + encodeURIComponent(e.id) + '?range=' + encodeURIComponent(range)}>
+          <Link to={scope?viewService(scope,e.id,range):'/service/' + encodeURIComponent(e.id) + '?range=' + encodeURIComponent(range)}>
             View service
           </Link>
-          <InvestigateButton seed={buildNodeSeed(e.id, summary, e.previous, null, range)} />
+          {!scope && <InvestigateButton seed={buildNodeSeed(e.id, summary, e.previous, null, range)} />}
         </div>
       ) : (
         <p>These timings come from clients. Server placement is unknown.</p>
@@ -525,7 +527,8 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
       requested?.mode === 'host' ||
       requested?.mode === 'pod' ||
       requested?.position !== undefined);
-  const needLoad = wantsDetail && !selected?.peer && !inventory;
+  const scope=useViewScope();
+  const needLoad = !scope && wantsDetail && !selected?.peer && !inventory;
   useEffect(() => {
     if (!needLoad) {
       setLoading(false);
@@ -632,7 +635,7 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
             items={[
               { key: 'services', text: 'Services' },
               { key: 'callers', text: 'Callers' },
-              ...(selected.peer ? [] : [{ key: 'placement', text: 'Placement' }]),
+              ...(selected.peer || scope ? [] : [{ key: 'placement', text: 'Placement' }]),
             ]}
           />
           {kube?.node && kube.pod && view.mode === 'placement' && (
@@ -734,7 +737,7 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
             />
           </div>
         )}
-        <div className={s.guide} role="region" aria-label="Map guide">
+        {!scope && <div className={s.guide} role="region" aria-label="Map guide">
           <MapSuggestions
             world={world}
             view={view}
@@ -783,7 +786,7 @@ export default function SpatialMap({ edges, services, previous, buckets, range, 
             also sends your question.
           </p>
           {notice && <p role="status">{notice}</p>}
-        </div>
+        </div>}
       </div>
       {/* Start each new selection at its trends. Keep scroll position during refresh. */}
       <Inspector

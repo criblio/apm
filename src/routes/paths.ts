@@ -30,7 +30,7 @@ export function isLogPanel(value: string | undefined): value is LogPanel {
   return logPanels.some(tab => tab === value);
 }
 
-export function mappedPath(id: string, view: string, panel: LogPanel | 'metrics' | 'traces') {
+export function mappedPath(id: string, view: string, panel: LogPanel | 'metrics' | 'traces' | 'map' | 'health') {
   return applicationPath(id) + '/signals/' + encodeURIComponent(view) + '/' + panel;
 }
 

@@ -1,3 +1,4 @@
+import LinkedSources from './LinkedSources';
 import { derivedName } from '../api/eventDataset.js';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -1038,6 +1039,7 @@ function ServiceDetail({ serviceName }: { serviceName: string }) {
         })}>Explore metrics →</Link>
       </nav>
 
+      {activeTab === 'overview' && <LinkedSources range={range} service={serviceName} />}
       {activeTab !== 'overview' && (
         <ServiceEvidence key={activeTab} tab={activeTab} service={serviceName} range={range}
           edges={edges} loading={loadingDeps} failed={!!partialFailures['Service dependencies']}

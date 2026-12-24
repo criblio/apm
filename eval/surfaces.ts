@@ -56,6 +56,9 @@ export async function checkServiceRow(app: App, service: string) {
   }
   const filters = app.getByRole('group', { name: 'Filter by health' });
   const labels = { changes: 'Regressions', watch: 'Other errors', quiet: 'No errors' } as const;
+  // Charts can arrive before the prior window, latency and anomaly checks.
+  // A service may move from Other errors to Regressions during that time.
+  await expect(filters, 'Service classifications are still loading').toHaveAttribute('aria-busy', 'false');
   const group = await row.locator('[data-group]').getAttribute('data-group');
   if (group !== 'changes' && group !== 'watch' && group !== 'quiet') throw new Error('Missing health group');
   const filter = filters.getByRole('button', { name: new RegExp('^' + labels[group]) });

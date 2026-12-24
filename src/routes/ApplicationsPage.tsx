@@ -21,7 +21,8 @@ import { useSetupInventory } from './useSetupInventory';
 import s from './ApplicationsPage.module.css';
 import MapTelemetry from './MapTelemetry';
 import { MappedSignals } from './SignalResults';
-import { readSignals, type SignalLink } from '../api/mappedSignals';
+import ApplicationSources from './ApplicationSources';
+import { activeLinks, readSources, type SourceBook } from '../api/mappedSignals';
 
 type Edit = { current?: Application };
 type Change = ReturnType<typeof registration>;
@@ -79,6 +80,10 @@ function ApplicationForm({ registry, binding, current, onCancel, onSaved }: Edit
 
   return <section className={s.card} aria-labelledby="application-editor">
     <h2 id="application-editor">{current ? current.name + ' settings' : 'Add application'}</h2>
+    {current && !change && !changing && <div className={s.lead}>
+      <Link to={applicationPath(current.id)+'/sources'}>Data sources</Link>
+      <span>Inspect and edit mappings for logs, metrics and traces.</span>
+    </div>}
     {reserve && current ? <p role="status">Reserve monitoring for <strong>{current.name}</strong> on <code>{current.dataset}</code> in
       {' '}<code>{REGISTRY_KEY}</code> for everyone? This locks the source to this application. Open it to review
       event storage, Search workload and creation of schedules separately. Nothing starts automatically.</p>
@@ -140,21 +145,32 @@ function ApplicationPreview({ app }: { app: Application }) {
   const [source, setSource] = useState<Awaited<ReturnType<typeof verifySource>>>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const [links, setLinks] = useState<SignalLink[]>([]);
+  const [book, setBook] = useState<SourceBook>();
   useEffect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
-    void Promise.all([verifySource(app, signal), app.kind === 'view' ? readSignals(app, signal) : []]).then(([metadata, mapped]) => {
-      if (!controller.signal.aborted) { setLinks(mapped); setSource(metadata); }
-    }).catch(e => {
+    void (async () => {
+      if (app.kind === 'view') {
+        const sources = await readSources(app,signal);
+        if (controller.signal.aborted) return;
+        if (sources.some(s => s.revisions[0].view === app.dataset)) {
+          setBook(sources);
+          return;
+        }
+      }
+      const metadata = await verifySource(app, signal);
+      if (!controller.signal.aborted) setSource(metadata);
+    })().catch(e => {
       if (!controller.signal.aborted) setError(e instanceof Error && e.name === 'Error' ? e.message :
         'Could not verify source access. Check Search and retry.');
     });
     return () => controller.abort();
   }, [app, retry]);
 
-  const primaryLink = links.find(link => link.view === app.dataset);
-  if (source && primaryLink) return <Navigate replace to={links.length > 1
+  const links = activeLinks(book ?? []);
+  const primaryLink = links[0];
+  if (book && !primaryLink) return <Navigate replace to={applicationPath(app.id)+'/sources'} />;
+  if (primaryLink) return <Navigate replace to={links.length > 1
     ? mappedPath(app.id, primaryLink.view, 'services') : signalPath(app.id, primaryLink)} />;
 
   return <section className={s.card} aria-label="Application preview">
@@ -192,10 +208,11 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
   if (id) {
     const app = apps.find(item => item.id === id);
     if (!app) return <p role="alert">Application unavailable. Check the link or choose another application.</p>;
-    if (mapped || extra === 'signals') {
+    if (mapped || extra === 'signals' || extra === 'sources') {
       if (app !== primary && (app.dataset === binding.dataset || app.dataset === binding.eventDataset)) {
         return <p role="alert">This source conflicts with the installed application. Check Configuration.</p>;
       }
+      if (extra === 'sources') return <ApplicationSources key={app.id} app={app} binding={binding} registry={registry} />;
       return mapping ? <MapTelemetry binding={binding} registry={registry}
         destination={{ id: app.id, name: app.name, service: mapping.service }}
         close={() => setMapping(undefined)}
@@ -204,7 +221,7 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
           const params = target.id === app.id && mapping.service ? '?' + new URLSearchParams({ service:mapping.service }) : '';
           navigate(mappedPath(target.id,link.view,'services') + params, { state: { linked: true } });
         }} />
-        : <MappedSignals app={app} add={service => setMapping({service})} />;
+        : <MappedSignals key={app.id} app={app} add={service => setMapping({service})} />;
     }
     if (app === primary) return <Navigate to="/" replace />;
     if (app.monitoring) return <a href={installationLink(monitoringPath(app.id) + '/')} target="_top">Open monitoring for {app.name}</a>;
@@ -223,8 +240,8 @@ function ApplicationDirectory({ binding, id }: { binding: Binding; id?: string }
     { id: 'dataset', label: 'Source', render: (dataset, app) => <>{dataset}{app.kind === 'view' ? ' · View' : ''}</> },
     { id: 'kind', label: 'Mode', render: (_, app) => app.id === primary.id ? 'Installed' : app.monitoring ? 'Monitoring' : 'Preview' },
     { id: 'id', label: 'Actions', render: (_, app) => <div className={s.actions}>
-      <Button size="sm" variant="tertiary" aria-label={'Mapped signals for ' + app.name}
-        onClick={() => navigate(applicationPath(app.id) + '/signals')}>Mapped signals</Button>
+      <Button size="sm" variant="tertiary" aria-label={'Data sources for ' + app.name}
+        onClick={() => navigate(applicationPath(app.id) + '/sources')}>Data sources</Button>
       {app.monitoring
       ? <a href={installationLink(monitoringPath(app.id) + '/')} target="_top" aria-label={'Open ' + app.name}>Open</a>
       : <Link to={applicationPath(app.id)}
@@ -267,7 +284,7 @@ export default function ApplicationsPage() {
   const loadError = useDatasetLoadError();
   const saved = useStore(hasSavedSource);
   // A legacy CLI installation can have existing searches without settings.
-  const { inventory, problem } = useSetupInventory(!saved && !loadError && (!extra || !!mapped || extra === 'signals'), dataset, 0);
+  const { inventory, problem } = useSetupInventory(!saved && !loadError && (!extra || !!mapped || extra === 'signals' || extra === 'sources'), dataset, 0);
   return <>
     <div className={s.header}>
       <PageHeader breadcrumbs={<Breadcrumbs><Breadcrumb>Applications</Breadcrumb></Breadcrumbs>}
@@ -275,7 +292,7 @@ export default function ApplicationsPage() {
     </div>
     <div className={s.grid}>
       {loadError || problem ? <p role="alert">Could not verify the installed application. Check Configuration and reload.</p>
-        : extra && !mapped && extra !== 'signals' ? <p role="alert">This application link is unavailable. Choose another application.</p>
+        : extra && !mapped && extra !== 'signals' && extra !== 'sources' ? <p role="alert">This application link is unavailable. Choose another application.</p>
         : !saved && !inventory ? <p role="status">Checking the installed application…</p>
         : inventory?.fresh ? <p>Connect your first application before adding another. <Link to={SETUP_PATH}>Open setup guide</Link></p>
         : <ApplicationDirectory key={JSON.stringify([dataset, eventDataset, applicationId])} id={applicationId}

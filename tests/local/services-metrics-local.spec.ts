@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { installPreviewBase } from '../helpers/apmApp';
 import { activeAlertFor, incidentFor, issueFor, serviceCell } from '../../eval/serviceCells';
@@ -11,7 +12,7 @@ async function fixture(page: Page) {
   });
   const queries: string[] = [];
   const jobs = new Map<string,string>();
-  const mode = { denied: false, empty: false, review: false, missing: 'none' as 'none' | 'inventory' | 'all' | 'latency-and-status' };
+  const mode = { prior: undefined as Promise<void> | undefined, denied: false, empty: false, review: false, missing: 'none' as 'none' | 'inventory' | 'all' | 'latency-and-status' };
   const history = { denied: false, rows: [] as object[] };
   const alerts = { denied: false, rows: [] as object[] };
   const now = Math.floor(Date.now() / 1000);
@@ -49,6 +50,7 @@ async function fixture(page: Page) {
       if (mode.denied) return route.fulfill({ status: 403, json: { message: 'Forbidden' } });
       if (mode.empty) return route.fulfill(result([]));
       const current = url.searchParams.get('latest') === 'now';
+      if (!current && mode.prior && q.includes('criblapm_requests_total')) await mode.prior;
       if (current && mode.missing === 'inventory' && q.includes('svc="inventory"')) {
         return route.fulfill(result([]));
       }
@@ -319,6 +321,31 @@ test('fault eval requires exact affected services, even when another service men
   await expect(page.locator(incidentFor('ad'))).toContainText('Identified');
 });
 
+test('service triage waits for the delayed prior window before choosing a health filter', async ({page})=>{
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const {mode}=await fixture(page);
+  let release!:()=>void;
+  mode.prior=new Promise<void>(resolve=>{release=resolve;});
+  await page.goto('/services?range=-15m');
+  const filters=page.getByRole('group',{name:'Filter by health'});
+  const health=page.getByRole('row').filter({hasText:'checkout'}).first().locator('[data-group]');
+  await expect(page.getByRole('img',{name:'p95 latency sparkline for checkout'})).toBeVisible();
+  await expect(health).toHaveAttribute('data-group','watch');
+  await expect(filters).toHaveAttribute('aria-busy','true');
+  await filters.evaluate(el=>el.addEventListener('click',event=>{
+    const label=(event.target as HTMLElement).closest('button')?.querySelector('span')?.textContent;
+    if(label && label!=='All services') el.setAttribute('data-last-choice',label);
+  }));
+  const check=checkServiceRow(page,'checkout');
+  const timer=setTimeout(release,400);
+  try {
+    await check;
+    await expect(health).toHaveAttribute('data-group','changes');
+    await expect(filters).toHaveAttribute('data-last-choice','Regressions');
+    await expect(filters.getByRole('button',{name:/^All services/})).toHaveAttribute('aria-pressed','true');
+  } finally { clearTimeout(timer);release(); }
+});
+
 test('eval follows scoped service evidence, accepts empty logs and verifies the plotted metric', async ({ page }) => {
   await page.setViewportSize({ width: 1800, height: 1000 });
   const { mode } = await fixture(page);
@@ -553,6 +580,43 @@ async function serverFixture(page: Page, incomplete = false) {
   });
   return { posts, history, jobs, queries };
 }
+
+test('linked evidence stays on demand and the service investigation stays on its monitored dataset', async ({page})=>{
+  const { posts, jobs } = await serverFixture(page, false);
+  const query='dataset="private_input" | project body';
+  const view='checkout_events';
+  const digest=createHash('sha256').update(query).digest('hex');
+  await page.route('**/kvstore/applications/primary/signals',route=>route.fulfill({json:{
+    version:1,applicationId:'primary',dataset:'otel',links:[{type:'logs',view,digest}],
+  }}));
+  await page.route('**/search/dataset/views/'+view,route=>route.fulfill({json:{items:[{id:view,query}]}}));
+  await page.route('**/search/jobs/*/results**',async route=>{
+    const id=new URL(route.request().url()).pathname.split('/').at(-2)!;
+    if(!jobs.get(id)?.startsWith('dataset="checkout_events"'))return route.fallback();
+    const now=Math.floor(Date.now()/1000);
+    const result={window_id:1,first_seen:now-40,last_seen:now-20,samples:22,errors:3,warnings:2,rates:0,durations:0,body:'never send'};
+    return route.fulfill({contentType:'application/x-ndjson',
+      body:JSON.stringify({isFinished:true,totalEventCount:1})+'\n'+JSON.stringify(result)+'\n'});
+  });
+  await page.goto('/services?range=-6h');
+  await openService(page,'checkout');
+  const section=page.getByRole('region',{name:'Additional telemetry'});
+  const reads=()=>[...jobs.values()].filter(q=>q.startsWith('dataset="checkout_events"'));
+  await expect(section.getByRole('link',{name:/checkout_events/})).toHaveAttribute('href',/logs\?service=checkout&range=-6h/);
+  expect(reads()).toHaveLength(0);
+  await section.getByRole('button',{name:'Compare linked evidence'}).click();
+  await expect(section.getByText('Investigate with linked evidence')).toBeVisible();
+  expect(reads()).toHaveLength(1);
+  expect(reads()[0]).toContain('"checkout"');
+  expect(posts).toHaveLength(0);
+  await section.getByText('Investigate with linked evidence').click();
+  await expect.poll(()=>posts.length).toBe(1);
+  const seed=JSON.parse(posts[0]);
+  expect(seed).toMatchObject({datasetId:'otel',service:'checkout',earliest:'-6h'});
+  expect(seed.knownSignals.join(' ')).toContain('log records (not requests) 22, errors 3');
+  expect(seed.serviceReview).toBeTruthy();
+  expect(posts[0]).not.toMatch(/never send|checkout_events|private_input/);
+});
 
 test('the unedited six-hour Service Detail action requires metrics and an application waterfall', async ({ page }) => {
   const { posts, jobs, queries } = await serverFixture(page, true);

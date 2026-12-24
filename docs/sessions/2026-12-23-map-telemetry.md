@@ -1,5 +1,9 @@
 # Map telemetry to an application
 
+For current navigation, editing, testing and recovery, see [Application
+data sources](2026-12-24-application-sources.md). This entry records the
+original creation workflow.
+
 December 23, 2026 · 0.24.3 candidate · [ADR 0002](../decisions/0002-telemetry-mapping.md)
 · [Leader tests](2026-12-23-mapping-feasibility.md)
 

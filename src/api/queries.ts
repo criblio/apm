@@ -1538,23 +1538,27 @@ export function serviceTimeSeries(
   binSeconds: number,
   service?: string,
   opts?: QueryOpts,
+  view?: { dataset: string; splitAt?: number },
 ): string {
   const svcFilter = service ? `| where svc==${kqlStringLiteral(service)}` : '';
   const bin = kqlInteger(binSeconds, { min: 1, max: 86_400 });
-  return `${spansBase()}
+  const group = view?.splitAt !== undefined
+    ? 'window_id=iff(_time>='+kqlInteger(view.splitAt,{min:1,max:9999999999})+',1,0)'
+    : 'bucket=bin(_time, '+bin+'s)';
+  return `${spansBase(view?.dataset)}
     | extend svc=${svcExpr(opts)},
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
             is_error=(${statusCodeExpr(opts)}=="2")
     ${svcFilter}
-    ${ENTRY_SPAN_KIND_CLAUSE}
+    ${view ? '| where kind==2' : ENTRY_SPAN_KIND_CLAUSE}
     ${streamFilterSpanKqlClause()}
     | summarize requests=count(),
                 errors=countif(is_error),
                 p50_us=percentile(dur_us, 50),
                 p95_us=percentile(dur_us, 95),
-                p99_us=percentile(dur_us, 99)
-      by svc, bucket=bin(_time, ${bin}s)
-    | sort by svc asc, bucket asc`;
+                p99_us=percentile(dur_us, 99)${view?.splitAt !== undefined ? ', last_seen=max(_time)' : ''}
+      by svc, ${group}
+    | sort by svc asc, ${view?.splitAt !== undefined ? 'window_id' : 'bucket'} asc`;
 }
 
 /**
@@ -2212,8 +2216,8 @@ export function messagingDependencies(opts?: QueryOpts): string {
  * what makes paymentUnreachable light up the checkout→payment edge
  * instead of just the payment node.
  */
-export function dependencies(opts?: QueryOpts): string {
-  return `${spansBase()}
+export function dependencies(opts?: QueryOpts, dataset?: string): string {
+  return `${spansBase(dataset)}
     | extend svc=${svcExpr(opts)},
             parent=tostring(parent_span_id),
             dur_us=(toreal(end_time_unix_nano)-toreal(start_time_unix_nano))/1000.0,
@@ -2222,7 +2226,7 @@ export function dependencies(opts?: QueryOpts): string {
     ${streamFilterSpanKqlClause()}
     | project trace_id, parent, svc, dur_us, is_error
     | join kind=inner (
-        ${spansBase()}
+        ${spansBase(dataset)}
         | extend psvc=${svcExpr(opts)},
                 psid=tostring(span_id)
         | project trace_id, psid, psvc
