@@ -12,7 +12,7 @@ async function fixture(page: Page) {
   });
   const queries: string[] = [];
   const jobs = new Map<string,string>();
-  const mode = { denied: false, empty: false, review: false, missing: 'none' as 'none' | 'inventory' | 'all' | 'latency-and-status' };
+  const mode = { prior: undefined as Promise<void> | undefined, denied: false, empty: false, review: false, missing: 'none' as 'none' | 'inventory' | 'all' | 'latency-and-status' };
   const history = { denied: false, rows: [] as object[] };
   const alerts = { denied: false, rows: [] as object[] };
   const now = Math.floor(Date.now() / 1000);
@@ -50,6 +50,7 @@ async function fixture(page: Page) {
       if (mode.denied) return route.fulfill({ status: 403, json: { message: 'Forbidden' } });
       if (mode.empty) return route.fulfill(result([]));
       const current = url.searchParams.get('latest') === 'now';
+      if (!current && mode.prior && q.includes('criblapm_requests_total')) await mode.prior;
       if (current && mode.missing === 'inventory' && q.includes('svc="inventory"')) {
         return route.fulfill(result([]));
       }
@@ -318,6 +319,31 @@ test('fault eval requires exact affected services, even when another service men
   await expect(page.locator(issueFor('ad'))).toHaveText('ad');
   await expect(page.locator(activeAlertFor('ad'))).toHaveText('Pendingad');
   await expect(page.locator(incidentFor('ad'))).toContainText('Identified');
+});
+
+test('service triage waits for the delayed prior window before choosing a health filter', async ({page})=>{
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  const {mode}=await fixture(page);
+  let release!:()=>void;
+  mode.prior=new Promise<void>(resolve=>{release=resolve;});
+  await page.goto('/services?range=-15m');
+  const filters=page.getByRole('group',{name:'Filter by health'});
+  const health=page.getByRole('row').filter({hasText:'checkout'}).first().locator('[data-group]');
+  await expect(page.getByRole('img',{name:'p95 latency sparkline for checkout'})).toBeVisible();
+  await expect(health).toHaveAttribute('data-group','watch');
+  await expect(filters).toHaveAttribute('aria-busy','true');
+  await filters.evaluate(el=>el.addEventListener('click',event=>{
+    const label=(event.target as HTMLElement).closest('button')?.querySelector('span')?.textContent;
+    if(label && label!=='All services') el.setAttribute('data-last-choice',label);
+  }));
+  const check=checkServiceRow(page,'checkout');
+  const timer=setTimeout(release,400);
+  try {
+    await check;
+    await expect(health).toHaveAttribute('data-group','changes');
+    await expect(filters).toHaveAttribute('data-last-choice','Regressions');
+    await expect(filters.getByRole('button',{name:/^All services/})).toHaveAttribute('aria-pressed','true');
+  } finally { clearTimeout(timer);release(); }
 });
 
 test('eval follows scoped service evidence, accepts empty logs and verifies the plotted metric', async ({ page }) => {

@@ -908,6 +908,7 @@ test('the regular request catalog, overview and map use only the chosen span vie
   });
   await page.goto(path+'/health?range=-1h');
   const table=page.getByRole('table',{name:'Service health'});
+  await expect(page.getByRole('status').filter({hasText:'Mapped server spans'})).toBeVisible();
   await expect(table.getByRole('link',{name:'payments'})).toHaveAttribute('href',/orders_filtered\/services\?service=payments&range=-1h/);
   await expect(table).toContainText('60');
   await expect(page.getByRole('button',{name:'Investigate'})).toHaveCount(0);

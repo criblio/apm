@@ -79,8 +79,18 @@ Local fixtures cover both themes, keyboard navigation, immutable edits,
 rollback, unlink, changed definitions, native refresh failure, service and
 map isolation, metric selection and the Investigator handoff. The staging
 read check recovered all four assignments from an existing log view
-without rewriting it. Local model responses and metric and span views are
-simulated.
+without rewriting it. Three private inline searches on the staging engine
+checked a synthetic gauge, a failed incoming span and a failed dependency.
+The gauge returned 40, the summary counted one failed request in the
+correct interval and the map join returned the expected caller, child and
+20 ms duration. These searches used no customer datasets. They do not
+exercise stored metric or span view permissions. Model responses in the
+browser suite are simulated.
+
+A delayed comparison exposed a race during the Services eval. A row with
+errors can move to Regressions as the previous window arrives. The filter
+group reports when classification inputs are loading and the eval waits
+for them before choosing a filter. A delayed fixture exercises the change.
 
 Before scheduling, verify real metric and span mappings on eligible
 datasets, test restricted readers and the actual scheduler identity,

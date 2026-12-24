@@ -207,6 +207,7 @@ function ServiceCatalog() {
   const [anomalies, setAnomalies] = useState<OperationAnomaly[]>([]);
   const [loadingSummaries, setLoadingSummaries] = useState(true);
   const [comparing, setComparing] = useState(true);
+  const [enriching, setEnriching] = useState(false);
   const [loadingSlow, setLoadingSlow] = useState(true);
   const [loadingErrors, setLoadingErrors] = useState(true);
   const [loadingAnomalies, setLoadingAnomalies] = useState(true);
@@ -248,6 +249,7 @@ function ServiceCatalog() {
     const binSeconds = binSecondsFor(range);
     setLoadingSummaries(true);
     setComparing(true);
+    setEnriching(false);
     setLoadingSlow(true);
     setLoadingErrors(true);
     setLoadingAnomalies(true);
@@ -274,6 +276,7 @@ function ServiceCatalog() {
           });
         });
         setLastRefresh(Date.now());
+        setEnriching(true);
         void listServiceLatencies(range, 'now')
           .then((lat) => {
             if (!lat || !isCurrent()) return;
@@ -284,7 +287,8 @@ function ServiceCatalog() {
               }),
             );
           })
-          .catch(() => { /* latency enrichment is best-effort */ });
+          .catch(() => { /* latency enrichment is best-effort */ })
+          .finally(() => { if (isCurrent()) setEnriching(false); });
       })
       .catch((e: unknown) => {
         if (!isCurrent()) return;
@@ -535,7 +539,8 @@ function ServiceCatalog() {
       {!scope && <LinkedSources range={range} />}
       <PartialFailureBanner failures={failures} onRetry={() => refresh()} />
 
-      <div className={s.filters} role="group" aria-label="Filter by health">
+      <div className={s.filters} role="group" aria-label="Filter by health"
+        aria-busy={loadingSummaries || comparing || (!scope && (loadingAnomalies || enriching))}>
         {([['all', 'All services'], ['changes', 'Regressions'], ['watch', 'Other errors'], ['quiet', 'No errors']] as const).map(([key, label]) => (
           <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
             <span>{label}</span>
@@ -547,7 +552,7 @@ function ServiceCatalog() {
         <div className={s.catalogHeader}>
           <input type="search" value={term} aria-label="Find a service" placeholder="Find a service…" onChange={e => setTerm(e.target.value)} />
           <span className={s.catalogCount} role="status">
-            {sortedSummaries.length} of {summaries.length} · {getMetricsRead() ? 'Cribl Metrics' : 'Search spans'}
+            {sortedSummaries.length} of {summaries.length} · {scope ? 'Mapped server spans' : getMetricsRead() ? 'Cribl Metrics' : 'Search spans'}
             {loadingSummaries ? ' · Refreshing…' : comparing ? ' · Comparing…' : !error && ' · Updated ' + lastRefreshText}
           </span>
         </div>
