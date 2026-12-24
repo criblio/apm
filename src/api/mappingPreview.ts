@@ -8,12 +8,16 @@ function read(query: string, range: ViewWindow, limit: number, signal: AbortSign
   return runQuery(query, String(range.start), String(range.end), limit, signal);
 }
 
+// Keep both intervals fixed across slow reviews and allow four minutes for ingestion.
+export function sampleRange(minutes: number) {
+  const end = Math.floor(Date.now() / 60000) * 60 - 240;
+  return { start: end - minutes * 60, end };
+}
+
 export async function inspectFields(dataset: string, minutes: number, signal: AbortSignal) {
   if (![10, 30, 60].includes(minutes)) throw Error('Choose a sample interval.');
   await verifySource({ id: '', dataset, name: '', kind: 'dataset' }, signal);
-  // Use a fixed, closed interval for every comparison, even across slow reviews.
-  const end = Math.floor(Date.now() / 60000) * 60 - 240;
-  const range = { start: end - minutes * 60, end };
+  const range = sampleRange(minutes);
   const profile = profileFields(await read(datasetQuery(dataset) + ' | limit 200', range, 200, signal));
   if (!profile.fields.length) throw Error('No usable scalar fields in this sample. Try a longer interval or another source.');
   return { profile, range };

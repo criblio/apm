@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Button, TextField, ToggleButtonGroup } from '@capra/core';
 import { applicationList, validDataset, REGISTRY_KEY, type Registry, type Binding } from '../api/applications';
 import { forSignal, roles, signals, suggest, type Mapping, type Profile, type Signal } from '../api/telemetryMapping';
+import { rebind, type Recipe } from '../api/mappingRecipe';
 import { askMapper } from '../api/mapperAgent';
 import { discoverServices, inspectFields, previewMapping, type MappingPreview } from '../api/mappingPreview';
 import {
   attachSignal, readSignals, publishView, reviewLink, signalKey, verifyPublication,
-  type LinkReview, type Publication, type SignalLink,
+  type EditSource, type LinkReview, type Publication, type SignalLink,
 } from '../api/mappedSignals';
 import { directory, directoryQuery, observations } from '../api/mappedServices';
 import { readViews } from '../api/mappedServiceReads';
@@ -19,6 +20,7 @@ import s from './ApplicationsPage.module.css';
 type Props = {
   binding: Binding; registry: Registry; close: () => void;
   destination?: { id: string; name: string; service?: string };
+  revision?: EditSource & { recipe?: Recipe };
   saved: (app: LinkReview['app'], link: SignalLink) => void;
 };
 
@@ -104,10 +106,12 @@ function Summary({ preview }: { preview: MappingPreview }) {
 
 const makeId = (type: Signal) => 'apm_' + type + '_' + crypto.randomUUID().slice(0, 12).replace('-', '');
 
-export default function MapTelemetry({ binding, registry, saved, close, destination }: Props) {
-  const [dataset, setDataset] = useState('');
+export default function MapTelemetry({ binding, registry, saved, close, destination, revision }: Props) {
+  const source = revision?.before[revision.index];
+  const old = source && source.active !== null ? source.revisions[source.active] : undefined;
+  const [dataset, setDataset] = useState(revision?.recipe?.dataset ?? '');
   const [minutes, setMinutes] = useState(10);
-  const [type, setType] = useState<Signal>('logs');
+  const [type, setType] = useState<Signal>(old?.type ?? 'logs');
   const [sample, setSample] = useState<Awaited<ReturnType<typeof inspectFields>>>();
   const [plan, setPlan] = useState<Mapping>();
   const [hint, setHint] = useState('');
@@ -140,17 +144,18 @@ export default function MapTelemetry({ binding, registry, saved, close, destinat
   }
 
   return <section className={s.mapper} aria-label="Map telemetry">
-    <div className={s.lead}><h2>Map telemetry</h2><Button variant="tertiary" onClick={close} disabled={busy}>Close</Button></div>
+    <div className={s.lead}><h2>{old ? 'Edit '+old.view : 'Map telemetry'}</h2><Button variant="tertiary" onClick={close} disabled={busy}>Close</Button></div>
     <ol className={s.steps}>{['Source', 'Fields', 'Review view', 'Link to APM'].map((title, i) =>
       <li key={title} aria-current={step === i + 1 ? 'step' : undefined}>{i + 1} · {title}</li>)}</ol>
     {sample && <p><strong>{labels[type]} · {id}</strong> · {new Date(sample.range.start * 1000).toLocaleString()}
       {' – '}{new Date(sample.range.end * 1000).toLocaleTimeString()} (local)</p>}
     <fieldset className={s.controls} disabled={busy}>
       {!plan && <>
-        {destination && <p>Adding telemetry to <strong>{destination.name}</strong>{destination.service && <> for <strong>{destination.service}</strong></>}.
+        {old && <p>Publish a new {labels[type]} revision for <strong>{destination?.name}</strong>. The current view remains active until you confirm the switch. {revision?.recipe && 'Inspect fields to reopen your saved selections.'}</p>}
+        {!old && destination && <p>Adding telemetry to <strong>{destination.name}</strong>{destination.service && <> for <strong>{destination.service}</strong></>}.
           Select any available signal. Each service can have logs, metrics and traces.</p>}
         <p>Project existing Search events into a new Dataset View. Your original dataset, monitoring and history stay in place.</p>
-        <ToggleButtonGroup aria-label="Signal" selectionMode="single" disallowEmptySelection disabled={busy}
+        <ToggleButtonGroup aria-label="Signal" selectionMode="single" disallowEmptySelection disabled={busy || !!old}
           selectedKeys={new Set([type])} onSelectionChange={keys => setType([...keys][0] as Signal)}
           items={signals.map(key => ({ key, text: labels[key] }))} />
         <TelemetrySource draft={dataset} onChange={setDataset} saving={busy} eventDataset={binding.eventDataset} />
@@ -163,7 +168,9 @@ export default function MapTelemetry({ binding, registry, saved, close, destinat
         <div className={s.actions}><Button variant="primary" disabled={busy || !validDataset(id, 'dataset') || id === binding.eventDataset}
           onClick={() => void run('Profiling fields', async signal => {
             const result = await inspectFields(id, minutes, signal);
-            setSample(result); setPlan(suggest(result.profile, type)); setView(makeId(type));
+            const restore = revision?.recipe && revision.recipe.dataset === id;
+            setPlan(restore && revision.recipe ? rebind(revision.recipe,result.profile) : suggest(result.profile,type));
+            setSample(result); setHint(restore ? 'Saved selections restored. Review them against the new sample.' : ''); setView(makeId(type));
           })}>Inspect fields</Button></div>
       </>}
       {sample && plan && !preview && <>
@@ -189,7 +196,7 @@ export default function MapTelemetry({ binding, registry, saved, close, destinat
           <summary>Assign this filter to a service from an existing application</summary>
           <p>Find up to 100 service names on spans or linked views in the sample interval. Choose a name only if it uniquely identifies the service.</p>
           <div className={s.fields}>
-            <label>Application to search<select value={target} onChange={e => {
+            <label>Application to search<select disabled={!!destination} value={target} onChange={e => {
               setTarget(e.target.value); setNames([]); setPlan({ ...plan, fixedService: '' });
             }}>
               <option value="">Choose an application</option>
@@ -238,28 +245,28 @@ export default function MapTelemetry({ binding, registry, saved, close, destinat
       {link && <>
         <p role="status">Verified <strong>{link.view}</strong> against the preview in both intervals. The view remains in Search if you close now.</p>
         {!review ? <>
-          <label>Destination<select value={target} onChange={e => setTarget(e.target.value)}>
+          <label>Destination<select disabled={!!destination} value={target} onChange={e => setTarget(e.target.value)}>
             <option value="">New preview application</option>
             {apps.map(app => <option key={app.id} value={app.id}>{app.name} · {app.dataset}</option>)}
           </select></label>
           {!target && <TextField label="New application name" value={name} onChange={setName} maxLength={80} disabled={busy} />}
           <div className={s.actions}><Button variant="primary" disabled={busy || (!target && !name.trim())}
-            onClick={() => void run('Checking application links', async signal => setReview(await reviewLink(registry, binding, target, name, link, signal)))}>
+            onClick={() => void run('Checking application links', async signal => setReview(await reviewLink(registry, binding, target, name, link, signal, revision)))}>
             Review link</Button></div>
         </> : <>
           {destination?.service && <p>Check that the new view reports the exact service name <strong>{destination.service}</strong>.
             Different names appear as separate services.</p>}
-          <p>Link <strong>{link.view}</strong> to <strong>{review.app.name}</strong> in <code>{signalKey(review.app)}</code>
+          <p>{old ? <>Replace <strong>{old.view}</strong> with </> : 'Link '}<strong>{link.view}</strong> {old?'for':'to'} <strong>{review.app.name}</strong> in <code>{signalKey(review.app)}</code>
             {review.change && <> and add a preview to <code>{REGISTRY_KEY}</code></>} for everyone using APM?
             Only confirm if the mapped names uniquely identify services in this application. Equal names across linked views
             will appear on the same service page. Use a scope filter for overlapping environments or namespaces.
-            Members need access to the view definition in Search. This enables on-demand reads only. Existing links, history and alerts stay in place.</p>
-          <div className={s.actions}><Button variant="secondary" onClick={back} disabled={busy}>Change destination</Button>
+            Members need access to the view definition in Search. This enables on-demand reads only. {old?'Old links to this revision will stop opening. You can restore it from Data sources.':'Existing links stay in place.'} History and alerts stay in place.</p>
+          <div className={s.actions}><Button variant="secondary" onClick={back} disabled={busy}>{destination?'Back':'Change destination'}</Button>
             <Button variant="primary" disabled={busy} onClick={() => void run('Saving link',
               async signal => {
                 await attachSignal(review, signal);
                 saved(review.app, review.link);
-              })}>Confirm link</Button></div>
+              })}>{old?'Confirm replacement':'Confirm link'}</Button></div>
         </>}
       </>}
     </fieldset>

@@ -118,3 +118,24 @@
 .workspace > .lead { border-bottom: 1px solid var(--cds-color-border-subtle); padding-bottom: 14px; }
 .workspace > .lead > div { min-width: 0; }
 .workspace > .lead select { margin-left: 8px; color: inherit; background: var(--cds-color-bg); max-width: 100%; }
+.assignments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px,100%), 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.assignments > div {
+  border-top: 1px solid var(--cds-color-border-subtle);
+  padding-block-start: 8px;
+}
+.assignments dd {
+  margin: 4px 0 0;
+  color: var(--cds2-color-foreground-default);
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+
+.viewPanel {
+  min-width: 0;
+  --map-page-height: max(600px, calc(100dvh - 194px));
+}

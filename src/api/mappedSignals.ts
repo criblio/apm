@@ -84,51 +84,116 @@ export function signalKey(app: Application) {
   return 'applications/' + app.id + '/signals';
 }
 
-export async function readSignals(app: Application, signal: AbortSignal): Promise<SignalLink[]> {
-  const result = await kvGetJson<unknown>(signalKey(app), signal);
-  if (!result.found) return [];
-  const raw = result.value;
-  const ids = new Set<string>();
-  const invalid = 'Invalid signal links. Ask an administrator to check ' + signalKey(app) + '.';
-  if (!raw || typeof raw !== 'object' || !('version' in raw) || raw.version !== 1 ||
-      !('dataset' in raw) || raw.dataset !== app.dataset || !('applicationId' in raw) || raw.applicationId !== app.id ||
-      !('links' in raw) || !Array.isArray(raw.links) || Object.keys(raw).length !== 4) throw Error(invalid);
-  for (const link of raw.links) {
-    if (!link || !signals.includes(link.type) || typeof link.view !== 'string' || !validDataset(link.view, 'view') ||
-        ids.has(link.view) || typeof link.digest !== 'string' || !/^[0-9a-f]{64}$/.test(link.digest) ||
-        Object.keys(link).length !== 3) throw Error(invalid);
-    ids.add(link.view);
-  }
-  return raw.links;
+export type Source = { revisions: SignalLink[]; active: number | null };
+export type SourceBook = Source[];
+
+function checkLink(link: unknown, ids: Set<string>, invalid: string): asserts link is SignalLink {
+  if (!link || typeof link !== 'object' || !('type' in link) || !signals.some(type => type === link.type) ||
+      !('view' in link) || typeof link.view !== 'string' || !validDataset(link.view, 'view') || ids.has(link.view) ||
+      !('digest' in link) || typeof link.digest !== 'string' || !/^[0-9a-f]{64}$/.test(link.digest) ||
+      Object.keys(link).length !== 3) throw Error(invalid);
+  ids.add(link.view);
 }
 
+// Only opaque view references belong in shared KV. Field paths, source filters and
+// service assignments live in Search, behind definition access for each member.
+export function parseSources(app: Application, raw: unknown): SourceBook {
+  const invalid = 'Invalid signal links. Ask an administrator to check ' + signalKey(app) + '.';
+  if (!raw || typeof raw !== 'object' || !('version' in raw) ||
+      !('dataset' in raw) || raw.dataset !== app.dataset || !('applicationId' in raw) || raw.applicationId !== app.id ||
+      Object.keys(raw).length !== 4) throw Error(invalid);
+  const ids = new Set<string>();
+  if (raw.version === 1 && 'links' in raw && Array.isArray(raw.links)) {
+    return raw.links.map((link: unknown) => {
+      checkLink(link, ids, invalid);
+      return { revisions: [link], active: 0 };
+    });
+  }
+  if (raw.version !== 2 || !('sources' in raw) || !Array.isArray(raw.sources)) throw Error(invalid);
+  return raw.sources.map((source: unknown) => {
+    if (!source || typeof source !== 'object' || Object.keys(source).length !== 2 ||
+        !('revisions' in source) || !Array.isArray(source.revisions) || !source.revisions.length ||
+        !('active' in source)) throw Error(invalid);
+    const { active, revisions } = source;
+    if (active !== null && (typeof active !== 'number' || !Number.isInteger(active) ||
+        active < 0 || active >= revisions.length)) throw Error(invalid);
+    for (const link of revisions) {
+      checkLink(link, ids, invalid);
+      if (link.type !== revisions[0].type) throw Error(invalid);
+    }
+    return { active, revisions };
+  });
+}
+
+export const activeLinks = (sources: SourceBook) => sources.flatMap(s => s.active === null ? [] : [s.revisions[s.active]]);
+
+export async function readSources(app: Application, signal: AbortSignal) {
+  const result = await kvGetJson<unknown>(signalKey(app), signal);
+  return result.found ? parseSources(app, result.value) : [];
+}
+
+export async function readSignals(app: Application, signal: AbortSignal) {
+  return activeLinks(await readSources(app, signal));
+}
+
+export type EditSource = { before: SourceBook; index: number };
+
 export async function reviewLink(registry: Registry, binding: Binding, target: string, name: string,
-    link: SignalLink, signal: AbortSignal) {
+    link: SignalLink, signal: AbortSignal, edit?: EditSource) {
   const change = target ? undefined : registration(registry, binding, { name, dataset: link.view, kind: 'view' });
   const app = change?.row ?? applicationList(registry, binding).find(a => a.id === target);
   if (!app) throw Error('Choose a current application.');
-  const before = await readSignals(app, signal);
-  if ((change && before.length) || before.some(l => l.view === link.view)) throw Error('This mapping already exists. Reload Applications.');
-  return { app, change, before, registry, binding, link };
+  const before = await readSources(app, signal);
+  if ((change && before.length) || before.some(s => s.revisions.some(l => l.view === link.view)))
+    throw Error('This mapping already exists. Reload Applications.');
+  let next: SourceBook = [...before, { active: 0, revisions: [link] }];
+  if (edit) {
+    const row = before[edit.index];
+    if (change || !same(edit.before, before) || !row || row.active === null || row.revisions[0].type !== link.type)
+      throw Error('The mapping changed. Reopen Data sources before editing.');
+    next = before.map(s => s === row ? { active: s.revisions.length, revisions: [...s.revisions, link] } : s);
+  }
+  return { app, change, before, registry, binding, link, next, edit };
 }
 
 export type LinkReview = Awaited<ReturnType<typeof reviewLink>>;
+type Context = Pick<LinkReview, 'app' | 'registry' | 'binding' | 'before'>;
 
-export async function attachSignal({ registry, binding, app, change, link, before }: LinkReview, signal: AbortSignal) {
-  await verifyLink(link, signal);
+async function saveSources({ app, registry, binding, before }: Context, sources: SourceBook, signal: AbortSignal) {
   const settings = await loadInstallationSettings({ signal });
   if (activeId || (settings.dataset ?? DEFAULT_DATASET) !== binding.dataset || settings.eventDataset !== binding.eventDataset ||
-      !same(await readRegistry(signal), registry) || !same(await readSignals(app, signal), before)) {
+      !same(await readRegistry(signal), registry) || !same(await readSources(app, signal), before)) {
     throw Error('Applications or signals changed. Reload and review the current settings.');
   }
-  const links = [...before, link];
+  const record = sources.every(s => s.active === 0 && s.revisions.length === 1)
+    ? { version: 1, applicationId: app.id, dataset: app.dataset, links: activeLinks(sources) }
+    : { version: 2, applicationId: app.id, dataset: app.dataset, sources };
+  const expected = parseSources(app, record);
   signal.throwIfAborted();
-  // For a new preview, commit its signal first. If registration fails, the
-  // unreferenced key cannot point another application at the wrong view.
   try {
-    await kvPutJson(signalKey(app), { version: 1, applicationId: app.id, dataset: app.dataset, links }, AbortSignal.timeout(12_000));
+    await kvPutJson(signalKey(app), record, AbortSignal.timeout(12_000));
   } catch { /* verify once without replaying */ }
-  const confirmed = await readSignals(app, AbortSignal.timeout(10_000)).catch(() => undefined);
-  if (!same(confirmed, links)) throw Error('Could not confirm the signal link. Reload Applications and check the application before retrying.');
+  const confirmed = await readSources(app, AbortSignal.timeout(10_000)).catch(() => undefined);
+  if (!same(confirmed, expected)) throw Error('Could not confirm the signal link. Reload Applications and check the application before retrying.');
+  return confirmed;
+}
+
+export async function selectRevision(context: Context, index: number, selection: number | null, signal: AbortSignal) {
+  const source = context.before[index];
+  if (!source || selection === source.active) throw Error('Select a different revision.');
+  if (selection !== null) {
+    if (!source.revisions[selection]) throw Error('Unknown revision.');
+    await verifyLink(source.revisions[selection], signal);
+  }
+  return saveSources(context, context.before.map(s => s === source ? { ...s, active: selection } : s), signal);
+}
+
+export async function attachSignal(review: LinkReview, signal: AbortSignal) {
+  const { registry, binding, change, link, edit, before, next } = review;
+  if (edit) await verifyLink(activeLinks([before[edit.index]])[0], signal);
+  await verifyLink(link, signal);
+  // Commit the signal before a new registration. A lost receipt can leave
+  // an unreferenced key but cannot point another application at this view.
+  await saveSources(review, next, signal);
   return change ? confirmRegistration(registry, binding, change, signal) : registry;
 }
