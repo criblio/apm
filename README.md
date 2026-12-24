@@ -222,8 +222,16 @@ the result in two windows before offering **Review link** and **Confirm
 link**. Choose an existing application or create a preview application.
 The link is shared in APM. Sharing the private view is separate.
 
-Open a mapped application from **Applications**, or choose **Mapped signals**
-beside an existing application. **Services** groups logs, metric events and
+Choose **Applications → Data sources** for the application, then **Manage**
+on a view. Inspect its field assignments and generated KQL. **Test mapping**
+checks two recent intervals. **Edit mapping → Inspect fields** restores
+the choices against a fresh sample. Preview and create a private view with
+a new ID. Review the destination and confirm replacement to switch everyone
+to the new revision. Use the revision menu to restore an earlier view.
+Unlinking keeps the view in Search and its revision history in APM.
+
+Choose **Explore** for a single view or **Explore services** to compare
+linked sources. **Services** groups logs, metric events and
 spans by exact mapped service name within this application. Any combination
 works. Use **Add telemetry** from a service to attach another source.
 If names differ, filter the source to one service and assign its canonical
@@ -237,9 +245,13 @@ a stable machine ID and the observed placement window for CPU and memory.
 Existing views keep their original fields. A new reviewed view can supply
 missing measurements.
 
-Linked views require permission to read their definitions. Native Metrics
-Datasets still use PromQL. Links leave existing dashboards, sources, alerts
-and history intact. See [limits and recovery](docs/sessions/2026-12-23-map-telemetry.md).
+Mapped metrics use the Metrics explorer. For spans, **Request health**
+shows incoming requests and **Service Map** shows observed dependencies.
+On a monitored service, choose **Compare linked evidence** before starting
+an investigation with those aggregates. The Investigator can query the
+monitored dataset. Linked views require permission to read their definitions.
+Native Metrics Datasets still use PromQL. Linking a view leaves scheduled
+monitoring, alerts and history intact. See [coverage and recovery](docs/sessions/2026-12-24-application-sources.md).
 
 The [monitoring pilot](docs/decisions/0003-application-monitoring.md)
 keeps the installed writer and uses scheduled Search for other applications.
